@@ -16,9 +16,9 @@ inline void decode(unsigned width, const unsigned char* ptr, std::span<T> out, c
     const double gain = (s.physical_max - s.physical_min) / (static_cast<double>(s.digital_max) - s.digital_min);
     for (auto& sample : out) {
         std::uint32_t v = std::uint32_t(ptr[0]) | (std::uint32_t(ptr[1]) << 8);
-        if (width == 3) v |= std::uint32_t(ptr[2]) << 16;
-        const auto raw = width == 2 ? static_cast<std::int32_t>(v ^ 0x8000) - 0x8000
-                                    : static_cast<std::int32_t>(v ^ 0x800000) - 0x800000;
+        if (width == bdf_spec.sample_bytes) v |= std::uint32_t(ptr[2]) << 16;
+        const auto raw = width == edf_spec.sample_bytes ? static_cast<std::int32_t>(v ^ 0x8000) - 0x8000
+                                                        : static_cast<std::int32_t>(v ^ 0x800000) - 0x800000;
         const auto value = std::clamp(raw, s.digital_min, s.digital_max);
         if constexpr (std::is_same_v<T, std::int32_t>)
             sample = value;
@@ -69,17 +69,17 @@ inline void encode(std::span<const T> samples, const SignalSpec& signal, char* d
         const auto bits = static_cast<std::uint32_t>(to_digital(sample, signal));
         dest[0] = static_cast<char>(bits);
         dest[1] = static_cast<char>(bits >> 8);
-        if constexpr (Width == 3) dest[2] = static_cast<char>(bits >> 16);
+        if constexpr (Width == bdf_spec.sample_bytes) dest[2] = static_cast<char>(bits >> 16);
         dest += Width;
     }
 }
 template<class T>
 inline void encode_channel(std::size_t width, std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
-    if (width == 3)
-        encode<3>(samples, signal, dest);
+    if (width == bdf_spec.sample_bytes)
+        encode<bdf_spec.sample_bytes>(samples, signal, dest);
     else
-        encode<2>(samples, signal, dest);
+        encode<edf_spec.sample_bytes>(samples, signal, dest);
 }
 
 } // namespace fastbdf::detail

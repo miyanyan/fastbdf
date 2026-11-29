@@ -88,7 +88,8 @@ inline std::string birthdate(std::string value)
 inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
 {
     WriteLayout layout;
-    layout.sample_bytes = (info.format == Format::bdf || info.format == Format::bdf_plus) ? 3 : 2;
+    const auto& format = format_spec(info.format);
+    layout.sample_bytes = format.sample_bytes;
     layout.plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
     const auto max_record_bytes = layout.sample_bytes * edflib_limits::samples_per_record_limit;
     if ((info.signals.empty() && !layout.plus) || info.signals.size() > 4096) throw Error("invalid signal count");
@@ -108,10 +109,7 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
     for (auto& s : info.signals) {
         if (!s.samples_per_record || s.samples_per_record > max_decimal_count(signal_header::samples_per_record))
             throw Error("invalid samples per record");
-        const auto lo = layout.sample_bytes == 2 ? -32768 : -8388608;
-        const auto hi = layout.sample_bytes == 2 ? 32767 : 8388607;
-        if (s.digital_min < lo || s.digital_max > hi || s.digital_min >= s.digital_max)
-            throw Error("invalid digital limits");
+        if (!format.allows_digital_range(s.digital_min, s.digital_max)) throw Error("invalid digital limits");
         if (!std::isfinite(s.physical_min) || !std::isfinite(s.physical_max) || s.physical_min == s.physical_max)
             throw Error("invalid physical limits");
         const auto physical_min = decimal(s.physical_min);
@@ -126,7 +124,7 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
         s.physical_min = parse(physical_min);
         s.physical_max = parse(physical_max);
         const auto label = detail::trim_spaces(s.label);
-        if (label == "EDF Annotations" || label == "BDF Annotations") throw Error("reserved annotation label");
+        if (is_reserved_annotation_label(label)) throw Error("reserved annotation label");
         if (s.samples_per_record > (max_record_bytes - layout.data_bytes) / layout.sample_bytes)
             throw Error("data record exceeds the EDFlib size limit");
         layout.data_bytes += std::size_t(s.samples_per_record) * layout.sample_bytes;
@@ -150,6 +148,7 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
 
 inline std::string encode_header(const RecordingInfo& info, const WriterOptions& options, const WriteLayout& layout)
 {
+    const auto& format = format_spec(info.format);
     const auto ns = info.signals.size() + options.annotation_signals;
     const auto days = std::chrono::floor<std::chrono::days>(info.start);
     const std::chrono::year_month_day ymd{days};
@@ -158,7 +157,7 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     const auto tod = std::chrono::hh_mm_ss(info.start - days);
     std::string h(layout.header_bytes, ' ');
     h.replace(fixed_header::version.offset, fixed_header::version.width,
-              layout.sample_bytes == 3 ? bdf_version : edf_version);
+              is_bdf(info.format) ? bdf_version : edf_version);
     auto put = [&](HeaderField spec, std::string value) {
         h.replace(spec.offset, spec.width, field(std::move(value), spec.width));
     };
@@ -183,18 +182,18 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     put(fixed_header::start_time,
         std::format("{:02}.{:02}.{:02}", tod.hours().count(), tod.minutes().count(), tod.seconds().count()));
     put(fixed_header::header_bytes, std::to_string(layout.header_bytes));
-    put(fixed_header::reserved, layout.plus ? (layout.sample_bytes == 3 ? "BDF+C" : "EDF+C") : "");
+    put(fixed_header::reserved, layout.plus ? (is_bdf(info.format) ? "BDF+C" : "EDF+C") : "");
     put(fixed_header::record_count, "-1");
     put(fixed_header::record_duration, format_seconds(info.record_duration, false));
     put(fixed_header::signal_count, std::to_string(ns));
     std::vector<SignalSpec> specs = info.signals;
     for (std::size_t i = 0; i < options.annotation_signals; ++i) {
         SignalSpec s{};
-        s.label = layout.sample_bytes == 3 ? "BDF Annotations" : "EDF Annotations";
+        s.label = format.annotation_label;
         s.physical_min = -1;
         s.physical_max = 1;
-        s.digital_min = layout.sample_bytes == 3 ? -8388608 : -32768;
-        s.digital_max = layout.sample_bytes == 3 ? 8388607 : 32767;
+        s.digital_min = format.digital_min;
+        s.digital_max = format.digital_max;
         s.samples_per_record = static_cast<std::uint32_t>(options.annotation_bytes_per_signal / layout.sample_bytes);
         specs.insert(specs.begin() + static_cast<std::ptrdiff_t>(layout.annotation_index + i), std::move(s));
     }

@@ -47,6 +47,39 @@ enum class Format
     edf_plus,
     bdf_plus
 };
+
+namespace detail
+{
+struct FormatSpec
+{
+    unsigned sample_bytes;
+    std::int32_t digital_min;
+    std::int32_t digital_max;
+    std::string_view annotation_label;
+
+    constexpr bool allows_digital_range(std::int64_t minimum, std::int64_t maximum) const
+    {
+        return digital_min <= minimum && minimum < maximum && maximum <= digital_max;
+    }
+};
+
+inline constexpr FormatSpec edf_spec{2, -32768, 32767, "EDF Annotations"};
+inline constexpr FormatSpec bdf_spec{3, -8388608, 8388607, "BDF Annotations"};
+
+constexpr bool is_bdf(Format format)
+{
+    return format == Format::bdf || format == Format::bdf_plus;
+}
+constexpr const FormatSpec& format_spec(Format format)
+{
+    return is_bdf(format) ? bdf_spec : edf_spec;
+}
+constexpr bool is_reserved_annotation_label(std::string_view label)
+{
+    return label == edf_spec.annotation_label || label == bdf_spec.annotation_label;
+}
+} // namespace detail
+
 // Exact elapsed time: whole_nanoseconds plus numerator / denominator of one
 // nanosecond.
 struct SampleTime
@@ -70,8 +103,8 @@ struct SignalSpec
     std::string prefilter;
     double physical_min = -1;
     double physical_max = 1;
-    std::int32_t digital_min = -32768;
-    std::int32_t digital_max = 32767;
+    std::int32_t digital_min = detail::edf_spec.digital_min;
+    std::int32_t digital_max = detail::edf_spec.digital_max;
     std::uint32_t samples_per_record = 1;
 };
 
@@ -151,10 +184,9 @@ struct RecordingInfo
         SignalSpec signal;
         signal.label = std::move(label);
         signal.samples_per_record = samples_per_record;
-        if (format == Format::bdf || format == Format::bdf_plus) {
-            signal.digital_min = -8388608;
-            signal.digital_max = 8388607;
-        }
+        const auto& spec = detail::format_spec(format);
+        signal.digital_min = spec.digital_min;
+        signal.digital_max = spec.digital_max;
         return signals.emplace_back(std::move(signal));
     }
 };

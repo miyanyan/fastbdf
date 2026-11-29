@@ -110,6 +110,15 @@ TEST_F(ReaderTest, ReadsLazyUtf8Annotation)
     EXPECT_EQ(a[0].duration, 250ms) << "lazy UTF8 annotations";
     EXPECT_EQ(a[0].text, "\xc3\xa9") << "lazy UTF8 annotations";
 }
+TEST_F(ReaderTest, TreatsBdfAnnotationLabelAsDataInEdfPlus)
+{
+    fixture(path);
+    patch(path, 256, field("BDF Annotations", 16));
+    auto reader = Reader::open(path);
+    ASSERT_EQ(reader.signals().size(), 2);
+    EXPECT_EQ(reader.signals()[0].label, "BDF Annotations");
+    EXPECT_EQ(reader.annotations().size(), 1);
+}
 TEST_F(ReaderTest, TransfersLazyAndLoadedAnnotationsOnMove)
 {
     fixture(path);

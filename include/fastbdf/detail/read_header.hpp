@@ -140,7 +140,6 @@ inline ReadHeader read_header(const FileSource& file)
     std::string_view f(fixed.data(), fixed.size());
     const bool bdf = fixed_header::version.read(f) == bdf_version;
     if (!bdf && fixed_header::version.read(f) != edf_version) throw Error("Unsupported EDF/BDF version");
-    header.width = bdf ? 3 : 2;
     for (std::size_t i = fixed_header::version.end(); i < f.size(); ++i)
         if (static_cast<unsigned char>(f[i]) < 32 || static_cast<unsigned char>(f[i]) > 126)
             throw Error("Non-ASCII EDF/BDF header");
@@ -152,6 +151,8 @@ inline ReadHeader read_header(const FileSource& file)
         throw Error("Invalid EDF+ continuity marker");
     header.discontinuous = plus && reserved[4] == 'D';
     header.info.format = bdf ? (plus ? Format::bdf_plus : Format::bdf) : (plus ? Format::edf_plus : Format::edf);
+    const auto& format = format_spec(header.info.format);
+    header.width = format.sample_bytes;
     auto date = fixed_header::start_date.read(f);
     auto time = fixed_header::start_time.read(f);
     if (date[2] != '.' || date[5] != '.' || time[2] != '.' || time[5] != '.') throw Error("Invalid start date/time");
@@ -194,8 +195,7 @@ inline ReadHeader read_header(const FileSource& file)
         s.physical_max = number(field(signal_header::physical_max, i), "physical maximum");
         auto mn = integer(field(signal_header::digital_min, i), "digital minimum");
         auto mx = integer(field(signal_header::digital_max, i), "digital maximum");
-        auto limit = bdf ? 8388608 : 32768;
-        if (mn < -limit || mx >= limit || mn >= mx) throw Error("Invalid digital range");
+        if (!format.allows_digital_range(mn, mx)) throw Error("Invalid digital range");
         s.digital_min = static_cast<std::int32_t>(mn);
         s.digital_max = static_cast<std::int32_t>(mx);
         if (s.physical_min == s.physical_max) throw Error("Invalid physical range");
@@ -206,7 +206,7 @@ inline ReadHeader read_header(const FileSource& file)
         s.samples_per_record = static_cast<std::uint32_t>(samples);
         c.offset = header.record_bytes;
         header.record_bytes += product(static_cast<std::uint64_t>(samples), header.width);
-        c.annotation = plus && s.label == (bdf ? "BDF Annotations" : "EDF Annotations");
+        c.annotation = plus && s.label == format.annotation_label;
         if (!c.annotation) {
             header.data_channels.push_back(header.channels.size());
             header.info.signals.push_back(s);

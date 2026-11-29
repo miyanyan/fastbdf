@@ -96,6 +96,7 @@ TEST_F(WriterTest, RejectsReservedAnnotationLabels)
     reserved.signals[0].label = " EDF Annotations";
     EXPECT_THROW({ auto w = Writer::create(path, reserved); }, Error);
     reserved.format = Format::bdf_plus;
+    EXPECT_THROW({ auto w = Writer::create(path, reserved); }, Error);
     reserved.signals[0].label = " BDF Annotations";
     EXPECT_THROW({ auto w = Writer::create(path, reserved); }, Error);
 }
