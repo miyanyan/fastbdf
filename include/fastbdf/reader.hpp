@@ -246,6 +246,7 @@ public:
         {
             reader.channel(id);
         }
+        Cursor(const Reader&&, std::size_t) = delete;
         std::uint64_t tell() const noexcept { return position_; }
         void seek(std::uint64_t sample)
         {
@@ -382,6 +383,11 @@ public:
     const std::vector<SignalSpec>& signals() const noexcept { return header_.info.signals; }
     const std::vector<Annotation>& annotations() const
     {
+        if (!annotation_mutex_) {
+            // A moved-from reader has transferred its annotation cache and lock.
+            static const std::vector<Annotation> empty;
+            return empty;
+        }
         std::lock_guard lock(*annotation_mutex_);
         if (!annotations_loaded_) {
             std::uint64_t record = 0;
@@ -494,7 +500,9 @@ public:
     {
         return select_unique(std::span<const std::string_view>(labels.begin(), labels.size()));
     }
-    Cursor cursor(std::size_t id) const { return Cursor(*this, id); }
+    // The cursor borrows this reader. Keep it alive and recreate the cursor after a move or reopen.
+    Cursor cursor(std::size_t id) const & { return Cursor(*this, id); }
+    Cursor cursor(std::size_t) const && = delete;
     void seek(std::size_t id, std::uint64_t sample)
     {
         if (sample > sample_count(id)) throw Error("Sample offset out of range");

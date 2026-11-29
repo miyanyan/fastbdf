@@ -1,8 +1,10 @@
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <tuple>
+#include <utility>
 
 #include <gtest/gtest.h>
 
@@ -107,6 +109,34 @@ TEST_F(ReaderTest, ReadsLazyUtf8Annotation)
     EXPECT_EQ(a[0].onset, 500ms) << "lazy UTF8 annotations";
     EXPECT_EQ(a[0].duration, 250ms) << "lazy UTF8 annotations";
     EXPECT_EQ(a[0].text, "\xc3\xa9") << "lazy UTF8 annotations";
+}
+TEST_F(ReaderTest, TransfersLazyAndLoadedAnnotationsOnMove)
+{
+    fixture(path);
+    auto source = Reader::open(path);
+    Reader destination(std::move(source));
+    EXPECT_TRUE(source.annotations().empty());
+    ASSERT_EQ(destination.annotations().size(), 1);
+    EXPECT_EQ(destination.annotations().front().onset, 500ms);
+
+    source = std::move(destination);
+    EXPECT_TRUE(destination.annotations().empty());
+    ASSERT_EQ(source.annotations().size(), 1);
+    EXPECT_EQ(source.annotations().front().text, "\xc3\xa9");
+
+    destination.reopen(path);
+    EXPECT_EQ(destination.annotations().size(), 1);
+}
+TEST_F(ReaderTest, InitializesStartFromFileHeader)
+{
+    Reader reader;
+    EXPECT_EQ(reader.header().start, std::chrono::local_seconds{});
+
+    fixture(path);
+    patch(path, 176, "13.45.12");
+    reader.reopen(path);
+    const auto expected = std::chrono::local_days{2024y / 1 / 1} + 13h + 45min + 12s;
+    EXPECT_EQ(reader.header().start, expected);
 }
 TEST_F(ReaderTest, ReusesWindowOutputCapacity)
 {

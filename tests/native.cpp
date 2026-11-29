@@ -6,6 +6,8 @@
 #include <list>
 #include <string>
 #include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -19,6 +21,19 @@ namespace fs = std::filesystem;
 std::int64_t nanoseconds_in_one_second();
 namespace
 {
+template<class R>
+concept CanCreateCursor = requires(R&& reader) { std::forward<R>(reader).cursor(0); };
+
+static_assert(CanCreateCursor<Reader&> && CanCreateCursor<const Reader&>);
+static_assert(!CanCreateCursor<Reader> && !CanCreateCursor<const Reader>);
+static_assert(std::is_constructible_v<Reader::Cursor, Reader&, std::size_t>);
+static_assert(std::is_constructible_v<Reader::Cursor, const Reader&, std::size_t>);
+static_assert(!std::is_constructible_v<Reader::Cursor, Reader&&, std::size_t>);
+static_assert(!std::is_constructible_v<Reader::Cursor, const Reader&&, std::size_t>);
+
+static_assert(std::is_nothrow_move_constructible_v<Writer>);
+static_assert(!std::is_move_assignable_v<Writer>);
+
 template<class R>
 concept CanReadSamples = requires(Reader& reader, Reader::Cursor& cursor, R&& out) {
     reader.read_at(0, 0, std::forward<R>(out));

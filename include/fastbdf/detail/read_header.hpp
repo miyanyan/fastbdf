@@ -24,7 +24,8 @@ struct Channel
 
 struct ReadHeader
 {
-    RecordingInfo info;
+    // The recording start comes from the file header.
+    RecordingInfo info{.start = {}};
     std::vector<Channel> channels;
     std::vector<std::size_t> data_channels;
     std::uint64_t records{};

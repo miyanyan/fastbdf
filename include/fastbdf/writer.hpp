@@ -37,7 +37,7 @@ public:
     Writer(const Writer&) = delete;
     Writer& operator=(const Writer&) = delete;
     Writer(Writer&&) noexcept = default;
-    Writer& operator=(Writer&&) noexcept = default;
+    Writer& operator=(Writer&&) = delete;
     ~Writer() = default;
 
     const RecordingInfo& info() const noexcept { return info_; }
