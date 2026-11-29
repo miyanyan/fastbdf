@@ -10,15 +10,22 @@
 namespace fastbdf::detail
 {
 
-template<class T>
-inline void decode(unsigned width, const unsigned char* ptr, std::span<T> out, const SignalSpec& s)
+template<std::size_t Width>
+constexpr std::int32_t load_signed_le(const unsigned char* ptr)
+{
+    static_assert(Width == edf_spec.sample_bytes || Width == bdf_spec.sample_bytes);
+    std::uint32_t bits = std::uint32_t(ptr[0]) | (std::uint32_t(ptr[1]) << 8);
+    if constexpr (Width == bdf_spec.sample_bytes) bits |= std::uint32_t(ptr[2]) << 16;
+    constexpr std::int32_t sign_bit = 1 << (Width * 8 - 1);
+    return static_cast<std::int32_t>(bits ^ sign_bit) - sign_bit;
+}
+
+template<std::size_t Width, class T>
+inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec& s)
 {
     const double gain = (s.physical_max - s.physical_min) / (static_cast<double>(s.digital_max) - s.digital_min);
     for (auto& sample : out) {
-        std::uint32_t v = std::uint32_t(ptr[0]) | (std::uint32_t(ptr[1]) << 8);
-        if (width == bdf_spec.sample_bytes) v |= std::uint32_t(ptr[2]) << 16;
-        const auto raw = width == edf_spec.sample_bytes ? static_cast<std::int32_t>(v ^ 0x8000) - 0x8000
-                                                        : static_cast<std::int32_t>(v ^ 0x800000) - 0x800000;
+        const auto raw = load_signed_le<Width>(ptr);
         const auto value = std::clamp(raw, s.digital_min, s.digital_max);
         if constexpr (std::is_same_v<T, std::int32_t>)
             sample = value;
@@ -32,7 +39,20 @@ inline void decode(unsigned width, const unsigned char* ptr, std::span<T> out, c
             sample = std::lerp(
                 s.physical_min, s.physical_max,
                 (static_cast<double>(value) - s.digital_min) / (static_cast<double>(s.digital_max) - s.digital_min));
-        ptr += width;
+        ptr += Width;
+    }
+}
+
+template<class T>
+inline void decode(unsigned width, const unsigned char* ptr, std::span<T> out, const SignalSpec& s)
+{
+    switch (width) {
+        case edf_spec.sample_bytes:
+            return decode<edf_spec.sample_bytes>(ptr, out, s);
+        case bdf_spec.sample_bytes:
+            return decode<bdf_spec.sample_bytes>(ptr, out, s);
+        default:
+            throw Error("Unsupported sample width", Errc::invalid_file);
     }
 }
 
