@@ -501,8 +501,8 @@ public:
         return select_unique(std::span<const std::string_view>(labels.begin(), labels.size()));
     }
     // The cursor borrows this reader. Keep it alive and recreate the cursor after a move or reopen.
-    Cursor cursor(std::size_t id) const & { return Cursor(*this, id); }
-    Cursor cursor(std::size_t) const && = delete;
+    Cursor cursor(std::size_t id) const& { return Cursor(*this, id); }
+    Cursor cursor(std::size_t) const&& = delete;
     void seek(std::size_t id, std::uint64_t sample)
     {
         if (sample > sample_count(id)) throw Error("Sample offset out of range");
