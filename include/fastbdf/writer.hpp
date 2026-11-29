@@ -9,10 +9,11 @@
 #include <span>
 #include <string>
 #include <vector>
-#include "detail/sample_codec.hpp"
-#include "detail/tal.hpp"
-#include "detail/write_header.hpp"
-#include "types.hpp"
+
+#include <fastbdf/detail/sample_codec.hpp>
+#include <fastbdf/detail/tal.hpp>
+#include <fastbdf/detail/write_header.hpp>
+#include <fastbdf/types.hpp>
 
 namespace fastbdf
 {

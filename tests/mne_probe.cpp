@@ -1,8 +1,9 @@
-#include <fastbdf/fastbdf.hpp>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <vector>
+
+#include <fastbdf/fastbdf.hpp>
 using namespace fastbdf;
 using namespace std::chrono_literals;
 namespace

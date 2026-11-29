@@ -2,7 +2,8 @@
 
 #include <array>
 #include <limits>
-#include "../types.hpp"
+
+#include <fastbdf/types.hpp>
 
 namespace fastbdf::detail
 {

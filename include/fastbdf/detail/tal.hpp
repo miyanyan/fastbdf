@@ -3,8 +3,9 @@
 #include <algorithm>
 #include <limits>
 #include <span>
-#include "edflib_limits.hpp"
-#include "time.hpp"
+
+#include <fastbdf/detail/edflib_limits.hpp>
+#include <fastbdf/detail/time.hpp>
 
 namespace fastbdf::detail
 {

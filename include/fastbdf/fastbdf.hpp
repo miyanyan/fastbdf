@@ -1,3 +1,3 @@
 #pragma once
-#include "reader.hpp"
-#include "writer.hpp"
+#include <fastbdf/reader.hpp>
+#include <fastbdf/writer.hpp>

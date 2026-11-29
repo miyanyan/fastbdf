@@ -6,10 +6,11 @@
 #include <cmath>
 #include <format>
 #include <limits>
-#include "edflib_limits.hpp"
-#include "file_source.hpp"
-#include "header_layout.hpp"
-#include "time.hpp"
+
+#include <fastbdf/detail/edflib_limits.hpp>
+#include <fastbdf/detail/file_source.hpp>
+#include <fastbdf/detail/header_layout.hpp>
+#include <fastbdf/detail/time.hpp>
 
 namespace fastbdf::detail
 {

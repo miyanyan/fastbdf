@@ -4,7 +4,8 @@
 #include <cmath>
 #include <span>
 #include <type_traits>
-#include "../types.hpp"
+
+#include <fastbdf/types.hpp>
 
 namespace fastbdf::detail
 {

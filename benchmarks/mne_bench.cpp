@@ -1,21 +1,21 @@
-// Optional helper for mne_bench.py; no Python or EDFlib build dependency.
-#include <algorithm>
 #include <chrono>
-#include <fastbdf/fastbdf.hpp>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
 #include <numeric>
+#include <vector>
+
+#include <benchmark/benchmark.h>
+
+#include <fastbdf/fastbdf.hpp>
 
 int main(int argc, char** argv)
 {
     try {
-        if (argc != 5) throw std::runtime_error("usage: fastbdf_mne_bench edf|bdf fixture output records");
+        if (argc < 5) throw std::runtime_error("usage: fastbdf_mne_bench edf|bdf fixture output records");
         const bool bdf = std::string(argv[1]) == "bdf";
         if (!bdf && std::string(argv[1]) != "edf") throw std::runtime_error("format must be edf or bdf");
         constexpr unsigned channels = 16;
         constexpr unsigned rate = 512;
-        constexpr unsigned repeats = 5;
         const auto record_text = std::string(argv[4]);
         std::size_t consumed = 0;
         const auto parsed_records = std::stoul(record_text, &consumed);
@@ -47,23 +47,38 @@ int main(int argc, char** argv)
         }
         std::vector<std::size_t> ids(channels);
         std::iota(ids.begin(), ids.end(), 0);
-        std::vector<std::vector<double>> output;
-        std::vector<double> seconds;
-        for (unsigned run = 0; run <= repeats; ++run) {
+        auto read_volts = [&] {
+            auto reader = fastbdf::Reader::open(argv[2], fastbdf::AnnotationMode::all);
+            auto samples = reader.read_physical(ids, {{}, std::chrono::seconds{records}});
+            for (auto& channel : samples)
+                for (auto& value : channel)
+                    value *= 1e-6;
+            return samples;
+        };
+        auto output = read_volts(); // Warm the cache before the measured reads.
+        auto measure = [&](benchmark::State& state) {
             output.clear();
-            const auto begin = std::chrono::steady_clock::now();
-            {
-                auto reader = fastbdf::Reader::open(argv[2], fastbdf::AnnotationMode::all);
-                output = reader.read_physical(ids, {{}, std::chrono::seconds{records}});
-        // MNE returns SI volts; fastbdf preserves header units.
-                for (auto& channel : output)
-                    for (auto& value : channel)
-                        value *= 1e-6;
-            }
-            const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
-            if (run) seconds.push_back(elapsed);
-        }
-    // Export every value outside the timed region for Python validation.
+            for (auto _ : state)
+                output = read_volts();
+            state.counters["channels"] = channels;
+            state.counters["samples_per_channel"] = records * rate;
+        };
+        benchmark::RegisterBenchmark("fastbdf/full_physical_window", measure)
+            ->UseRealTime()
+            ->Iterations(1)
+            ->Repetitions(5)
+            ->Unit(benchmark::kMillisecond);
+        // Only forward Google Benchmark options after the four fixture arguments.
+        std::vector<char*> options{argv[0]};
+        options.insert(options.end(), argv + 5, argv + argc);
+        auto count = static_cast<int>(options.size());
+        options.push_back(nullptr);
+        benchmark::Initialize(&count, options.data());
+        if (benchmark::ReportUnrecognizedArguments(count, options.data())) return 1;
+        benchmark::RunSpecifiedBenchmarks();
+        benchmark::Shutdown();
+
+        // Export the final measured output for the independent MNE comparison.
         std::ofstream binary(argv[3], std::ios::binary);
         for (const auto& channel : output) {
             if (channel.size() != rate * records) throw std::runtime_error("unexpected output length");
@@ -72,9 +87,6 @@ int main(int argc, char** argv)
         }
         binary.close();
         if (!binary) throw std::runtime_error("output write failed");
-        std::sort(seconds.begin(), seconds.end());
-        std::cout << std::setprecision(17) << "{\"seconds\":" << seconds[repeats / 2] << ",\"channels\":" << channels
-                  << ",\"samples\":" << rate * records << "}\n";
     }
     catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

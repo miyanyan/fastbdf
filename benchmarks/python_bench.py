@@ -1,6 +1,6 @@
 """Warm-cache Python Reader/MNE benchmark (requires fastbdf, numpy and MNE).
 
-Run: python tests/python_bench.py [--file recording.bdf] [--records 120]
+Run: python benchmarks/python_bench.py [--file recording.bdf] [--records 120]
 Synthetic data: 64 EEG channels, 512 Hz, one-second BDF records. Timings include
 allocated float64 output and conversion to SI volts. Imports, fixture creation,
 verification and output disposal are excluded. This is not a cold-disk benchmark.

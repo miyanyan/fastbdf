@@ -47,6 +47,7 @@ auto n = cursor.read(chunk);    // 只使用 chunk 的前 n 个元素
 
 ```cpp
 #include <array>
+
 #include <fastbdf/fastbdf.hpp>
 using namespace std::chrono_literals;
 
@@ -142,7 +143,7 @@ pre-commit run --all-files
 
 钩子自动修正文件后，检查差异并重新暂存再提交。CI 对整个仓库运行同一套检查。
 
-安装 Pixi、C++20 编译器和已 bootstrap 的 vcpkg，设置 `VCPKG_ROOT`。Windows 使用带 C++ 桌面开发组件的 Visual Studio，Linux 可用 GCC。Pixi 锁定开发工具，vcpkg manifest 的 `interop` feature 提供 EDFlib 1.27。
+安装 Pixi、C++20 编译器和已 bootstrap 的 vcpkg，设置 `VCPKG_ROOT`。Windows 使用带 C++ 桌面开发组件的 Visual Studio，Linux 可用 GCC。CMake 根据开发选项选择 vcpkg manifest feature。`tests` 提供 GoogleTest，`benchmarks` 提供 Google Benchmark，`interop` 提供 EDFlib 1.27。仅使用头文件库时无需这些依赖。
 
 ```sh
 pixi install --locked
@@ -150,14 +151,19 @@ pixi run test
 pixi run bench
 ```
 
-原生测试覆盖手工构造的经典格式、混合采样率、间断、负增益、截断文件、UTF-8、时长、独立游标与并发定位读取、跨翻译单元链接，以及写入中断后的行为。互操作测试让两个库互读对方生成的文件。也可给 `fastbdf_interop` 可执行文件传入一个或多个 EDF/BDF 路径，分块比对全部 digital、physical 和注释。Windows 开发预设下可执行文件位于 `build/dev/Release/`。
+`tests/` 存放正确性测试。CTest 自动发现各个 GoogleTest 用例，可用 `ctest --preset dev -N` 列出名称，或用 `ctest --preset dev -R Interop` 只运行互操作用例。原生测试覆盖混合采样率、间断、负增益、截断文件、独立游标、并发读取和写入中断等行为。
+
+也可给 `fastbdf_interop` 传入一个或多个 EDF/BDF 文件路径，分块比对全部 digital、physical 和注释。通过 CTest 运行时，设置 `FASTBDF_INTEROP_FILE` 可为 `InteropExternal.MatchesEdflib` 指定一个文件。Windows 开发预设的测试程序位于 `build/dev/tests/Release/`。
 
 已用 Sleep-EDF Expanded 的一份 22 小时 5 分钟记录验证全部 24,168,000 个数字样本；物理量误差在 `1e-10 × max(1, |参考值|)` 内。配套文件的 154 条事件按文本、起点、持续时间逐条匹配。测试数据独立下载，常规测试不需要联网下载录制数据。[PSG 文件](https://physionet.org/files/sleep-edfx/1.0.0/sleep-cassette/SC4001E0-PSG.edf) · [标注文件](https://physionet.org/files/sleep-edfx/1.0.0/sleep-cassette/SC4001EC-Hypnogram.edf)
 
-基准使用 16 通道、每记录每通道 1024 点的合成 BDF+，比较相同输入的整文件、单通道、多通道时间窗和短随机读取，核对校验和。将具体结果连同编译器、文件大小和缓存状态一起解释。
+`benchmarks/` 存放原生、Python 绑定和 MNE 对照基准。`pixi run bench` 运行原生 Google Benchmark，用 16 通道、每记录每通道 1024 点的合成 BDF+ 比较 fastbdf 和 EDFlib。直接运行 `fastbdf_bench` 可以传记录数（默认 1000）以及 `--benchmark_list_tests`、`--benchmark_filter` 或 `--benchmark_out`。例如在 Windows 上：
 
+```sh
+build/dev/benchmarks/Release/fastbdf_bench.exe 1000 --benchmark_filter=scan_single --benchmark_out=scan.json --benchmark_out_format=json
+```
 
-在本机 Windows x64、MSVC 19.51 Release、1,000 条记录、46.875 MiB 样本的热缓存测试中，得到以下结果。吞吐操作取预热后 5 次的中位数；短读 P95 取 512 对请求，首屏 P95 取 40 对打开并读取 10 秒全通道数据的请求。写入计时包含创建、写记录和关闭，结果在计时外校验。
+下表保留迁移到 Google Benchmark 前的历史结果。测量环境为 Windows x64、MSVC 19.51 Release、1,000 条记录、46.875 MiB 样本。吞吐操作取预热后 5 次的中位数；短读 P95 取 512 对请求，首屏 P95 取 40 对打开并读取 10 秒全通道数据的请求。写入计时包含创建、写记录和关闭，结果在计时外校验。
 
 | 工作负载 | fastbdf | EDFlib 1.27 |
 |---|---:|---:|

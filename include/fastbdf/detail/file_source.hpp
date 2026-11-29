@@ -7,7 +7,8 @@
 #include <span>
 #include <system_error>
 #include <utility>
-#include "../types.hpp"
+
+#include <fastbdf/types.hpp>
 
 #ifdef _WIN32
 #    ifndef NOMINMAX

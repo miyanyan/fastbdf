@@ -1,7 +1,7 @@
 """Optional warm-cache physical full-window benchmark.
 
 Install numpy and mne, build fastbdf_mne_bench in Release mode, then run:
-    python tests/mne_bench.py <path-to-fastbdf_mne_bench>
+    python benchmarks/mne_bench.py <path-to-fastbdf_mne_bench>
 
 Continuous EDF+/BDF+, 16 equal-rate EEG channels, 512 Hz, 512 seconds by default.
 Both timings include open/header parsing, full allocated float64 output, unit
@@ -45,13 +45,27 @@ def main():
         for fmt in ("edf", "bdf"):
             fixture = Path(directory) / ("fixture." + fmt)
             exported = Path(directory) / "native.bin"
-            native = json.loads(
-                subprocess.check_output(
-                    [executable, fmt, str(fixture), str(exported), str(args.records)],
-                    text=True,
-                )
+            report = Path(directory) / "benchmark.json"
+            subprocess.run(
+                [
+                    executable,
+                    fmt,
+                    str(fixture),
+                    str(exported),
+                    str(args.records),
+                    f"--benchmark_out={report}",
+                    "--benchmark_out_format=json",
+                ],
+                check=True,
             )
-            shape = (native["channels"], native["samples"])
+            with report.open(encoding="utf-8") as stream:
+                results = json.load(stream)["benchmarks"]
+            median = next(
+                row for row in results if row.get("aggregate_name") == "median"
+            )
+            assert median["time_unit"] == "ms"
+            native_seconds = median["real_time"] / 1000
+            shape = (int(median["channels"]), int(median["samples_per_channel"]))
             fast = np.fromfile(str(exported), dtype=np.float64).reshape(shape)
             reader = mne.io.read_raw_edf if fmt == "edf" else mne.io.read_raw_bdf
             durations = []
@@ -85,9 +99,9 @@ def main():
                 "MNE/fastbdf {:.2f}x; all values verified".format(
                     fmt.upper(),
                     *shape,
-                    native["seconds"] * 1000,
+                    native_seconds * 1000,
                     mne_seconds * 1000,
-                    mne_seconds / native["seconds"],
+                    mne_seconds / native_seconds,
                 )
             )
 

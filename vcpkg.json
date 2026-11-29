@@ -4,6 +4,14 @@
   "description": "Header-only C++20 EDF and BDF signal I/O",
   "builtin-baseline": "4702e381dbbd9b54d3f7e1eb565cd8981c1814cd",
   "features": {
+    "tests": {
+      "description": "GoogleTest for C++ correctness tests",
+      "dependencies": ["gtest"]
+    },
+    "benchmarks": {
+      "description": "Google Benchmark for native performance measurements",
+      "dependencies": ["benchmark"]
+    },
     "interop": {
       "description": "Reference implementation for differential tests and benchmarks",
       "dependencies": ["edflib"]

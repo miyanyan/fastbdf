@@ -13,10 +13,11 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-#include "detail/read_header.hpp"
-#include "detail/sample_codec.hpp"
-#include "detail/tal.hpp"
-#include "types.hpp"
+
+#include <fastbdf/detail/read_header.hpp>
+#include <fastbdf/detail/sample_codec.hpp>
+#include <fastbdf/detail/tal.hpp>
+#include <fastbdf/types.hpp>
 
 namespace fastbdf
 {

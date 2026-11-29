@@ -1,62 +1,86 @@
 #include <algorithm>
 #include <cmath>
-#include <fastbdf/fastbdf.hpp>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
-#include <sstream>
-#include <stdexcept>
+#include <span>
+#include <string>
 #include <vector>
-#include "edflib.h"
+
+#include <edflib.h>
+#include <gtest/gtest.h>
+
+#include <fastbdf/fastbdf.hpp>
+#include <fastbdf_test/temp_directory.hpp>
+
+namespace
+{
+class UpstreamFile
+{
+public:
+    explicit UpstreamFile(int handle)
+        : handle_(handle)
+    {
+    }
+    UpstreamFile(const UpstreamFile&) = delete;
+    UpstreamFile& operator=(const UpstreamFile&) = delete;
+    ~UpstreamFile() { close(); }
+    int close()
+    {
+        if (handle_ < 0) return 0;
+        const int handle = handle_;
+        handle_ = -1;
+        return edfclose_file(handle);
+    }
+
+private:
+    int handle_;
+};
+}  // namespace
 
 using namespace fastbdf;
 
 namespace
 {
-void require(bool condition, const char* what)
-{
-    if (!condition) throw std::runtime_error(what);
-}
-
 using Codes = std::vector<int>;
 
 // A record contains consecutive channel blocks. Read each file through both
 // libraries and compare to explicit codes, including the returned sample count.
 void check_codes(const std::filesystem::path& path, const RecordingInfo& info, const std::vector<Codes>& records)
 {
+    SCOPED_TRACE(path.string());
     Reader reader(path);
     auto hdr = std::make_unique<edflib_hdr_t>();
-    require(edfopen_file_readonly(path.string().c_str(), hdr.get(), EDFLIB_READ_ALL_ANNOTATIONS) == 0, "open result");
-    try {
-        require(reader.record_count() == records.size() &&
-                    hdr->datarecords_in_file == static_cast<long long>(records.size()),
-                "record count");
+    ASSERT_EQ(edfopen_file_readonly(path.string().c_str(), hdr.get(), EDFLIB_READ_ALL_ANNOTATIONS), 0) << "open result";
+    UpstreamFile hdr_file(hdr->handle);
+    {
+        {
+            ASSERT_EQ(reader.record_count(), records.size()) << "record count";
+            ASSERT_EQ(hdr->datarecords_in_file, static_cast<long long>(records.size())) << "record count";
+        }
         for (size_t r = 0; r < records.size(); ++r) {
             size_t offset = 0;
             for (size_t c = 0; c < info.signals.size(); ++c) {
                 int n = static_cast<int>(info.signals[c].samples_per_record);
                 std::vector<std::int32_t> fast(n);
                 Codes ref(n);
-                require(reader.read(c, fast) == fast.size() &&
-                            edfread_digital_samples(hdr->handle, static_cast<int>(c), n, ref.data()) == n,
-                        "read count");
+                {
+                    ASSERT_EQ(reader.read(c, fast), fast.size()) << "read count";
+                    ASSERT_EQ(edfread_digital_samples(hdr->handle, static_cast<int>(c), n, ref.data()), n)
+                        << "read count";
+                }
                 for (int i = 0; i < n; ++i) {
                     int expected = records[r].at(offset++);
-                    if (fast[i] != expected || ref[i] != expected) {
-                        std::ostringstream msg;
-                        msg << path.filename() << " record=" << r << " channel=" << c << " sample=" << i
-                            << " expected=" << expected << " fastbdf reader=" << fast[i] << " EDFlib reader=" << ref[i];
-                        throw std::runtime_error(msg.str());
-                    }
+                    SCOPED_TRACE(testing::Message()
+                                 << path.filename() << " record=" << r << " channel=" << c << " sample=" << i);
+                    EXPECT_EQ(fast[i], expected);
+                    EXPECT_EQ(ref[i], expected);
                 }
             }
-            require(offset == records[r].size(), "fixture record size");
+            ASSERT_EQ(offset, records[r].size()) << "fixture record size";
         }
     }
-    catch (...) {
-        edfclose_file(hdr->handle);
-        throw;
-    }
-    require(edfclose_file(hdr->handle) == 0, "close result");
+    ASSERT_EQ(hdr_file.close(), 0) << "close result";
 }
 
 template<class Write>
@@ -70,26 +94,24 @@ void compare_writers(const std::filesystem::path& dir, const char* name, const R
     auto writer = Writer::create(fast, info);
     int h = edfopen_file_writeonly(ref.string().c_str(), bdf ? EDFLIB_FILETYPE_BDFPLUS : EDFLIB_FILETYPE_EDFPLUS,
                                    static_cast<int>(info.signals.size()));
-    require(h >= 0, "create reference");
-    try {
+    ASSERT_GE(h, 0) << "create reference";
+    UpstreamFile h_file(h);
+    {
         for (size_t c = 0; c < info.signals.size(); ++c) {
             const auto& s = info.signals[c];
             int id = static_cast<int>(c);
-            require(edf_set_samplefrequency(h, id, s.samples_per_record) == 0 &&
-                        edf_set_digital_minimum(h, id, s.digital_min) == 0 &&
-                        edf_set_digital_maximum(h, id, s.digital_max) == 0 &&
-                        edf_set_physical_minimum(h, id, s.physical_min) == 0 &&
-                        edf_set_physical_maximum(h, id, s.physical_max) == 0,
-                    "configure reference");
+            {
+                ASSERT_EQ(edf_set_samplefrequency(h, id, s.samples_per_record), 0) << "configure reference";
+                ASSERT_EQ(edf_set_digital_minimum(h, id, s.digital_min), 0) << "configure reference";
+                ASSERT_EQ(edf_set_digital_maximum(h, id, s.digital_max), 0) << "configure reference";
+                ASSERT_EQ(edf_set_physical_minimum(h, id, s.physical_min), 0) << "configure reference";
+                ASSERT_EQ(edf_set_physical_maximum(h, id, s.physical_max), 0) << "configure reference";
+            }
         }
-        write(writer, h);
+        ASSERT_NO_FATAL_FAILURE(write(writer, h));
         writer.finish();
     }
-    catch (...) {
-        edfclose_file(h);
-        throw;
-    }
-    require(edfclose_file(h) == 0, "finish reference");
+    ASSERT_EQ(h_file.close(), 0) << "finish reference";
     check_codes(ref, info, reference_expected.empty() ? expected : reference_expected);
     check_codes(fast, info, expected);
 }
@@ -108,11 +130,12 @@ void short_edf(const std::filesystem::path& dir)
                     [&](Writer& w, int h) {
                         w.write_samples(std::span(first).first(5));
                         w.write_samples(std::span(first).subspan(5));
-                        require(edfwrite_digital_short_samples(h, first.data()) == 0 &&
-                                    edfwrite_digital_short_samples(h, first.data() + 5) == 0,
-                                "write short channels");
+                        {
+                            ASSERT_EQ(edfwrite_digital_short_samples(h, first.data()), 0) << "write short channels";
+                            ASSERT_EQ(edfwrite_digital_short_samples(h, first.data() + 5), 0) << "write short channels";
+                        }
                         w.write_short_record(second);
-                        require(edf_blockwrite_digital_short_samples(h, second.data()) == 0, "write short block");
+                        ASSERT_EQ(edf_blockwrite_digital_short_samples(h, second.data()), 0) << "write short block";
                     });
 }
 
@@ -135,9 +158,9 @@ void digital_bdf(const std::filesystem::path& dir)
             packed.push_back(static_cast<std::byte>((static_cast<std::uint32_t>(code) >> shift) & 255));
     compare_writers(dir, "digital24", info, {clipped, packed_codes}, [&](Writer& w, int h) {
         w.write_digital_record(block);
-        require(edf_blockwrite_digital_samples(h, block.data()) == 0, "write int block");
+        ASSERT_EQ(edf_blockwrite_digital_samples(h, block.data()), 0) << "write int block";
         w.write_packed_record(packed);
-        require(edf_blockwrite_digital_3byte_samples(h, packed.data()) == 0, "write packed block");
+        ASSERT_EQ(edf_blockwrite_digital_3byte_samples(h, packed.data()), 0) << "write packed block";
     });
 }
 
@@ -179,20 +202,37 @@ void negative_gain(const std::filesystem::path& dir, Format fmt)
                     [&](Writer& w, int h) {
                         w.write_samples(std::span(samples).first(11));
                         w.write_samples(std::span(samples).subspan(11));
-                        require(edfwrite_physical_samples(h, samples.data()) == 0 &&
-                                    edfwrite_physical_samples(h, samples.data() + 11) == 0,
-                                "write physical channels");
+                        {
+                            ASSERT_EQ(edfwrite_physical_samples(h, samples.data()), 0) << "write physical channels";
+                            ASSERT_EQ(edfwrite_physical_samples(h, samples.data() + 11), 0)
+                                << "write physical channels";
+                        }
                         w.write_physical_record(samples);
-                        require(edf_blockwrite_physical_samples(h, samples.data()) == 0, "write physical block");
+                        ASSERT_EQ(edf_blockwrite_physical_samples(h, samples.data()), 0) << "write physical block";
                     },
                     {reference, reference});
 }
 } // namespace
 
-void write_code_tests(const std::filesystem::path& dir)
+TEST(WriteCodes, EdfShortChannelsAndBlocks)
 {
-    short_edf(dir);
-    digital_bdf(dir);
-    negative_gain(dir, Format::edf_plus);
-    negative_gain(dir, Format::bdf_plus);
+    fastbdf_test::TempDirectory directory;
+    short_edf(directory.path());
 }
+TEST(WriteCodes, BdfDigitalAndPackedBlocks)
+{
+    fastbdf_test::TempDirectory directory;
+    digital_bdf(directory.path());
+}
+class NegativeGain : public testing::TestWithParam<Format>
+{
+};
+TEST_P(NegativeGain, PhysicalChannelsAndBlocks)
+{
+    fastbdf_test::TempDirectory directory;
+    negative_gain(directory.path(), GetParam());
+}
+INSTANTIATE_TEST_SUITE_P(Formats, NegativeGain, testing::Values(Format::edf_plus, Format::bdf_plus),
+                         [](const testing::TestParamInfo<Format>& parameter) {
+                             return parameter.param == Format::bdf_plus ? "BDF" : "EDF";
+                         });

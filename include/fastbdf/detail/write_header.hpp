@@ -5,9 +5,10 @@
 #include <charconv>
 #include <cmath>
 #include <format>
-#include "edflib_limits.hpp"
-#include "header_layout.hpp"
-#include "time.hpp"
+
+#include <fastbdf/detail/edflib_limits.hpp>
+#include <fastbdf/detail/header_layout.hpp>
+#include <fastbdf/detail/time.hpp>
 
 namespace fastbdf::detail
 {

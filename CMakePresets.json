@@ -9,21 +9,26 @@
         "CMAKE_BUILD_TYPE": "Release",
         "FASTBDF_TESTS": "ON",
         "FASTBDF_INTEROP": "ON",
-        "VCPKG_MANIFEST_FEATURES": "interop"
+        "FASTBDF_BENCHMARKS": "ON"
       }
     },
     {"name": "mne", "binaryDir": "${sourceDir}/build/mne",
      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "FASTBDF_MNE": "ON",
-                        "Python3_ROOT_DIR": "$env{CONDA_PREFIX}"}}
+                        "Python3_ROOT_DIR": "$env{CONDA_PREFIX}"}},
+    {"name": "mne-bench", "inherits": "mne", "binaryDir": "${sourceDir}/build/mne-bench",
+     "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+     "cacheVariables": {"FASTBDF_BENCHMARKS": "ON"}}
   ],
   "buildPresets": [{"name": "dev", "configurePreset": "dev", "configuration": "Release"},
-                   {"name": "mne", "configurePreset": "mne", "configuration": "Release"}],
+                   {"name": "mne", "configurePreset": "mne", "configuration": "Release"},
+                   {"name": "mne-bench", "configurePreset": "mne-bench", "configuration": "Release",
+                    "targets": ["fastbdf_mne_bench"]}],
   "testPresets": [
     {"name": "mne", "configurePreset": "mne", "configuration": "Release",
      "filter": {"include": {"name": "^mne_compare$"}}, "output": {"outputOnFailure": true}},
     {"name": "python-binding", "configurePreset": "mne", "configuration": "Release",
      "filter": {"include": {"name": "^python_binding$"}}, "output": {"outputOnFailure": true}},
-    {"name": "mne-bench", "configurePreset": "mne", "configuration": "Release",
+    {"name": "mne-bench", "configurePreset": "mne-bench", "configuration": "Release",
      "filter": {"include": {"name": "^mne_bench$"}}, "output": {"verbosity": "verbose"}},
     {"name": "dev", "configurePreset": "dev", "configuration": "Release",
      "filter": {"exclude": {"label": "benchmark"}}, "output": {"outputOnFailure": true}},

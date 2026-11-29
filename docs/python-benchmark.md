@@ -12,7 +12,7 @@ pixi run --locked -e mne bench-binding
 第二条命令生成 64 通道、512 Hz、120 秒的合成 BDF，数字码有独立公式可校验。需要复现真实文件时，下载 [26 By Biosemi 的 sub-001 BDF](https://s3.amazonaws.com/openneuro.org/ds005284/sub-001/eeg/sub-001_task-26ByBiosemi_eeg.bdf)，然后执行：
 
 ```sh
-pixi run --locked -e mne python tests/python_bench.py --file sub-001_task-26ByBiosemi_eeg.bdf
+pixi run --locked -e mne python benchmarks/python_bench.py --file sub-001_task-26ByBiosemi_eeg.bdf
 ```
 
 实测文件为 65,511,936 字节，SHA-256 为 `a3dcbdc69c5cd2b47c19cd2fcbe27ddbca0baa3deca6881b37e8e02fed970cda`。数据来自 Zhao Xiangyue 等人的 OpenNeuro ds005284 v1.0.0，CC0。记录时长 328 秒，采样率 1024 Hz。对照选取 A1–A32 和 B1–B32 共 64 个 EEG 通道，Status 为独立触发通道，未纳入电压比较。[数据集及作者](https://doi.org/10.18112/openneuro.ds005284.v1.0.0)

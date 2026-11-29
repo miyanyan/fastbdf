@@ -1,44 +1,26 @@
 #include <array>
-#include <cmath>
-#include <fastbdf/reader.hpp>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <limits>
 #include <tuple>
+
+#include <gtest/gtest.h>
+
+#include <fastbdf/reader.hpp>
+#include <fastbdf_test/temp_directory.hpp>
 using namespace fastbdf;
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
 namespace
 {
-void check(bool ok, const char* message)
-{
-    if (!ok) throw std::runtime_error(message);
-}
-template<class F>
-void invalid(F action)
-{
-    try {
-        action();
+#define EXPECT_ERROR_CODE(statement, expected) \
+    try {                                      \
+        statement;                             \
+        FAIL() << "Expected fastbdf::Error";   \
+    }                                          \
+    catch (const Error& error) {               \
+        EXPECT_EQ(error.code(), expected);     \
     }
-    catch (const Error& e) {
-        check(e.code() == Errc::invalid_file, "invalid file error category");
-        return;
-    }
-    throw std::runtime_error("accepted malformed file");
-}
-template<class F>
-void bad_seek(F action)
-{
-    try {
-        action();
-    }
-    catch (const Error& e) {
-        check(e.code() == Errc::invalid_argument, "seek error category");
-        return;
-    }
-    throw std::runtime_error("accepted invalid seek");
-}
 std::string field(std::string value, unsigned width)
 {
     value.resize(width, ' ');
@@ -93,75 +75,101 @@ void patch(const fs::path& path, std::uint64_t at, std::string_view value)
     f.seekp(static_cast<std::streamoff>(at));
     f.write(value.data(), static_cast<std::streamsize>(value.size()));
 }
-} // namespace
-int main()
+class ReaderTest : public ::testing::Test
 {
-    auto path =
-        fs::temp_directory_path() /
-        ("fastbdf-reader-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".edf");
-    struct Cleanup
-    {
-        fs::path p;
-        ~Cleanup()
-        {
-            std::error_code e;
-            fs::remove(p, e);
-        }
-    } cleanup{path};
-    try {
-        fixture(path);
-        auto r = Reader::open(path);
-        auto ids = r.select_unique({"A", "B"});
-        check(r.discontinuous() && r.record_onsets().size() == 2, "discontinuous metadata");
-        check(r.header().birthdate == "2000-01-01" && r.header().subsecond == 125ms, "structured metadata");
-        check(r.read_digital(ids, {500ms, 2500ms}) == std::vector<std::vector<std::int32_t>>{{10, -10}, {0}},
-              "discontinuous window");
-        const auto after_gap = r.sample_time(ids[0], 2);
-        check(after_gap.whole_nanoseconds == 2s && after_gap.numerator == 0 &&
-                  r.sample_index_at_or_after(ids[0], 1500ms) == 2,
-              "sample time includes the discontinuity");
-        check(r.read_digital(ids, {1s, 2s}) == std::vector<std::vector<std::int32_t>>(2), "gap window");
-        const auto& a = r.annotations();
-        check(a.size() == 1 && a[0].onset == 500ms && a[0].duration == 250ms && a[0].text == "\xc3\xa9",
-              "lazy UTF8 annotations");
-        std::vector<std::vector<std::int32_t>> reuse;
-        r.read_digital_into(ids, {0s, 3s}, reuse);
-        auto capacity = reuse[0].capacity();
-        r.read_digital_into(ids, {0s, 500ms}, reuse);
-        check(reuse[0] == std::vector<std::int32_t>{-10} && reuse[0].capacity() == capacity, "reused window capacity");
-        auto cursor = r.cursor(0);
-        cursor.seek(-1, std::ios_base::end);
-        check(cursor.tell() == 3, "end seek");
-        cursor.seek(-2, std::ios_base::cur);
-        check(cursor.tell() == 1, "relative seek");
-        cursor.rewind();
-        check(cursor.tell() == 0, "rewind");
-        bad_seek([&] { cursor.seek(std::numeric_limits<std::int64_t>::min(), std::ios_base::cur); });
-        bad_seek([&] { cursor.seek(1, std::ios_base::end); });
-        fixture(path, false, true);
-        auto extreme = Reader::open(path);
-        std::array<double, 4> physical{};
-        extreme.read_at(0, 0, physical);
-        check(physical == std::array<double, 4>{-1e308, 0, 1e308, 0}, "stable extreme interpolation");
-        fixture(path);
-        fs::resize_file(path, fs::file_size(path) - 1);
-        invalid([&] { Reader::open(path); });
-        fixture(path);
-        patch(path, 168, "32.01.24");
-        invalid([&] { Reader::open(path); });
-        fixture(path, false);
-        patch(path, 1024 + 70 + 6, "x");
-        auto lazy = Reader::open(path);
-        invalid([&] { lazy.annotations(); });
-        invalid([&] { Reader::open(path, AnnotationMode::all); });
-        fixture(path);
-        patch(path, 1024 + 6 + 9 + 6 + 1 + 4 + 1, std::string_view("\xc0\xaf", 2));
-        auto utf = Reader::open(path);
-        check(utf.annotations().at(0).text == "\xc0\xaf", "preserve raw annotation bytes");
-        return 0;
-    }
-    catch (const std::exception& e) {
-        std::cerr << e.what() << '\n';
-        return 1;
-    }
+protected:
+    fastbdf_test::TempDirectory temp;
+    const fs::path path = temp.path() / "recording.edf";
+};
+TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
+{
+    fixture(path);
+    auto r = Reader::open(path);
+    auto ids = r.select_unique({"A", "B"});
+    EXPECT_TRUE(r.discontinuous()) << "discontinuous metadata";
+    EXPECT_EQ(r.record_onsets().size(), 2) << "discontinuous metadata";
+    EXPECT_EQ(r.header().birthdate, "2000-01-01") << "structured metadata";
+    EXPECT_EQ(r.header().subsecond, 125ms) << "structured metadata";
+    EXPECT_EQ(r.read_digital(ids, {500ms, 2500ms}), (std::vector<std::vector<std::int32_t>>{{10, -10}, {0}}))
+        << "discontinuous window";
+    const auto after_gap = r.sample_time(ids[0], 2);
+    EXPECT_EQ(after_gap.whole_nanoseconds, 2s) << "sample time includes the discontinuity";
+    EXPECT_EQ(after_gap.numerator, 0) << "sample time includes the discontinuity";
+    EXPECT_EQ(r.sample_index_at_or_after(ids[0], 1500ms), 2) << "sample time includes the discontinuity";
+    EXPECT_EQ(r.read_digital(ids, {1s, 2s}), std::vector<std::vector<std::int32_t>>(2)) << "gap window";
 }
+TEST_F(ReaderTest, ReadsLazyUtf8Annotation)
+{
+    fixture(path);
+    auto r = Reader::open(path);
+    const auto& a = r.annotations();
+    ASSERT_EQ(a.size(), 1) << "lazy UTF8 annotations";
+    EXPECT_EQ(a[0].onset, 500ms) << "lazy UTF8 annotations";
+    EXPECT_EQ(a[0].duration, 250ms) << "lazy UTF8 annotations";
+    EXPECT_EQ(a[0].text, "\xc3\xa9") << "lazy UTF8 annotations";
+}
+TEST_F(ReaderTest, ReusesWindowOutputCapacity)
+{
+    fixture(path);
+    auto r = Reader::open(path);
+    const auto ids = r.select_unique({"A", "B"});
+    std::vector<std::vector<std::int32_t>> reuse;
+    r.read_digital_into(ids, {0s, 3s}, reuse);
+    ASSERT_EQ(reuse.size(), 2);
+    auto capacity = reuse[0].capacity();
+    r.read_digital_into(ids, {0s, 500ms}, reuse);
+    ASSERT_EQ(reuse.size(), 2);
+    EXPECT_EQ(reuse[0], std::vector<std::int32_t>{-10}) << "reused window capacity";
+    EXPECT_EQ(reuse[0].capacity(), capacity) << "reused window capacity";
+}
+TEST_F(ReaderTest, SeeksRelativeToCurrentPositionAndEnd)
+{
+    fixture(path);
+    auto r = Reader::open(path);
+    auto cursor = r.cursor(0);
+    cursor.seek(-1, std::ios_base::end);
+    EXPECT_EQ(cursor.tell(), 3) << "end seek";
+    cursor.seek(-2, std::ios_base::cur);
+    EXPECT_EQ(cursor.tell(), 1) << "relative seek";
+    cursor.rewind();
+    EXPECT_EQ(cursor.tell(), 0) << "rewind";
+    EXPECT_ERROR_CODE(cursor.seek(std::numeric_limits<std::int64_t>::min(), std::ios_base::cur),
+                      Errc::invalid_argument);
+    EXPECT_ERROR_CODE(cursor.seek(1, std::ios_base::end), Errc::invalid_argument);
+}
+TEST_F(ReaderTest, ExtremePhysicalInterpolation)
+{
+    fixture(path, false, true);
+    auto extreme = Reader::open(path);
+    std::array<double, 4> physical{};
+    extreme.read_at(0, 0, physical);
+    EXPECT_EQ(physical, (std::array<double, 4>{-1e308, 0, 1e308, 0}));
+}
+TEST_F(ReaderTest, RejectsTruncatedFile)
+{
+    fixture(path);
+    fs::resize_file(path, fs::file_size(path) - 1);
+    EXPECT_ERROR_CODE(Reader::open(path), Errc::invalid_file);
+}
+TEST_F(ReaderTest, RejectsInvalidDate)
+{
+    fixture(path);
+    patch(path, 168, "32.01.24");
+    EXPECT_ERROR_CODE(Reader::open(path), Errc::invalid_file);
+}
+TEST_F(ReaderTest, RejectsMalformedLazyAndEagerAnnotations)
+{
+    fixture(path, false);
+    patch(path, 1024 + 70 + 6, "x");
+    auto lazy = Reader::open(path);
+    EXPECT_ERROR_CODE(lazy.annotations(), Errc::invalid_file);
+    EXPECT_ERROR_CODE(Reader::open(path, AnnotationMode::all), Errc::invalid_file);
+}
+TEST_F(ReaderTest, PreservesRawAnnotationBytes)
+{
+    fixture(path);
+    patch(path, 1024 + 6 + 9 + 6 + 1 + 4 + 1, std::string_view("\xc0\xaf", 2));
+    auto utf = Reader::open(path);
+    EXPECT_EQ(utf.annotations().at(0).text, "\xc0\xaf") << "preserve raw annotation bytes";
+}
+} // namespace
