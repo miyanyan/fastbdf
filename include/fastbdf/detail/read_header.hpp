@@ -191,14 +191,13 @@ inline ReadHeader read_header(const FileSource& file)
         s.label = trim(field(signal_header::label, i));
         s.transducer = trim(field(signal_header::transducer, i));
         s.unit = trim(field(signal_header::unit, i));
-        s.physical_min = number(field(signal_header::physical_min, i), "physical minimum");
-        s.physical_max = number(field(signal_header::physical_max, i), "physical maximum");
+        s.physical_range.min = number(field(signal_header::physical_min, i), "physical minimum");
+        s.physical_range.max = number(field(signal_header::physical_max, i), "physical maximum");
         auto mn = integer(field(signal_header::digital_min, i), "digital minimum");
         auto mx = integer(field(signal_header::digital_max, i), "digital maximum");
         if (!format.allows_digital_range(mn, mx)) throw Error("Invalid digital range");
-        s.digital_min = static_cast<std::int32_t>(mn);
-        s.digital_max = static_cast<std::int32_t>(mx);
-        if (s.physical_min == s.physical_max) throw Error("Invalid physical range");
+        s.digital_range = DigitalRange{static_cast<std::int32_t>(mn), static_cast<std::int32_t>(mx)};
+        if (s.physical_range.min == s.physical_range.max) throw Error("Invalid physical range");
         s.prefilter = trim(field(signal_header::prefilter, i));
         auto samples = integer(field(signal_header::samples_per_record, i), "samples per record");
         if (samples <= 0 || samples > (std::numeric_limits<std::uint32_t>::max)())

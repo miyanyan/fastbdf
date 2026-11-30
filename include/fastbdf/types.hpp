@@ -48,23 +48,34 @@ enum class Format
     bdf_plus
 };
 
+struct DigitalRange
+{
+    std::int32_t min;
+    std::int32_t max;
+};
+
+struct PhysicalRange
+{
+    double min;
+    double max;
+};
+
 namespace detail
 {
 struct FormatSpec
 {
     unsigned sample_bytes;
-    std::int32_t digital_min;
-    std::int32_t digital_max;
+    DigitalRange digital_range;
     std::string_view annotation_label;
 
     constexpr bool allows_digital_range(std::int64_t minimum, std::int64_t maximum) const
     {
-        return digital_min <= minimum && minimum < maximum && maximum <= digital_max;
+        return digital_range.min <= minimum && minimum < maximum && maximum <= digital_range.max;
     }
 };
 
-inline constexpr FormatSpec edf_spec{2, -32768, 32767, "EDF Annotations"};
-inline constexpr FormatSpec bdf_spec{3, -8388608, 8388607, "BDF Annotations"};
+inline constexpr FormatSpec edf_spec{2, {-32768, 32767}, "EDF Annotations"};
+inline constexpr FormatSpec bdf_spec{3, {-8388608, 8388607}, "BDF Annotations"};
 
 constexpr bool is_bdf(Format format)
 {
@@ -101,10 +112,9 @@ struct SignalSpec
     std::string unit;
     std::string transducer;
     std::string prefilter;
-    double physical_min = -1;
-    double physical_max = 1;
-    std::int32_t digital_min = detail::edf_spec.digital_min;
-    std::int32_t digital_max = detail::edf_spec.digital_max;
+    PhysicalRange physical_range{-1, 1};
+    // An omitted range is resolved against the final format by Writer::create().
+    std::optional<DigitalRange> digital_range;
     std::uint32_t samples_per_record = 1;
 };
 
@@ -177,17 +187,10 @@ struct RecordingInfo
     std::string recording_additional;
     std::vector<SignalSpec> signals;
 
-  // Set format first. The full digital range follows the sample width.
-    SignalSpec& add_signal(std::string label, std::uint32_t samples_per_record)
+    void add_signal(SignalSpec signal)
     {
-        if (!samples_per_record) throw Error("A signal needs at least one sample per record");
-        SignalSpec signal;
-        signal.label = std::move(label);
-        signal.samples_per_record = samples_per_record;
-        const auto& spec = detail::format_spec(format);
-        signal.digital_min = spec.digital_min;
-        signal.digital_max = spec.digital_max;
-        return signals.emplace_back(std::move(signal));
+        if (!signal.samples_per_record) throw Error("A signal needs at least one sample per record");
+        signals.push_back(std::move(signal));
     }
 };
 

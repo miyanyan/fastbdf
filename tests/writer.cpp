@@ -31,8 +31,7 @@ protected:
         SignalSpec signal;
         signal.label = "x";
         signal.samples_per_record = 3;
-        signal.digital_min = -100;
-        signal.digital_max = 100;
+        signal.digital_range = DigitalRange{-100, 100};
         info.signals = {signal, signal};
     }
 };
@@ -57,7 +56,7 @@ TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
     w.finish();
     w.finish();
     EXPECT_THROW(w.flush(), Error);
-    EXPECT_THROW(w.write_digital_record(digital), Error);
+    EXPECT_THROW(w.write_record(digital), Error);
     auto bytes = contents(path);
     EXPECT_EQ(bytes.substr(236, 8), "1       ");
     auto first = position == AnnotationPosition::start ? 1264u : 1024u;
@@ -85,7 +84,7 @@ TEST_P(WriterFormats, AcceptsDataAfterEmptyFinish)
     auto w = Writer::create(path, info);
     EXPECT_THROW(w.finish(), Error);
     std::int32_t data[6]{};
-    w.write_digital_record(data);
+    w.write_record(data);
     w.finish();
 }
 TEST_F(WriterTest, RejectsReservedAnnotationLabels)
@@ -106,7 +105,7 @@ TEST_F(WriterTest, WritesExtendedAnnotationCapacity)
     opts.annotation_bytes_per_signal = 600;
     auto w = Writer::create(path, info, opts);
     std::int32_t data[6]{};
-    w.write_digital_record(data);
+    w.write_record(data);
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(512, 'a')});
     w.finish();
     EXPECT_NE(contents(path).find(std::string(40, 'a') + '\x14'), std::string::npos);
@@ -117,7 +116,7 @@ TEST_F(WriterTest, FormatsAncientBirthdate)
     young.birthdate = "0001-01-01";
     auto w = Writer::create(path, young);
     std::int32_t data[6]{};
-    w.write_digital_record(data);
+    w.write_record(data);
     w.finish();
     EXPECT_NE(contents(path).find("01-JAN-0001"), std::string::npos);
 }
@@ -156,12 +155,12 @@ TEST_F(WriterTest, RecoversFromInsufficientAnnotationCapacity)
     opts.annotation_bytes_per_signal = 32;
     auto w = Writer::create(path, info, opts);
     std::int32_t data[6]{};
-    w.write_digital_record(data);
+    w.write_record(data);
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(22, 'a')});
     w.add_annotation({std::chrono::nanoseconds{}, {}, "later"});
     EXPECT_THROW(w.finish(), Error);
     EXPECT_EQ(w.records_written(), 1);
-    w.write_digital_record(data);
+    w.write_record(data);
     w.finish();
     EXPECT_EQ(w.records_written(), 2);
     EXPECT_NE(contents(path).find("later"), std::string::npos);
@@ -184,23 +183,21 @@ TEST_F(WriterTest, RejectsAnnotationCapacityOverflow)
 TEST_F(WriterTest, WritesTinyPhysicalRange)
 {
     RecordingInfo tiny = info;
-    tiny.signals[0].physical_min = 1e-9;
-    tiny.signals[0].physical_max = 2e-9;
+    tiny.signals[0].physical_range = {1e-9, 2e-9};
     auto w = Writer::create(path, tiny);
     std::int32_t data[6]{};
-    w.write_digital_record(data);
+    w.write_record(data);
     w.finish();
 }
 TEST_F(WriterTest, InterpolatesHugePhysicalRange)
 {
     RecordingInfo huge = info;
     for (auto& s : huge.signals) {
-        s.physical_min = -1e308;
-        s.physical_max = 1e308;
+        s.physical_range = {-1e308, 1e308};
     }
     auto w = Writer::create(path, huge);
     double data[] = {-1e308, 0, 1e308, -1e308, 0, 1e308};
-    w.write_physical_record(data);
+    w.write_record(data);
     w.finish();
     auto b = contents(path);
     EXPECT_EQ(sample(b, 1024), -100);
@@ -229,7 +226,7 @@ TEST_F(WriterTest, WritesPackedAndShortBdfRecords)
                                 std::byte{4},    std::byte{0},    std::byte{0}};
     w.write_packed_record(packed);
     std::int16_t short_data[] = {-101, 0, 101, -101, 0, 101};
-    w.write_short_record(short_data);
+    w.write_record(short_data);
     w.finish();
     const auto b = contents(path);
     EXPECT_EQ(b.substr(1024, sizeof(packed)), std::string(reinterpret_cast<const char*>(packed), sizeof(packed)));

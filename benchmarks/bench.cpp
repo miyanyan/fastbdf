@@ -73,8 +73,7 @@ struct Dataset
             fastbdf::SignalSpec signal;
             signal.label = "ch" + std::to_string(c);
             signal.samples_per_record = spr;
-            signal.digital_min = -8388608;
-            signal.digital_max = 8388607;
+            signal.digital_range = fastbdf::DigitalRange{-8388608, 8388607};
             info.signals.push_back(signal);
         }
         for (unsigned i = 0; i < record.size(); ++i)
@@ -91,7 +90,7 @@ struct Dataset
         if (fast) {
             auto writer = fastbdf::Writer::create(path, info);
             for (unsigned r = 0; r < records; ++r)
-                writer.write_digital_record(record);
+                writer.write_record(record);
             writer.finish();
         }
         else {
@@ -101,10 +100,10 @@ struct Dataset
                 for (unsigned c = 0; c < channels; ++c) {
                     const auto& signal = info.signals[c];
                     check(edf_set_samplefrequency(handle, c, spr) == 0);
-                    check(edf_set_digital_minimum(handle, c, signal.digital_min) == 0);
-                    check(edf_set_digital_maximum(handle, c, signal.digital_max) == 0);
-                    check(edf_set_physical_minimum(handle, c, signal.physical_min) == 0);
-                    check(edf_set_physical_maximum(handle, c, signal.physical_max) == 0);
+                    check(edf_set_digital_minimum(handle, c, signal.digital_range->min) == 0);
+                    check(edf_set_digital_maximum(handle, c, signal.digital_range->max) == 0);
+                    check(edf_set_physical_minimum(handle, c, signal.physical_range.min) == 0);
+                    check(edf_set_physical_maximum(handle, c, signal.physical_range.max) == 0);
                     check(edf_set_label(handle, c, signal.label.c_str()) == 0);
                 }
                 for (unsigned r = 0; r < records; ++r)

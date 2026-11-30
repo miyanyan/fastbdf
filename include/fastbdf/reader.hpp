@@ -25,8 +25,7 @@ template<class R>
 concept SampleOutput = std::convertible_to<R, std::span<std::int32_t>> || std::convertible_to<R, std::span<double>>;
 
 // Position-independent reads and independent Cursor objects may run
-// concurrently. Reopening the reader and its legacy implicit cursors require
-// synchronization.
+// concurrently. Each cursor tracks its own sample position.
 class Reader
 {
   // Prefer per-channel reads when the requested data occupies under roughly
@@ -38,9 +37,8 @@ class Reader
         return std::max<std::uint64_t>(1, target_batch_bytes / header_.record_bytes);
     }
 
+    detail::FileSource file_;
     detail::ReadHeader header_;
-    std::optional<detail::FileSource> file_;
-    std::vector<std::uint64_t> cursors_;
     mutable std::vector<Annotation> annotations_;
     std::vector<std::chrono::nanoseconds> record_onsets_;
     mutable bool annotations_loaded_ = true;
@@ -84,11 +82,6 @@ class Reader
         }
         return first;
     }
-    void read_bytes(std::uint64_t offset, std::span<char> out) const
-    {
-        if (!file_) throw Error("Reader is not open");
-        file_->read_at(offset, out);
-    }
     const detail::Channel& channel(std::size_t signal) const
     {
         if (signal >= header_.data_channels.size()) throw Error("Signal index out of range");
@@ -107,7 +100,7 @@ class Reader
         const auto last_record = (first + count - 1) / spr;
         std::array<char, 1024> small_buffer;
         if (first_record == last_record && count <= small_buffer.size() / header_.width) {
-            read_bytes(
+            file_.read_at(
                 header_.header_bytes + first_record * header_.record_bytes + ch.offset + (first % spr) * header_.width,
                 std::span<char>(small_buffer).first(count * header_.width));
             detail::decode(header_.width, reinterpret_cast<const unsigned char*>(small_buffer.data()), out.first(count),
@@ -122,7 +115,7 @@ class Reader
                 const auto lo = r == first_record ? first % spr : 0;
                 const auto hi = r == last_record ? (first + count - 1) % spr + 1 : spr;
                 bytes.resize(static_cast<std::size_t>(hi - lo) * header_.width);
-                read_bytes(header_.header_bytes + r * header_.record_bytes + ch.offset + lo * header_.width, bytes);
+                file_.read_at(header_.header_bytes + r * header_.record_bytes + ch.offset + lo * header_.width, bytes);
                 detail::decode(header_.width, reinterpret_cast<const unsigned char*>(bytes.data()),
                                out.subspan(written, static_cast<std::size_t>(hi - lo)), ch.spec);
                 written += static_cast<std::size_t>(hi - lo);
@@ -139,7 +132,7 @@ class Reader
             const auto size = detail::product(n, header_.record_bytes);
             if (size > buffer.max_size()) throw Error("Data record too large");
             buffer.resize(static_cast<std::size_t>(size));
-            read_bytes(header_.header_bytes + detail::product(r, header_.record_bytes), buffer);
+            file_.read_at(header_.header_bytes + detail::product(r, header_.record_bytes), buffer);
             for (std::uint64_t j = 0; j < n; ++j) {
                 const auto record = r + j;
                 const auto lo = record == first_record ? first % spr : 0;
@@ -203,7 +196,7 @@ class Reader
         for (auto r = first_record; r < end_record;) {
             const auto n = (std::min)(batch, end_record - r);
             buffer.resize(static_cast<std::size_t>(detail::product(n, header_.record_bytes)));
-            read_bytes(header_.header_bytes + r * header_.record_bytes, buffer);
+            file_.read_at(header_.header_bytes + r * header_.record_bytes, buffer);
             for (std::size_t i = 0; i < signals.size(); ++i) {
                 const auto& ch = channel(signals[i]);
                 const auto spr = ch.spec.samples_per_record;
@@ -284,33 +277,21 @@ public:
             return n;
         }
     };
-    Reader() = default;
     explicit Reader(const std::filesystem::path& path, AnnotationMode mode = AnnotationMode::lazy)
-    {
-        reopen(path, mode);
+    try
+        : file_(path)
+        , header_(detail::read_header(file_)) {
+        initialize_annotations(mode);
     }
+    catch (const Error& error) {
+        if (error.code() == Errc::io) throw;
+        throw Error(error.what(), Errc::invalid_file);
+    }
+
     Reader(const Reader&) = delete;
     Reader& operator=(const Reader&) = delete;
     Reader(Reader&&) = default;
     Reader& operator=(Reader&&) = default;
-    static Reader open(const std::filesystem::path& path, AnnotationMode mode = AnnotationMode::lazy)
-    {
-        return Reader(path, mode);
-    }
-    void reopen(const std::filesystem::path& path, AnnotationMode mode = AnnotationMode::lazy)
-    {
-    // Parse into a temporary object so failed reopen preserves the previous
-    // reader.
-        Reader next;
-        try {
-            next.open_impl(path, mode);
-        }
-        catch (const Error& error) {
-            if (error.code() == Errc::io) throw;
-            throw Error(error.what(), Errc::invalid_file);
-        }
-        *this = std::move(next);
-    }
 
 private:
     bool read_annotation_record(std::uint64_t record, AnnotationMode mode, std::vector<char>& bytes,
@@ -320,7 +301,7 @@ private:
         for (const auto& channel : header_.channels) {
             if (!channel.annotation) continue;
             bytes.resize(static_cast<std::size_t>(channel.spec.samples_per_record) * header_.width);
-            read_bytes(header_.header_bytes + record * header_.record_bytes + channel.offset, bytes);
+            file_.read_at(header_.header_bytes + record * header_.record_bytes + channel.offset, bytes);
             if (detail::parse_tals(bytes, first, mode, onset, annotations_)) return true;
             if (mode == AnnotationMode::none) break;
             first = false;
@@ -334,15 +315,12 @@ private:
         const std::chrono::nanoseconds expected = previous + duration;
         if (header_.discontinuous ? onset < expected : onset != expected) throw Error("Invalid record onset sequence");
     }
-    void open_impl(const std::filesystem::path& path, AnnotationMode mode)
+    void initialize_annotations(AnnotationMode mode)
     {
-        file_.emplace(path);
-        header_ = detail::read_header(*file_);
         if (header_.discontinuous) {
             if (header_.records > record_onsets_.max_size()) throw Error("Too many data records");
             record_onsets_.resize(static_cast<std::size_t>(header_.records));
         }
-        cursors_.resize(header_.data_channels.size());
         if (header_.info.format == Format::edf_plus || header_.info.format == Format::bdf_plus) {
             if (std::none_of(header_.channels.begin(), header_.channels.end(),
                              [](const detail::Channel& c) { return c.annotation; }))
@@ -500,19 +478,9 @@ public:
     {
         return select_unique(std::span<const std::string_view>(labels.begin(), labels.size()));
     }
-    // The cursor borrows this reader. Keep it alive and recreate the cursor after a move or reopen.
+    // The cursor borrows this reader. Keep it alive and recreate the cursor after a move.
     Cursor cursor(std::size_t id) const& { return Cursor(*this, id); }
     Cursor cursor(std::size_t) const&& = delete;
-    void seek(std::size_t id, std::uint64_t sample)
-    {
-        if (sample > sample_count(id)) throw Error("Sample offset out of range");
-        cursors_[id] = sample;
-    }
-    std::uint64_t tell(std::size_t id) const
-    {
-        channel(id);
-        return cursors_[id];
-    }
     std::size_t read_at(std::size_t id, std::uint64_t first, std::span<std::int32_t> out) const
     {
         return read_at_impl(id, first, out);
@@ -520,13 +488,6 @@ public:
     std::size_t read_at(std::size_t id, std::uint64_t first, std::span<double> out) const
     {
         return read_at_impl(id, first, out);
-    }
-    template<SampleOutput R>
-    std::size_t read(std::size_t id, R&& out)
-    {
-        auto n = read_at(id, tell(id), std::forward<R>(out));
-        cursors_[id] += n;
-        return n;
     }
     std::vector<std::vector<std::int32_t>> read_digital(std::span<const std::size_t> ids, TimeRange range) const
     {

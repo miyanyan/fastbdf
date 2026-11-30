@@ -18,12 +18,8 @@ void generate(const std::filesystem::path& dir)
         h.format = formats[f];
         h.start = std::chrono::local_days{std::chrono::year{2000} / 1 / 1};
         h.record_duration = 500ms;
-        for (auto n : {16u, 7u}) {
-            auto& s = h.add_signal("channel" + std::to_string(h.signals.size()), n);
-            s.unit = h.signals.size() == 1 ? "uV" : "V";
-            s.physical_min = h.signals.size() == 1 ? -100 : -0.1;
-            s.physical_max = h.signals.size() == 1 ? 100 : 0.1;
-        }
+        h.add_signal({.label = "channel0", .unit = "uV", .physical_range = {-100, 100}, .samples_per_record = 16});
+        h.add_signal({.label = "channel1", .unit = "V", .physical_range = {-0.1, 0.1}, .samples_per_record = 7});
         auto w = Writer::create(dir / (std::string(names[f]) + (f % 2 ? ".bdf" : ".edf")), h);
         if (f >= 2) {
             w.add_annotation({250ms, 125ms, "event \xce\xb1"});
@@ -31,10 +27,12 @@ void generate(const std::filesystem::path& dir)
         }
         for (int r = 0; r < 4; ++r) {
             std::vector<std::int32_t> values;
-            for (const auto& s : h.signals)
+            for (const auto& s : w.info().signals)
                 for (unsigned i = 0; i < s.samples_per_record; ++i)
-                    values.push_back(i % 5 == 0 ? s.digital_min : i % 5 == 1 ? s.digital_max : (r * 31 + int(i) - 40));
-            w.write_digital_record(values);
+                    values.push_back(i % 5 == 0   ? s.digital_range->min
+                                     : i % 5 == 1 ? s.digital_range->max
+                                                  : (r * 31 + int(i) - 40));
+            w.write_record(values);
         }
         w.finish();
     }

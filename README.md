@@ -24,7 +24,7 @@ target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
 #include <fastbdf/fastbdf.hpp>
 using namespace std::chrono_literals;
 
-auto file = fastbdf::Reader::open("night.bdf");
+fastbdf::Reader file("night.bdf");
 auto ids = file.select_unique({"Fp1", "Temp"});
 auto values = file.read_physical(ids, {30s, 40s});
 auto first = file.sample_index_at_or_after(ids[0], 30s);
@@ -41,7 +41,7 @@ cursor.seek(-512, std::ios_base::end);  // 该通道至少有 512 个样本
 auto n = cursor.read(chunk);    // 只使用 chunk 的前 n 个元素
 ```
 
-`file.read_at(id, first, out)` 支持按绝对位置并发读取。`out` 可以是可写数组、`std::vector` 或 `std::span`；`std::int32_t` 接收数字码，`double` 接收物理值。返回值是实际读取的样本数。每个 `Cursor` 独立维护位置，支持 `seek/tell/rewind`。游标借用 Reader，须在 Reader 移动、重新打开或销毁前结束使用。便捷的 `file.read(id, out)` 使用文件对象自己的每通道游标，多线程共享这些隐式游标时由调用方同步。
+`file.read_at(id, first, out)` 支持按绝对位置并发读取。`out` 可以是可写数组、`std::vector` 或 `std::span`；`std::int32_t` 接收数字码，`double` 接收物理值。返回值是实际读取的样本数。每个 `Cursor` 独立维护位置，支持 `seek/tell/rewind`。游标借用 Reader，须在 Reader 移动或销毁前结束使用。多个游标可以独立读取同一通道。
 
 ## 写入并补记事件
 
@@ -51,24 +51,20 @@ auto n = cursor.read(chunk);    // 只使用 chunk 的前 n 个元素
 #include <fastbdf/fastbdf.hpp>
 using namespace std::chrono_literals;
 
-fastbdf::RecordingInfo info;
-info.format = fastbdf::Format::bdf_plus;
+fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
 info.record_duration = 1s;
-auto& eeg = info.add_signal("Fp1", 4);  // 每条记录 4 个样本
-eeg.unit = "uV";
-eeg.physical_min = -100;
-eeg.physical_max = 100;
-info.add_signal("Temp", 1).unit = "C";
+info.add_signal({.label = "Fp1", .unit = "uV", .physical_range = {-100, 100}, .samples_per_record = 4});
+info.add_signal({.label = "Temp", .unit = "C", .samples_per_record = 1});
 
 auto writer = fastbdf::Writer::create("new.bdf", info);
-writer.write_digital_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
+writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
 writer.add_annotation({250ms, std::nullopt, "stimulus"});
 writer.finish();
 ```
 
-`create` 会覆盖目标路径。起始时间默认取本地系统时间，导出历史数据时应设置 `info.start` 和 `info.subsecond`。先选择格式再调用 `add_signal`，它会按 16 或 24 位设置数字范围。每次整记录输入按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
+`create` 会覆盖目标路径。起始时间默认取本地系统时间，导出历史数据时应设置 `info.start` 和 `info.subsecond`。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
 
-逐通道写入使用 `write_samples(samples)`，也可以用 `write_samples(channel, samples)` 显式核对通道顺序。每次传入该通道一条记录的样本，支持 C 数组、`std::array`、`std::vector` 和 `std::span` 等连续范围。`std::int16_t` 和 `std::int32_t` 按数字码写入，`float` 和 `double` 按物理值标定，换算使用双精度。
+逐通道写入使用 `write_samples(samples)`，也可以用 `write_samples(channel, samples)` 显式核对通道顺序。每次传入该通道一条记录的样本。两种写入方式都支持 C 数组、`std::array`、`std::vector` 和 `std::span` 等连续范围。`std::int16_t` 和 `std::int32_t` 按数字码写入，`float` 和 `double` 按物理值标定，换算使用双精度。
 
 `flush()` 刷出已完成的记录。`finish()` 校验是否有未完成的通道、写回晚到事件和记录数，成功后可以重复调用。要确认文件写入成功，必须显式调用它。写入期间内存保存尚待写回的事件。通过 `WriterOptions` 预留每条记录的注释通道数、每通道字节数和位置，容量不足会报错。
 

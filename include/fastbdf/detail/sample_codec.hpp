@@ -23,22 +23,24 @@ constexpr std::int32_t load_signed_le(const unsigned char* ptr)
 template<std::size_t Width, class T>
 inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec& s)
 {
-    const double gain = (s.physical_max - s.physical_min) / (static_cast<double>(s.digital_max) - s.digital_min);
+    const auto digital = *s.digital_range;
+    const auto physical = s.physical_range;
+    const double gain = (physical.max - physical.min) / (static_cast<double>(digital.max) - digital.min);
     for (auto& sample : out) {
         const auto raw = load_signed_le<Width>(ptr);
-        const auto value = std::clamp(raw, s.digital_min, s.digital_max);
+        const auto value = std::clamp(raw, digital.min, digital.max);
         if constexpr (std::is_same_v<T, std::int32_t>)
             sample = value;
-        else if (value == s.digital_min)
-            sample = s.physical_min;
-        else if (value == s.digital_max)
-            sample = s.physical_max;
+        else if (value == digital.min)
+            sample = physical.min;
+        else if (value == digital.max)
+            sample = physical.max;
         else if (std::isfinite(gain))
-            sample = s.physical_min + (static_cast<double>(value) - s.digital_min) * gain;
+            sample = physical.min + (static_cast<double>(value) - digital.min) * gain;
         else
             sample = std::lerp(
-                s.physical_min, s.physical_max,
-                (static_cast<double>(value) - s.digital_min) / (static_cast<double>(s.digital_max) - s.digital_min));
+                physical.min, physical.max,
+                (static_cast<double>(value) - digital.min) / (static_cast<double>(digital.max) - digital.min));
         ptr += Width;
     }
 }
@@ -58,29 +60,31 @@ inline void decode(unsigned width, const unsigned char* ptr, std::span<T> out, c
 
 inline std::int32_t to_digital(DigitalSample auto x, const SignalSpec& s)
 {
-    return std::clamp<std::int32_t>(x, s.digital_min, s.digital_max);
+    return std::clamp<std::int32_t>(x, s.digital_range->min, s.digital_range->max);
 }
 inline std::int32_t to_digital(PhysicalSample auto sample, const SignalSpec& s)
 {
+    const auto digital = *s.digital_range;
+    const auto physical = s.physical_range;
     const double x = sample;
     if (!std::isfinite(x)) throw Error("non-finite physical sample");
-    if (s.physical_min < s.physical_max) {
-        if (x <= s.physical_min) return s.digital_min;
-        if (x >= s.physical_max) return s.digital_max;
+    if (physical.min < physical.max) {
+        if (x <= physical.min) return digital.min;
+        if (x >= physical.max) return digital.max;
     }
     else {
-        if (x >= s.physical_min) return s.digital_min;
-        if (x <= s.physical_max) return s.digital_max;
+        if (x >= physical.min) return digital.min;
+        if (x <= physical.max) return digital.max;
     }
-    const auto bitvalue = (s.physical_max - s.physical_min) / (double(s.digital_max) - s.digital_min);
-    const auto offset = s.physical_max / bitvalue - s.digital_max;
+    const auto bitvalue = (physical.max - physical.min) / (double(digital.max) - digital.min);
+    const auto offset = physical.max / bitvalue - digital.max;
     auto value = x / bitvalue - offset;
     if (!std::isfinite(value) || !std::isfinite(bitvalue) || bitvalue == 0) {
-        const auto scale = (std::max)(std::abs(s.physical_min), std::abs(s.physical_max));
-        const auto fraction = (x / scale - s.physical_min / scale) / (s.physical_max / scale - s.physical_min / scale);
-        value = fraction * (double(s.digital_max) - s.digital_min) + s.digital_min;
+        const auto scale = (std::max)(std::abs(physical.min), std::abs(physical.max));
+        const auto fraction = (x / scale - physical.min / scale) / (physical.max / scale - physical.min / scale);
+        value = fraction * (double(digital.max) - digital.min) + digital.min;
     }
-    return static_cast<std::int32_t>(std::clamp(value, double(s.digital_min), double(s.digital_max)));
+    return static_cast<std::int32_t>(std::clamp(value, double(digital.min), double(digital.max)));
 }
 template<std::size_t Width, class T>
 inline void encode(std::span<const T> samples, const SignalSpec& signal, char* dest)

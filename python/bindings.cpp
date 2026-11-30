@@ -92,10 +92,10 @@ NB_MODULE(fastbdf, m)
         .def_ro("label", &SignalSpec::label)
         .def_ro("unit", &SignalSpec::unit)
         .def_ro("samples_per_record", &SignalSpec::samples_per_record)
-        .def_ro("physical_min", &SignalSpec::physical_min)
-        .def_ro("physical_max", &SignalSpec::physical_max)
-        .def_ro("digital_min", &SignalSpec::digital_min)
-        .def_ro("digital_max", &SignalSpec::digital_max);
+        .def_prop_ro("physical_min", [](const SignalSpec& s) { return s.physical_range.min; })
+        .def_prop_ro("physical_max", [](const SignalSpec& s) { return s.physical_range.max; })
+        .def_prop_ro("digital_min", [](const SignalSpec& s) { return s.digital_range->min; })
+        .def_prop_ro("digital_max", [](const SignalSpec& s) { return s.digital_range->max; });
     nb::class_<PythonReader>(m, "Reader")
         .def(nb::init<const std::filesystem::path&, AnnotationMode>(), "path"_a,
              "annotation_mode"_a = AnnotationMode::all)

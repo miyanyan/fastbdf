@@ -62,10 +62,8 @@ static RecordingInfo info(bool bdf)
         s.label = "channel" + std::to_string(h.signals.size());
         s.unit = "uV";
         s.samples_per_record = n;
-        s.physical_min = -100;
-        s.physical_max = 100;
-        s.digital_min = bdf ? -8388608 : -32768;
-        s.digital_max = bdf ? 8388607 : 32767;
+        s.physical_range = {-100, 100};
+        s.digital_range = DigitalRange{bdf ? -8388608 : -32768, bdf ? 8388607 : 32767};
         h.signals.push_back(s);
     }
     return h;
@@ -74,7 +72,7 @@ static std::vector<std::int32_t> values(const SignalSpec& s, unsigned r)
 {
     std::vector<std::int32_t> v(s.samples_per_record);
     for (unsigned i = 0; i < v.size(); ++i)
-        v[i] = i % 3 == 0 ? s.digital_min : i % 3 == 1 ? s.digital_max : int(r * 31 + i) - 100;
+        v[i] = i % 3 == 0 ? s.digital_range->min : i % 3 == 1 ? s.digital_range->max : int(r * 31 + i) - 100;
     return v;
 }
 static void create_fast(const std::filesystem::path& p, const RecordingInfo& h,
@@ -90,7 +88,7 @@ static void create_fast(const std::filesystem::path& p, const RecordingInfo& h,
             auto v = values(s, r);
             all.insert(all.end(), v.begin(), v.end());
         }
-        w.write_digital_record(all);
+        w.write_record(all);
     }
     w.finish();
 }
@@ -116,10 +114,10 @@ static void create_upstream(const std::filesystem::path& p, const RecordingInfo&
             ASSERT_EQ(edf_set_samplefrequency(f, i, s.samples_per_record), 0);
             ASSERT_EQ(edf_set_label(f, i, s.label.c_str()), 0);
             ASSERT_EQ(edf_set_physical_dimension(f, i, s.unit.c_str()), 0);
-            ASSERT_EQ(edf_set_physical_minimum(f, i, s.physical_min), 0);
-            ASSERT_EQ(edf_set_physical_maximum(f, i, s.physical_max), 0);
-            ASSERT_EQ(edf_set_digital_minimum(f, i, s.digital_min), 0);
-            ASSERT_EQ(edf_set_digital_maximum(f, i, s.digital_max), 0);
+            ASSERT_EQ(edf_set_physical_minimum(f, i, s.physical_range.min), 0);
+            ASSERT_EQ(edf_set_physical_maximum(f, i, s.physical_range.max), 0);
+            ASSERT_EQ(edf_set_digital_minimum(f, i, s.digital_range->min), 0);
+            ASSERT_EQ(edf_set_digital_maximum(f, i, s.digital_range->max), 0);
         }
         for (const auto& a : annotations)
             ASSERT_EQ(edfwrite_annotation_utf8_hr(f, a.onset.count() / 1000,
@@ -173,10 +171,10 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
             }
             {
                 ASSERT_EQ(spec.samples_per_record, ref.smp_in_datarecord) << "signal scaling differential";
-                ASSERT_EQ(spec.digital_min, ref.dig_min) << "signal scaling differential";
-                ASSERT_EQ(spec.digital_max, ref.dig_max) << "signal scaling differential";
-                ASSERT_EQ(spec.physical_min, ref.phys_min) << "signal scaling differential";
-                ASSERT_EQ(spec.physical_max, ref.phys_max) << "signal scaling differential";
+                ASSERT_EQ(spec.digital_range->min, ref.dig_min) << "signal scaling differential";
+                ASSERT_EQ(spec.digital_range->max, ref.dig_max) << "signal scaling differential";
+                ASSERT_EQ(spec.physical_range.min, ref.phys_min) << "signal scaling differential";
+                ASSERT_EQ(spec.physical_range.max, ref.phys_max) << "signal scaling differential";
             }
             auto& s = h.signals[id];
             std::vector<std::int32_t> expected;
@@ -241,15 +239,14 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
     h.subsecond = 0ns;
     h.record_duration = 1s;
     for (auto& s : h.signals) {
-        s.digital_min = -100;
-        s.digital_max = 200;
+        s.digital_range = DigitalRange{-100, 200};
     }
     auto f = dir / (bdf ? "physical-fast.bdf" : "physical-fast.edf");
     auto u = dir / (bdf ? "physical-upstream.bdf" : "physical-upstream.edf");
     std::vector<double> samples{-200, -100, -99.99, -1, 0, 1, 99.99, 100, 200, 0.0001};
     {
         auto w = Writer::create(f, h);
-        w.write_physical_record(samples);
+        w.write_record(samples);
         w.finish();
     }
     int handle = edfopen_file_writeonly(u.string().c_str(), bdf ? EDFLIB_FILETYPE_BDFPLUS : EDFLIB_FILETYPE_EDFPLUS, 2);
@@ -258,10 +255,10 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
     for (unsigned c = 0; c < 2; ++c) {
         auto& s = h.signals[c];
         ASSERT_EQ(edf_set_samplefrequency(handle, c, s.samples_per_record), 0);
-        ASSERT_EQ(edf_set_physical_minimum(handle, c, s.physical_min), 0);
-        ASSERT_EQ(edf_set_physical_maximum(handle, c, s.physical_max), 0);
-        ASSERT_EQ(edf_set_digital_minimum(handle, c, s.digital_min), 0);
-        ASSERT_EQ(edf_set_digital_maximum(handle, c, s.digital_max), 0);
+        ASSERT_EQ(edf_set_physical_minimum(handle, c, s.physical_range.min), 0);
+        ASSERT_EQ(edf_set_physical_maximum(handle, c, s.physical_range.max), 0);
+        ASSERT_EQ(edf_set_digital_minimum(handle, c, s.digital_range->min), 0);
+        ASSERT_EQ(edf_set_digital_maximum(handle, c, s.digital_range->max), 0);
     }
     ASSERT_EQ(edfwrite_physical_samples(handle, samples.data()), 0);
     ASSERT_EQ(edfwrite_physical_samples(handle, samples.data() + 7), 0);
@@ -316,7 +313,7 @@ static void annotation_modes(const std::filesystem::path& dir, bool bdf, std::si
         w.add_annotation({900ms, 250ms, "after"});
         std::vector<std::int32_t> record(10);
         for (unsigned i = 0; i < 4; ++i)
-            w.write_digital_record(record);
+            w.write_record(record);
         w.finish();
     }
     Reader reader(path, mode);
@@ -434,7 +431,7 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
                                 ASSERT_EQ(reader.read_at(c, r * n, samples), n) << "chain source samples";
                                 record.insert(record.end(), samples.begin(), samples.end());
                             }
-                            w.write_digital_record(record);
+                            w.write_record(record);
                         }
                         w.finish();
                     }

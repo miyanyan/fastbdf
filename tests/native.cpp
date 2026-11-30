@@ -24,6 +24,7 @@ namespace
 template<class R>
 concept CanCreateCursor = requires(R&& reader) { std::forward<R>(reader).cursor(0); };
 
+static_assert(!std::is_default_constructible_v<Reader>);
 static_assert(CanCreateCursor<Reader&> && CanCreateCursor<const Reader&>);
 static_assert(!CanCreateCursor<Reader> && !CanCreateCursor<const Reader>);
 static_assert(std::is_constructible_v<Reader::Cursor, Reader&, std::size_t>);
@@ -37,7 +38,6 @@ static_assert(!std::is_move_assignable_v<Writer>);
 template<class R>
 concept CanReadSamples = requires(Reader& reader, Reader::Cursor& cursor, R&& out) {
     reader.read_at(0, 0, std::forward<R>(out));
-    reader.read(0, std::forward<R>(out));
     cursor.read(std::forward<R>(out));
 };
 static_assert(CanReadSamples<std::int32_t (&)[2]> && CanReadSamples<std::vector<double>&> &&
@@ -47,6 +47,7 @@ static_assert(!CanReadSamples<std::span<const double>> && !CanReadSamples<std::v
 
 template<class R>
 concept CanWriteSamples = requires(Writer& w, const R& samples) {
+    w.write_record(samples);
     w.write_samples(samples);
     w.write_samples(0, samples);
 };
@@ -99,7 +100,7 @@ protected:
 };
 TEST_P(ClassicFormats, ReadsMetadataAndClippedPhysicalAndDigitalSamples)
 {
-    auto file = Reader::open(path);
+    Reader file(path);
     EXPECT_EQ(file.record_count(), 3) << "mixed sample rates";
     EXPECT_EQ(file.sample_rate(0), 6) << "mixed sample rates";
     EXPECT_EQ(file.sample_rate(1), 2) << "mixed sample rates";
@@ -115,7 +116,7 @@ TEST_P(ClassicFormats, ReadsMetadataAndClippedPhysicalAndDigitalSamples)
 }
 TEST_P(ClassicFormats, RepresentsFractionalSampleTimesExactly)
 {
-    auto file = Reader::open(path);
+    Reader file(path);
     const auto t = file.sample_time(0, 4); // 0.5 s + 1/6 s
     EXPECT_EQ(t.whole_nanoseconds, 666'666'666ns) << "exact fractional nanosecond for a sample in the second record";
     EXPECT_EQ(t.numerator * 3, 2 * t.denominator) << "exact fractional nanosecond for a sample in the second record";
@@ -127,7 +128,7 @@ TEST_P(ClassicFormats, RepresentsFractionalSampleTimesExactly)
 }
 TEST_P(ClassicFormats, ReadsHalfOpenMixedRateWindows)
 {
-    auto file = Reader::open(path);
+    Reader file(path);
     auto ids = file.select_unique({"Temp", "EEG"});
     auto data = file.read_digital(ids, {250ms, 1s});
     EXPECT_EQ(data, (std::vector<std::vector<std::int32_t>>{{21}, {0, 1, 9, 10}})) << "half-open mixed-rate window";
@@ -135,7 +136,7 @@ TEST_P(ClassicFormats, ReadsHalfOpenMixedRateWindows)
 }
 TEST_P(ClassicFormats, MaintainsIndependentDigitalAndPhysicalCursors)
 {
-    auto file = Reader::open(path);
+    Reader file(path);
     std::array<std::int32_t, 12> x{};
     auto one = file.cursor(0);
     auto two = file.cursor(0);
@@ -148,14 +149,12 @@ TEST_P(ClassicFormats, MaintainsIndependentDigitalAndPhysicalCursors)
     EXPECT_EQ(two.read(physical_sample), 1) << "independent physical cursor";
     EXPECT_EQ(physical_sample[0], 10) << "independent physical cursor";
     EXPECT_EQ(two.tell(), 1) << "independent physical cursor";
-    EXPECT_EQ(file.tell(0), 0) << "independent physical cursor";
-    EXPECT_EQ(file.read(0, physical_sample), 1) << "implicit physical cursor";
-    EXPECT_EQ(physical_sample[0], 10) << "implicit physical cursor";
-    EXPECT_EQ(file.tell(0), 1) << "implicit physical cursor";
+    EXPECT_EQ(file.read_at(0, 0, physical_sample), 1);
+    EXPECT_EQ(two.tell(), 1);
 }
 TEST_P(ClassicFormats, RejectsInvalidChannelAndWindow)
 {
-    auto file = Reader::open(path);
+    Reader file(path);
     std::array<std::int32_t, 12> x{};
     const auto ids = file.select_unique({"Temp", "EEG"});
     EXPECT_THROW(file.select_unique("absent"), Error);
@@ -164,7 +163,7 @@ TEST_P(ClassicFormats, RejectsInvalidChannelAndWindow)
 }
 TEST_P(ClassicFormats, SupportsConcurrentReads)
 {
-    auto file = Reader::open(path);
+    Reader file(path);
     std::array<std::int32_t, 12> x{};
     auto background = std::async(std::launch::async, [&] {
         std::array<std::int32_t, 6> out{};
@@ -191,7 +190,7 @@ TEST_F(NativeTest, RejectsTruncatedClassicFile)
     const auto p = temp.path() / "recording.dat";
     classic_fixture(p, false);
     fs::resize_file(p, fs::file_size(p) - 1);
-    EXPECT_THROW({ auto bad = Reader::open(p); }, Error);
+    EXPECT_THROW({ Reader bad(p); }, Error);
 }
 TEST_F(NativeTest, RejectsInconsistentRecordCount)
 {
@@ -202,7 +201,7 @@ TEST_F(NativeTest, RejectsInconsistentRecordCount)
         f.seekp(236);
         f << "10      ";
     }
-    EXPECT_THROW({ auto bad = Reader::open(p); }, Error);
+    EXPECT_THROW({ Reader bad(p); }, Error);
 }
 TEST_F(NativeTest, LongRecording)
 {
@@ -210,14 +209,14 @@ TEST_F(NativeTest, LongRecording)
     RecordingInfo info;
     info.format = Format::edf;
     info.record_duration = 99999999s;
-    info.add_signal("x", 1);
+    info.add_signal({.label = "x", .samples_per_record = 1});
     const auto last_in_range = (std::chrono::nanoseconds::max)().count() / info.record_duration.count();
     auto writer = Writer::create(path, info);
     for (std::int64_t r = 0; r <= last_in_range + 1; ++r)
-        writer.write_digital_record(std::array{static_cast<std::int32_t>(r)});
+        writer.write_record(std::array{static_cast<std::int32_t>(r)});
     writer.finish();
 
-    auto reader = Reader::open(path);
+    Reader reader(path);
     auto start = reader.record_start(last_in_range);
     EXPECT_EQ(start, info.record_duration * last_in_range) << "last representable start";
     EXPECT_THROW(reader.record_start(last_in_range + 1), Error);
@@ -239,7 +238,7 @@ TEST_F(NativeTest, AnnotationNanoseconds)
     writer.add_annotation({-1ns, 1ns, "one nanosecond"});
     writer.finish();
 
-    auto reader = Reader::open(path);
+    Reader reader(path);
     const auto& events = reader.annotations();
     ASSERT_EQ(events.size(), 2) << "signed nanosecond annotation round-trip";
     EXPECT_EQ(events[0].onset, minimum) << "signed nanosecond annotation round-trip";
@@ -254,12 +253,12 @@ TEST_F(NativeTest, SampleOffsetOverflow)
     info.format = Format::edf;
     info.record_duration = 90'000'000s;
     constexpr unsigned samples = 25'005;
-    info.add_signal("x", samples);
+    info.add_signal({.label = "x", .samples_per_record = samples});
     auto writer = Writer::create(path, info);
-    writer.write_short_record(std::vector<std::int16_t>(samples));
+    writer.write_record(std::vector<std::int16_t>(samples));
     writer.finish();
 
-    auto reader = Reader::open(path);
+    Reader reader(path);
     // At 14/15 of this record, elapsed nanoseconds times samples exceeds UINT64_MAX.
     const std::chrono::nanoseconds boundary = 84'000'000s;
     constexpr auto index = samples / 15 * 14;
@@ -280,9 +279,7 @@ TEST_F(NativeTest, WriteSamples)
     const auto path = temp.path() / "recording.dat";
     RecordingInfo info;
     for (const char* label : {"A", "B"}) {
-        auto& s = info.add_signal(label, 2);
-        s.digital_min = -100;
-        s.digital_max = 100;
+        info.add_signal({.label = label, .digital_range = DigitalRange{-100, 100}, .samples_per_record = 2});
     }
     auto w = Writer::create(path, info);
     const std::int16_t first[] = {-20, 30};
@@ -294,10 +291,44 @@ TEST_F(NativeTest, WriteSamples)
     const double second[] = {0.5, -0.5};
     w.write_samples(std::span{second});
     w.finish();
-    auto reader = Reader::open(path);
+    Reader reader(path);
     EXPECT_EQ(reader.read_digital(reader.select_unique({"A", "B"}), {0s, 2s}),
               (std::vector<std::vector<std::int32_t>>{{-20, 30, -50, 50}, {-100, 100, 50, -50}}))
         << "typed channel writes";
+}
+TEST_F(NativeTest, ResolvesDigitalRangesFromFinalFormat)
+{
+    RecordingInfo info;
+    info.add_signal({.label = "full"});
+    info.add_signal({.label = "limited", .digital_range = DigitalRange{-100, 100}});
+    const float endpoints[] = {1.0f, -1.0f};
+
+    for (const auto format : {Format::edf, Format::bdf, Format::edf_plus, Format::bdf_plus}) {
+        info.format = format;
+        const bool bdf = format == Format::bdf || format == Format::bdf_plus;
+        const auto path = temp.path() / "range.dat";
+        auto writer = Writer::create(path, info);
+        writer.write_record(endpoints);
+        writer.finish();
+
+        Reader reader(path);
+        const auto& full = reader.signals()[0].digital_range.value();
+        const auto& limited = reader.signals()[1].digital_range.value();
+        EXPECT_EQ(full.min, bdf ? -8388608 : -32768);
+        EXPECT_EQ(full.max, bdf ? 8388607 : 32767);
+        EXPECT_EQ(limited.min, -100);
+        EXPECT_EQ(limited.max, 100);
+        EXPECT_EQ(reader.read_digital(reader.select_unique({"full", "limited"}), {0s, 1s}),
+                  (std::vector<std::vector<std::int32_t>>{{full.max}, {limited.min}}));
+    }
+}
+
+TEST_F(NativeTest, RejectsDigitalRangeOutsideFinalFormat)
+{
+    RecordingInfo info{.format = Format::bdf};
+    info.add_signal({.label = "wide", .digital_range = DigitalRange{-8388608, 8388607}});
+    info.format = Format::edf;
+    EXPECT_THROW(Writer::create(temp.path() / "range.edf", info), Error);
 }
 TEST(NativeLinkage, HeaderOnlyCrossTranslationUnit)
 {
@@ -306,29 +337,26 @@ TEST(NativeLinkage, HeaderOnlyCrossTranslationUnit)
 TEST_F(NativeTest, RejectsNonAsciiSignalLabel)
 {
     RecordingInfo invalid_header;
-    invalid_header.add_signal("Andr\xe9", 1);
+    invalid_header.add_signal({.label = "Andr\xe9", .samples_per_record = 1});
     EXPECT_THROW(Writer::create(temp.path() / "non-ascii.edf", invalid_header), Error);
 }
 TEST_F(NativeTest, BdfEndpointsAndSanitizedAnnotationRoundTrip)
 {
     RecordingInfo info;
+    info.add_signal({.label = "Fp1", .physical_range = {-1e20, 1}, .samples_per_record = 2});
     info.format = Format::bdf_plus;
-    auto& lead = info.add_signal("Fp1", 2);
-    lead.physical_min = -1e20;
-    lead.physical_max = 1;
-    EXPECT_EQ(lead.digital_max, 8388607) << "BDF signal defaults";
     auto path = temp.path() / "endpoints.bdf";
     const std::array<std::int32_t, 2> endpoints{-8388608, 8388607};
     {
         auto writer = Writer::create(path, info);
-        writer.write_digital_record(endpoints);
+        writer.write_record(endpoints);
         writer.add_annotation({std::chrono::nanoseconds{},
                                {},
                                "a\x7f"
                                "b"});
         writer.finish();
     }
-    auto reader = Reader::open(path);
+    Reader reader(path);
     std::array<std::int32_t, 2> data{};
     EXPECT_EQ(reader.read_at(0, 0, data), data.size()) << "BDF digital endpoint round-trip";
     EXPECT_EQ(data, endpoints) << "BDF digital endpoint round-trip";

@@ -109,11 +109,14 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
     for (auto& s : info.signals) {
         if (!s.samples_per_record || s.samples_per_record > max_decimal_count(signal_header::samples_per_record))
             throw Error("invalid samples per record");
-        if (!format.allows_digital_range(s.digital_min, s.digital_max)) throw Error("invalid digital limits");
-        if (!std::isfinite(s.physical_min) || !std::isfinite(s.physical_max) || s.physical_min == s.physical_max)
+        const auto range = s.digital_range.value_or(format.digital_range);
+        if (!format.allows_digital_range(range.min, range.max)) throw Error("invalid digital limits");
+        s.digital_range = range;
+        if (!std::isfinite(s.physical_range.min) || !std::isfinite(s.physical_range.max) ||
+            s.physical_range.min == s.physical_range.max)
             throw Error("invalid physical limits");
-        const auto physical_min = decimal(s.physical_min);
-        const auto physical_max = decimal(s.physical_max);
+        const auto physical_min = decimal(s.physical_range.min);
+        const auto physical_max = decimal(s.physical_range.max);
         if (physical_min == physical_max) throw Error("physical limits collapse in header precision");
         auto parse = [](const std::string& str) {
             double x{};
@@ -121,8 +124,8 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
             if (r.ec != std::errc{}) throw Error("invalid calibration");
             return x;
         };
-        s.physical_min = parse(physical_min);
-        s.physical_max = parse(physical_max);
+        s.physical_range.min = parse(physical_min);
+        s.physical_range.max = parse(physical_max);
         const auto label = detail::trim_spaces(s.label);
         if (is_reserved_annotation_label(label)) throw Error("reserved annotation label");
         if (s.samples_per_record > (max_record_bytes - layout.data_bytes) / layout.sample_bytes)
@@ -190,10 +193,9 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     for (std::size_t i = 0; i < options.annotation_signals; ++i) {
         SignalSpec s{};
         s.label = format.annotation_label;
-        s.physical_min = -1;
-        s.physical_max = 1;
-        s.digital_min = format.digital_min;
-        s.digital_max = format.digital_max;
+        s.physical_range.min = -1;
+        s.physical_range.max = 1;
+        s.digital_range = format.digital_range;
         s.samples_per_record = static_cast<std::uint32_t>(options.annotation_bytes_per_signal / layout.sample_bytes);
         specs.insert(specs.begin() + static_cast<std::ptrdiff_t>(layout.annotation_index + i), std::move(s));
     }
@@ -204,10 +206,10 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     fields(signal_header::label, [](const auto& s) { return s.label; });
     fields(signal_header::transducer, [](const auto& s) { return s.transducer; });
     fields(signal_header::unit, [](const auto& s) { return s.unit; });
-    fields(signal_header::physical_min, [](const auto& s) { return decimal(s.physical_min); });
-    fields(signal_header::physical_max, [](const auto& s) { return decimal(s.physical_max); });
-    fields(signal_header::digital_min, [](const auto& s) { return std::to_string(s.digital_min); });
-    fields(signal_header::digital_max, [](const auto& s) { return std::to_string(s.digital_max); });
+    fields(signal_header::physical_min, [](const auto& s) { return decimal(s.physical_range.min); });
+    fields(signal_header::physical_max, [](const auto& s) { return decimal(s.physical_range.max); });
+    fields(signal_header::digital_min, [](const auto& s) { return std::to_string(s.digital_range->min); });
+    fields(signal_header::digital_max, [](const auto& s) { return std::to_string(s.digital_range->max); });
     fields(signal_header::prefilter, [](const auto& s) { return s.prefilter; });
     fields(signal_header::samples_per_record, [](const auto& s) { return std::to_string(s.samples_per_record); });
     return h;

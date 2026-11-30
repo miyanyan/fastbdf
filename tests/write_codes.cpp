@@ -65,7 +65,8 @@ void check_codes(const std::filesystem::path& path, const RecordingInfo& info, c
                 std::vector<std::int32_t> fast(n);
                 Codes ref(n);
                 {
-                    ASSERT_EQ(reader.read(c, fast), fast.size()) << "read count";
+                    ASSERT_EQ(reader.read_at(c, r * info.signals[c].samples_per_record, fast), fast.size())
+                        << "read count";
                     ASSERT_EQ(edfread_digital_samples(hdr->handle, static_cast<int>(c), n, ref.data()), n)
                         << "read count";
                 }
@@ -99,13 +100,15 @@ void compare_writers(const std::filesystem::path& dir, const char* name, const R
     {
         for (size_t c = 0; c < info.signals.size(); ++c) {
             const auto& s = info.signals[c];
+            const auto range =
+                s.digital_range.value_or(bdf ? DigitalRange{-8388608, 8388607} : DigitalRange{-32768, 32767});
             int id = static_cast<int>(c);
             {
                 ASSERT_EQ(edf_set_samplefrequency(h, id, s.samples_per_record), 0) << "configure reference";
-                ASSERT_EQ(edf_set_digital_minimum(h, id, s.digital_min), 0) << "configure reference";
-                ASSERT_EQ(edf_set_digital_maximum(h, id, s.digital_max), 0) << "configure reference";
-                ASSERT_EQ(edf_set_physical_minimum(h, id, s.physical_min), 0) << "configure reference";
-                ASSERT_EQ(edf_set_physical_maximum(h, id, s.physical_max), 0) << "configure reference";
+                ASSERT_EQ(edf_set_digital_minimum(h, id, range.min), 0) << "configure reference";
+                ASSERT_EQ(edf_set_digital_maximum(h, id, range.max), 0) << "configure reference";
+                ASSERT_EQ(edf_set_physical_minimum(h, id, s.physical_range.min), 0) << "configure reference";
+                ASSERT_EQ(edf_set_physical_maximum(h, id, s.physical_range.max), 0) << "configure reference";
             }
         }
         ASSERT_NO_FATAL_FAILURE(write(writer, h));
@@ -119,10 +122,8 @@ void compare_writers(const std::filesystem::path& dir, const char* name, const R
 void short_edf(const std::filesystem::path& dir)
 {
     RecordingInfo info;
-    info.add_signal("full", 5);
-    auto& s = info.add_signal("limited", 4);
-    s.digital_min = -10;
-    s.digital_max = 10;
+    info.add_signal({.label = "full", .samples_per_record = 5});
+    info.add_signal({.label = "limited", .digital_range = DigitalRange{-10, 10}, .samples_per_record = 4});
     std::vector<short> first{-32768, -32767, 0, 32766, 32767, -11, -10, 10, 11};
     std::vector<short> second{32767, 1, -1, 0, -32768, 9, -9, 32767, -32768};
     compare_writers(dir, "short", info,
@@ -134,7 +135,7 @@ void short_edf(const std::filesystem::path& dir)
                             ASSERT_EQ(edfwrite_digital_short_samples(h, first.data()), 0) << "write short channels";
                             ASSERT_EQ(edfwrite_digital_short_samples(h, first.data() + 5), 0) << "write short channels";
                         }
-                        w.write_short_record(second);
+                        w.write_record(second);
                         ASSERT_EQ(edf_blockwrite_digital_short_samples(h, second.data()), 0) << "write short block";
                     });
 }
@@ -143,8 +144,8 @@ void digital_bdf(const std::filesystem::path& dir)
 {
     RecordingInfo info;
     info.format = Format::bdf_plus;
-    info.add_signal("A", 7);
-    info.add_signal("B", 4);
+    info.add_signal({.label = "A", .samples_per_record = 7});
+    info.add_signal({.label = "B", .samples_per_record = 4});
     constexpr int lo = -8388608;
     constexpr int hi = 8388607;
     Codes block{lo - 1, lo, lo + 1, -1, 0, 1, hi - 1, hi, hi + 1, 0x123456, -0x123456};
@@ -157,7 +158,7 @@ void digital_bdf(const std::filesystem::path& dir)
         for (unsigned shift : {0u, 8u, 16u})
             packed.push_back(static_cast<std::byte>((static_cast<std::uint32_t>(code) >> shift) & 255));
     compare_writers(dir, "digital24", info, {clipped, packed_codes}, [&](Writer& w, int h) {
-        w.write_digital_record(block);
+        w.write_record(block);
         ASSERT_EQ(edf_blockwrite_digital_samples(h, block.data()), 0) << "write int block";
         w.write_packed_record(packed);
         ASSERT_EQ(edf_blockwrite_digital_3byte_samples(h, packed.data()), 0) << "write packed block";
@@ -168,16 +169,12 @@ void negative_gain(const std::filesystem::path& dir, Format fmt)
 {
     RecordingInfo info;
     info.format = fmt;
-    auto& exact = info.add_signal("exact", 11);
-    exact.physical_min = 4;
-    exact.physical_max = -4;
-    exact.digital_min = -2;
-    exact.digital_max = 2;
-    auto& asym = info.add_signal("asymmetric", 5);
-    asym.physical_min = 19;
-    asym.physical_max = -7;
-    asym.digital_min = -100;
-    asym.digital_max = 200;
+    info.add_signal(
+        {.label = "exact", .physical_range = {4, -4}, .digital_range = DigitalRange{-2, 2}, .samples_per_record = 11});
+    info.add_signal({.label = "asymmetric",
+                     .physical_range = {19, -7},
+                     .digital_range = DigitalRange{-100, 200},
+                     .samples_per_record = 5});
     std::vector<double> samples{5,
                                 4,
                                 std::nextafter(2., 4.),
@@ -207,7 +204,7 @@ void negative_gain(const std::filesystem::path& dir, Format fmt)
                             ASSERT_EQ(edfwrite_physical_samples(h, samples.data() + 11), 0)
                                 << "write physical channels";
                         }
-                        w.write_physical_record(samples);
+                        w.write_record(samples);
                         ASSERT_EQ(edf_blockwrite_physical_samples(h, samples.data()), 0) << "write physical block";
                     },
                     {reference, reference});

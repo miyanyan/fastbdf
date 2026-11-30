@@ -55,9 +55,23 @@ public:
         using T = std::ranges::range_value_t<const R>;
         write_channel(channel, std::span<const T>{samples});
     }
-    void write_digital_record(std::span<const std::int32_t> samples) { write_record(samples); }
-    void write_short_record(std::span<const std::int16_t> samples) { write_record(samples); }
-    void write_physical_record(std::span<const double> samples) { write_record(samples); }
+    template<SampleRange R>
+    void write_record(const R& input)
+    {
+        using T = std::ranges::range_value_t<const R>;
+        const std::span<const T> samples{input};
+        ensure_open();
+        if (next_signal_ || samples.size() != layout_.data_bytes / layout_.sample_bytes)
+            fail("record sample count or channel order mismatch");
+        record_buffer_.resize(layout_.data_bytes);
+        std::size_t pos = 0;
+        for (const auto& signal : info_.signals) {
+            detail::encode_channel(layout_.sample_bytes, samples.subspan(pos, signal.samples_per_record), signal,
+                                   record_buffer_.data() + pos * layout_.sample_bytes);
+            pos += signal.samples_per_record;
+        }
+        emit_record(record_buffer_.data());
+    }
     void write_packed_record(std::span<const std::byte> bytes)
     {
         ensure_open();
@@ -167,21 +181,6 @@ private:
             blocks.back() += tal;
         }
         return blocks;
-    }
-    template<class T>
-    void write_record(std::span<const T> samples)
-    {
-        ensure_open();
-        if (next_signal_ || samples.size() != layout_.data_bytes / layout_.sample_bytes)
-            fail("record sample count or channel order mismatch");
-        record_buffer_.resize(layout_.data_bytes);
-        std::size_t pos = 0;
-        for (const auto& signal : info_.signals) {
-            detail::encode_channel(layout_.sample_bytes, samples.subspan(pos, signal.samples_per_record), signal,
-                                   record_buffer_.data() + pos * layout_.sample_bytes);
-            pos += signal.samples_per_record;
-        }
-        emit_record(record_buffer_.data());
     }
     template<class T>
     void write_channel(std::size_t channel, std::span<const T> samples)

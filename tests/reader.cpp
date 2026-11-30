@@ -86,7 +86,7 @@ protected:
 TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
 {
     fixture(path);
-    auto r = Reader::open(path);
+    Reader r(path);
     auto ids = r.select_unique({"A", "B"});
     EXPECT_TRUE(r.discontinuous()) << "discontinuous metadata";
     EXPECT_EQ(r.record_onsets().size(), 2) << "discontinuous metadata";
@@ -103,7 +103,7 @@ TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
 TEST_F(ReaderTest, ReadsLazyUtf8Annotation)
 {
     fixture(path);
-    auto r = Reader::open(path);
+    Reader r(path);
     const auto& a = r.annotations();
     ASSERT_EQ(a.size(), 1) << "lazy UTF8 annotations";
     EXPECT_EQ(a[0].onset, 500ms) << "lazy UTF8 annotations";
@@ -114,7 +114,7 @@ TEST_F(ReaderTest, TreatsBdfAnnotationLabelAsDataInEdfPlus)
 {
     fixture(path);
     patch(path, 256, field("BDF Annotations", 16));
-    auto reader = Reader::open(path);
+    Reader reader(path);
     ASSERT_EQ(reader.signals().size(), 2);
     EXPECT_EQ(reader.signals()[0].label, "BDF Annotations");
     EXPECT_EQ(reader.annotations().size(), 1);
@@ -122,7 +122,7 @@ TEST_F(ReaderTest, TreatsBdfAnnotationLabelAsDataInEdfPlus)
 TEST_F(ReaderTest, TransfersLazyAndLoadedAnnotationsOnMove)
 {
     fixture(path);
-    auto source = Reader::open(path);
+    Reader source(path);
     Reader destination(std::move(source));
     EXPECT_TRUE(source.annotations().empty());
     ASSERT_EQ(destination.annotations().size(), 1);
@@ -132,25 +132,19 @@ TEST_F(ReaderTest, TransfersLazyAndLoadedAnnotationsOnMove)
     EXPECT_TRUE(destination.annotations().empty());
     ASSERT_EQ(source.annotations().size(), 1);
     EXPECT_EQ(source.annotations().front().text, "\xc3\xa9");
-
-    destination.reopen(path);
-    EXPECT_EQ(destination.annotations().size(), 1);
 }
 TEST_F(ReaderTest, InitializesStartFromFileHeader)
 {
-    Reader reader;
-    EXPECT_EQ(reader.header().start, std::chrono::local_seconds{});
-
     fixture(path);
     patch(path, 176, "13.45.12");
-    reader.reopen(path);
+    Reader reader(path);
     const auto expected = std::chrono::local_days{2024y / 1 / 1} + 13h + 45min + 12s;
     EXPECT_EQ(reader.header().start, expected);
 }
 TEST_F(ReaderTest, ReusesWindowOutputCapacity)
 {
     fixture(path);
-    auto r = Reader::open(path);
+    Reader r(path);
     const auto ids = r.select_unique({"A", "B"});
     std::vector<std::vector<std::int32_t>> reuse;
     r.read_digital_into(ids, {0s, 3s}, reuse);
@@ -164,7 +158,7 @@ TEST_F(ReaderTest, ReusesWindowOutputCapacity)
 TEST_F(ReaderTest, SeeksRelativeToCurrentPositionAndEnd)
 {
     fixture(path);
-    auto r = Reader::open(path);
+    Reader r(path);
     auto cursor = r.cursor(0);
     cursor.seek(-1, std::ios_base::end);
     EXPECT_EQ(cursor.tell(), 3) << "end seek";
@@ -179,7 +173,7 @@ TEST_F(ReaderTest, SeeksRelativeToCurrentPositionAndEnd)
 TEST_F(ReaderTest, ExtremePhysicalInterpolation)
 {
     fixture(path, false, true);
-    auto extreme = Reader::open(path);
+    Reader extreme(path);
     std::array<double, 4> physical{};
     extreme.read_at(0, 0, physical);
     EXPECT_EQ(physical, (std::array<double, 4>{-1e308, 0, 1e308, 0}));
@@ -188,27 +182,27 @@ TEST_F(ReaderTest, RejectsTruncatedFile)
 {
     fixture(path);
     fs::resize_file(path, fs::file_size(path) - 1);
-    EXPECT_ERROR_CODE(Reader::open(path), Errc::invalid_file);
+    EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
 }
 TEST_F(ReaderTest, RejectsInvalidDate)
 {
     fixture(path);
     patch(path, 168, "32.01.24");
-    EXPECT_ERROR_CODE(Reader::open(path), Errc::invalid_file);
+    EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
 }
 TEST_F(ReaderTest, RejectsMalformedLazyAndEagerAnnotations)
 {
     fixture(path, false);
     patch(path, 1024 + 70 + 6, "x");
-    auto lazy = Reader::open(path);
+    Reader lazy(path);
     EXPECT_ERROR_CODE(lazy.annotations(), Errc::invalid_file);
-    EXPECT_ERROR_CODE(Reader::open(path, AnnotationMode::all), Errc::invalid_file);
+    EXPECT_ERROR_CODE((Reader{path, AnnotationMode::all}), Errc::invalid_file);
 }
 TEST_F(ReaderTest, PreservesRawAnnotationBytes)
 {
     fixture(path);
     patch(path, 1024 + 6 + 9 + 6 + 1 + 4 + 1, std::string_view("\xc0\xaf", 2));
-    auto utf = Reader::open(path);
+    Reader utf(path);
     EXPECT_EQ(utf.annotations().at(0).text, "\xc0\xaf") << "preserve raw annotation bytes";
 }
 } // namespace

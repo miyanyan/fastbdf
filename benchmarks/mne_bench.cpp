@@ -26,10 +26,10 @@ int main(int argc, char** argv)
         info.format = bdf ? fastbdf::Format::bdf_plus : fastbdf::Format::edf_plus;
         info.start = std::chrono::local_days{std::chrono::year{2024} / 1 / 1};
         for (unsigned c = 0; c < channels; ++c) {
-            auto& s = info.add_signal("EEG " + std::to_string(c), rate);
-            s.unit = "uV";
-            s.physical_min = -200;
-            s.physical_max = 300;
+            info.add_signal({.label = "EEG " + std::to_string(c),
+                             .unit = "uV",
+                             .physical_range = {-200, 300},
+                             .samples_per_record = rate});
         }
         {
             auto writer = fastbdf::Writer::create(argv[2], info);
@@ -41,14 +41,14 @@ int main(int argc, char** argv)
                     for (unsigned i = 0; i < rate; ++i)
                         data[c * rate + i] =
                             low + static_cast<std::int32_t>(((std::uint64_t(r) * rate + i) * 7919 + c * 104729) % span);
-                writer.write_digital_record(data);
+                writer.write_record(data);
             }
             writer.finish();
         }
         std::vector<std::size_t> ids(channels);
         std::iota(ids.begin(), ids.end(), 0);
         auto read_volts = [&] {
-            auto reader = fastbdf::Reader::open(argv[2], fastbdf::AnnotationMode::all);
+            fastbdf::Reader reader(argv[2], fastbdf::AnnotationMode::all);
             auto samples = reader.read_physical(ids, {{}, std::chrono::seconds{records}});
             for (auto& channel : samples)
                 for (auto& value : channel)
