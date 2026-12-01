@@ -163,6 +163,8 @@ pixi run bench
 build/dev/benchmarks/Release/fastbdf_bench.exe 1000 --benchmark_filter=scan_single --benchmark_out=scan.json --benchmark_out_format=json
 ```
 
+`--benchmark_filter=short_read_across_records` 专门测量跨记录边界的 64 点短读。它分别生成每记录 4,096 点和 524,288 点的 EDF 与 EDF+，两侧各读 32 点。文件创建和样本核对均在计时外。
+
 下表保留迁移到 Google Benchmark 前的历史结果。测量环境为 Windows x64、MSVC 19.51 Release、1,000 条记录、46.875 MiB 样本。吞吐操作取预热后 5 次的中位数；短读 P95 取 512 对请求，首屏 P95 取 40 对打开并读取 10 秒全通道数据的请求。写入计时包含创建、写记录和关闭，结果在计时外校验。
 
 | 工作负载 | fastbdf | EDFlib 1.27 |

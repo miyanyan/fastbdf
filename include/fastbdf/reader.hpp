@@ -99,7 +99,9 @@ class Reader
         const auto first_record = first / spr;
         const auto last_record = (first + count - 1) / spr;
         std::array<char, 1024> small_buffer;
-        if (first_record == last_record && count <= small_buffer.size() / header_.width) {
+        const auto channel_bytes = detail::product(spr, header_.width);
+        const bool small_read = count <= small_buffer.size() / header_.width;
+        if (small_read && (first_record == last_record || channel_bytes == header_.record_bytes)) {
             file_.read_at(
                 header_.header_bytes + first_record * header_.record_bytes + ch.offset + (first % spr) * header_.width,
                 std::span<char>(small_buffer).first(count * header_.width));
@@ -107,8 +109,12 @@ class Reader
                            ch.spec);
             return count;
         }
-        if (first_record == last_record ||
-            detail::product(spr, header_.width) * sparse_read_divisor < header_.record_bytes) {
+        // For small interleaved records a single bulk read costs less than a second I/O request.
+        constexpr std::size_t min_record_bytes_for_split_read = 64 * 1024;
+        const bool short_boundary_read =
+            small_read && last_record - first_record == 1 && header_.record_bytes >= min_record_bytes_for_split_read;
+        if (first_record == last_record || channel_bytes * sparse_read_divisor < header_.record_bytes ||
+            short_boundary_read) {
             std::vector<char> bytes;
             std::size_t written = 0;
             for (auto r = first_record; r <= last_record; ++r) {

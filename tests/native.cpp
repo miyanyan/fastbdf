@@ -193,6 +193,32 @@ TEST_F(NativeTest, RejectsTruncatedClassicFile)
     fs::resize_file(p, fs::file_size(p) - 1);
     EXPECT_THROW({ Reader bad(p); }, Error);
 }
+
+TEST_F(NativeTest, ShortReadAcrossRecordsSkipsOtherSignalsAndAnnotations)
+{
+    const auto path = temp.path() / "boundary.bdf";
+    constexpr std::uint32_t samples = 32768;
+    RecordingInfo info{.format = Format::bdf_plus};
+    info.add_signal({.label = "slow"});
+    info.add_signal({.label = "fast",
+                     .physical_range = {-100, 100},
+                     .digital_range = DigitalRange{-100, 100},
+                     .samples_per_record = samples});
+    auto writer = Writer::create(path, info, {.annotation_position = AnnotationPosition::middle});
+    for (const std::int16_t value : {10, 20}) {
+        writer.write_samples(std::array<std::int16_t, 1>{-1});
+        writer.write_samples(std::vector<std::int16_t>(samples, value));
+    }
+    writer.finish();
+
+    Reader reader(path);
+    std::array<std::int32_t, 4> codes{};
+    ASSERT_EQ(reader.read_at(1, samples - 1, codes), codes.size());
+    EXPECT_EQ(codes, (std::array<std::int32_t, 4>{10, 20, 20, 20}));
+    std::array<double, 3> values{};
+    ASSERT_EQ(reader.read_at(1, samples - 2, values), values.size());
+    EXPECT_EQ(values, (std::array<double, 3>{10, 10, 20}));
+}
 TEST_F(NativeTest, RejectsInconsistentRecordCount)
 {
     const auto p = temp.path() / "recording.dat";
