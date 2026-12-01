@@ -23,7 +23,7 @@ if(FASTBDF_MNE)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_executable(fastbdf_mne_probe mne_probe.cpp)
     target_link_libraries(fastbdf_mne_probe PRIVATE fastbdf::fastbdf)
-    foreach(test IN ITEMS mne_compare python_binding)
+    foreach(test IN ITEMS mne_compare python_binding python_interop)
         add_test(NAME ${test} COMMAND Python3::Interpreter
             "${CMAKE_CURRENT_SOURCE_DIR}/${test}.py" $<TARGET_FILE:fastbdf_mne_probe>)
     endforeach()
