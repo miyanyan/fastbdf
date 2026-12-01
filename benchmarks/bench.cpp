@@ -28,6 +28,7 @@
 #include <edflib.h>
 
 #include <fastbdf/fastbdf.hpp>
+#include <fastbdf_test/temp_directory.hpp>
 
 namespace
 {
@@ -300,6 +301,29 @@ void register_pair(std::string workload, unsigned records, void (*fast)(benchmar
     register_case("fastbdf/" + workload, fast);
     register_case("EDFlib/" + workload, upstream);
 }
+
+void ShortReadAcrossRecords(benchmark::State& state)
+{
+    fastbdf_test::TempDirectory directory;
+    const auto path = directory.path() / "boundary.edf";
+    const auto samples = static_cast<std::uint32_t>(state.range(0));
+    fastbdf::RecordingInfo info{.format = state.range(1) ? fastbdf::Format::edf_plus : fastbdf::Format::edf};
+    info.add_signal({.label = "EEG", .samples_per_record = samples});
+    auto writer = fastbdf::Writer::create(path, info);
+    writer.write_record(std::vector<std::int16_t>(samples, 1));
+    writer.write_record(std::vector<std::int16_t>(samples, 2));
+    writer.finish();
+
+    fastbdf::Reader reader(path);
+    std::array<std::int32_t, 64> out{};
+    for (auto _ : state) {
+        check(reader.read_at(0, samples - 32, out) == out.size());
+        benchmark::DoNotOptimize(out.data());
+        benchmark::ClobberMemory();
+    }
+    for (std::size_t i = 0; i < out.size(); ++i)
+        check(out[i] == (i < 32 ? 1 : 2));
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -325,6 +349,10 @@ int main(int argc, char** argv)
     register_pair("random_windows", records, Read<true, Work::Random>, Read<false, Work::Random>);
     register_pair("random_request_p95", records, Read<true, Work::RequestP95>, Read<false, Work::RequestP95>);
     register_pair("first_screen_p95", records, Read<true, Work::FirstScreenP95>, Read<false, Work::FirstScreenP95>, 40);
+    benchmark::RegisterBenchmark("fastbdf/short_read_across_records", ShortReadAcrossRecords)
+        ->ArgsProduct({{4096, 524288}, {0, 1}})
+        ->ArgNames({"samples_per_record", "plus"})
+        ->UseRealTime();
     benchmark::RunSpecifiedBenchmarks();
     benchmark::Shutdown();
 #if defined(_WIN32)

@@ -2,6 +2,7 @@ find_package(benchmark CONFIG REQUIRED)
 find_package(unofficial-EDFlib CONFIG REQUIRED)
 
 add_executable(fastbdf_bench bench.cpp)
+target_include_directories(fastbdf_bench PRIVATE "${PROJECT_SOURCE_DIR}/tests/include")
 target_link_libraries(fastbdf_bench PRIVATE fastbdf::fastbdf benchmark::benchmark EDFlib)
 add_test(NAME bench COMMAND fastbdf_bench)
 set_tests_properties(bench PROPERTIES LABELS benchmark FAIL_REGULAR_EXPRESSION "ERROR OCCURRED:")
