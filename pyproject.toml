@@ -6,8 +6,15 @@ build-backend = "scikit_build_core.build"
 name = "fastbdf"
 version = "0.1.0"
 description = "Native EDF and BDF signal reader for NumPy"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.26"]
+
+[project.urls]
+Repository = "https://github.com/miyanyan/fastbdf"
+Issues = "https://github.com/miyanyan/fastbdf/issues"
 
 [tool.scikit-build]
 cmake.source-dir = "python"
