@@ -1,5 +1,11 @@
 name: EDF and BDF interoperability
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 
@@ -8,6 +14,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: python
+        run: echo "version=$(python --version)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: hooks-${{ runner.os }}-${{ steps.python.outputs.version }}-${{ hashFiles('.pre-commit-config.yaml') }}
       - run: pipx run --spec pre-commit==4.3.0 pre-commit run --all-files --show-diff-on-failure
 
   compare:
@@ -17,17 +29,35 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read vcpkg baseline and prepare binary cache
+        id: vcpkg
+        shell: pwsh
+        run: |
+          $baseline = (Get-Content -Raw vcpkg.json | ConvertFrom-Json).'builtin-baseline'
+          "baseline=$baseline" >> $env:GITHUB_OUTPUT
+          "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          $cache = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'vcpkg-archives')
+          "VCPKG_DEFAULT_BINARY_CACHE=$($cache.FullName)" >> $env:GITHUB_ENV
       - name: Check out the vcpkg manifest baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: 4702e381dbbd9b54d3f7e1eb565cd8981c1814cd
+          ref: ${{ steps.vcpkg.outputs.baseline }}
           path: vcpkg-src
+      - name: Cache vcpkg tool and binary packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+            vcpkg-src/vcpkg${{ runner.os == 'Windows' && '.exe' || '' }}
+          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ steps.vcpkg.outputs.image }}-${{ hashFiles('vcpkg.json', 'CMakePresets.json', 'CMakeLists.txt') }}
       - name: Bootstrap vcpkg
         shell: pwsh
         run: |
           $root = (Resolve-Path vcpkg-src).Path
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+          $tool = if ($IsWindows) { 'vcpkg.exe' } else { 'vcpkg' }
+          if (Test-Path (Join-Path $root $tool)) { exit 0 }
           if ($IsWindows) { & "$root/bootstrap-vcpkg.bat" -disableMetrics }
           else { & "$root/bootstrap-vcpkg.sh" -disableMetrics }
           exit $LASTEXITCODE
