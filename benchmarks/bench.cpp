@@ -45,10 +45,9 @@ void check(bool value)
 struct EdfReader
 {
     std::unique_ptr<edflib_hdr_t> header = std::make_unique<edflib_hdr_t>();
-    explicit EdfReader(const std::filesystem::path& path, bool annotations = false)
+    explicit EdfReader(const std::filesystem::path& path)
     {
-        check(edfopen_file_readonly(path.string().c_str(), header.get(),
-                                    annotations ? EDFLIB_READ_ALL_ANNOTATIONS : EDFLIB_DO_NOT_READ_ANNOTATIONS) == 0);
+        check(edfopen_file_readonly(path.string().c_str(), header.get(), EDFLIB_DO_NOT_READ_ANNOTATIONS) == 0);
     }
     ~EdfReader() { edfclose_file(header->handle); }
     void read(unsigned channel, std::size_t offset, std::span<std::int32_t> out)
@@ -206,12 +205,12 @@ void Read(benchmark::State& state)
                 std::vector<std::int32_t> samples(channels * screen);
                 {
                     if constexpr (Fast) {
-                        fastbdf::Reader first(data.path);
+                        fastbdf::Reader first(data.path, fastbdf::AnnotationMode::none);
                         for (unsigned c = 0; c < channels; ++c)
                             check(first.read_at(c, 0, std::span(samples).subspan(c * screen, screen)) == screen);
                     }
                     else {
-                        EdfReader first(data.path, true);
+                        EdfReader first(data.path);
                         for (unsigned c = 0; c < channels; ++c)
                             first.read(c, 0, std::span(samples).subspan(c * screen, screen));
                     }
