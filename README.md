@@ -20,6 +20,8 @@ find_package(fastbdf CONFIG REQUIRED)
 target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
 ```
 
+[可编译的最小示例](tests/consumer/roundtrip.cpp) 写入一条 BDF+ 记录，再将样本读回核对。CI 在 Windows 和 Linux 上使用安装后的库编译并运行此示例。
+
 ## 读取混合采样率的波形
 
 ```cpp

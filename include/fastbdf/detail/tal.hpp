@@ -70,7 +70,7 @@ inline bool parse_tals(std::span<const char> bytes, bool first_channel, Annotati
             if (e == tal.npos) throw Error("Unterminated annotation text");
             if (mode != AnnotationMode::none) {
         // EDFlib exposes and checks the first 512 description bytes.
-                auto text = tal.substr(q + 1, std::min(e - q - 1, edflib_limits::read_description_bytes));
+                auto text = tal.substr(q + 1, (std::min)(e - q - 1, edflib_limits::read_description_bytes));
                 if (!std::all_of(text.begin(), text.end(), [](unsigned char c) {
                         return (c >= 32 && c != 127) || c == '\t' || c == '\n' || c == '\r';
                     }))

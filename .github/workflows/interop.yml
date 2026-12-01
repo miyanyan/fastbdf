@@ -64,6 +64,16 @@ jobs:
       - run: cmake --preset dev
       - run: cmake --build --preset dev --parallel 2
       - run: ctest --preset dev
+      - name: Build and run a downstream CMake project
+        shell: bash
+        env:
+          CMAKE_PREFIX_PATH: ${{ github.workspace }}/build/relocated package
+        run: |
+          cmake --install build/dev --config Release --prefix build/staging
+          cmake -E rename build/staging "build/relocated package"
+          cmake -S tests/consumer -B build/consumer
+          cmake --build build/consumer --config Release
+          ctest --test-dir build/consumer -C Release --output-on-failure
 
   mne:
     strategy:
