@@ -81,6 +81,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install BioSig and GoogleTest
         run: |
+          # Keep the runner's mirrors and add HTTPS mirrors for the universe packages.
+          if test -f /etc/apt/apt-mirrors.txt; then
+            printf '%s\n' https://mirrors.ustc.edu.cn/ubuntu/ https://mirrors.kernel.org/ubuntu/ |
+              sudo tee -a /etc/apt/apt-mirrors.txt > /dev/null
+          fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libbiosig-dev libgtest-dev
       - run: cmake -S . -B build/biosig -DFASTBDF_BIOSIG=ON -DCMAKE_BUILD_TYPE=Release
