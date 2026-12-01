@@ -85,7 +85,7 @@ public:
         if (annotation.duration && annotation.duration->count() < 0) fail("negative annotation duration");
     // Match EDFlib 1.27's byte-oriented description buffer.
         auto& text = annotation.text;
-        text.resize(std::min(text.size(), detail::edflib_limits::written_description_bytes));
+        text.resize((std::min)(text.size(), detail::edflib_limits::written_description_bytes));
         if (auto end = text.find('\0'); end != text.npos) text.resize(end);
         for (char& c : text)
             if (static_cast<unsigned char>(c) < 32 || c == '\x7f') c = '.';
