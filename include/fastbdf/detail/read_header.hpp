@@ -54,7 +54,7 @@ inline double number(std::string_view s, const char* field)
     double n{};
     if (!t.empty() && t.front() == '+') t.erase(t.begin());
     auto [p, e] = std::from_chars(t.data(), t.data() + t.size(), n);
-    if (e != std::errc{} || p != t.data() + t.size() || t.empty() || !std::isfinite(n))
+    if (e != std::errc{} || p != t.data() + t.size() || t.empty() || !(std::isfinite)(n))
         throw Error(std::string("Invalid ") + field);
     return n;
 }

@@ -111,7 +111,7 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
         const auto range = s.digital_range.value_or(format.digital_range);
         if (!format.allows_digital_range(range.min, range.max)) throw Error("invalid digital limits");
         s.digital_range = range;
-        if (!std::isfinite(s.physical_range.min) || !std::isfinite(s.physical_range.max) ||
+        if (!(std::isfinite)(s.physical_range.min) || !(std::isfinite)(s.physical_range.max) ||
             s.physical_range.min == s.physical_range.max)
             throw Error("invalid physical limits");
         const auto physical_min = decimal(s.physical_range.min);
