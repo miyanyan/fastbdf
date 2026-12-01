@@ -90,9 +90,9 @@ inline std::chrono::year_month_day parse_extended_date(std::string_view text, co
     if (text.size() != 11 || text[2] != '-' || text[6] != '-') throw Error(std::string("Invalid ") + field);
     const auto month = std::find(month_names.begin(), month_names.end(), text.substr(3, 3));
     if (month == month_names.end()) throw Error(std::string("Invalid ") + field);
-    const auto date = std::chrono::year{static_cast<int>(integer(text.substr(7), field))} /
+    const auto date = std::chrono::year{static_cast<int>(parse_date_time_digits(text.substr(7), field))} /
                       std::chrono::month{static_cast<unsigned>(month - month_names.begin() + 1)} /
-                      std::chrono::day{static_cast<unsigned>(integer(text.substr(0, 2), field))};
+                      std::chrono::day{parse_date_time_digits(text.substr(0, 2), field)};
     if (!date.ok()) throw Error(std::string("Invalid ") + field);
     return date;
 }
@@ -156,15 +156,15 @@ inline ReadHeader read_header(const FileSource& file)
     auto date = fixed_header::start_date.read(f);
     auto time = fixed_header::start_time.read(f);
     if (date[2] != '.' || date[5] != '.' || time[2] != '.' || time[5] != '.') throw Error("Invalid start date/time");
-    auto y = integer(date.substr(6, 2), "year");
+    auto y = parse_date_time_digits(date.substr(6, 2), "year");
     y += y >= 85 ? 1900 : 2000;
     auto d = std::chrono::year{static_cast<int>(y)} /
-             std::chrono::month{static_cast<unsigned>(integer(date.substr(3, 2), "month"))} /
-             std::chrono::day{static_cast<unsigned>(integer(date.substr(0, 2), "day"))};
-    auto hh = integer(time.substr(0, 2), "hour");
-    auto mm = integer(time.substr(3, 2), "minute");
-    auto ss = integer(time.substr(6, 2), "second");
-    if (!d.ok() || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) throw Error("Invalid start date/time");
+             std::chrono::month{parse_date_time_digits(date.substr(3, 2), "month")} /
+             std::chrono::day{parse_date_time_digits(date.substr(0, 2), "day")};
+    const auto hh = parse_date_time_digits(time.substr(0, 2), "hour");
+    const auto mm = parse_date_time_digits(time.substr(3, 2), "minute");
+    const auto ss = parse_date_time_digits(time.substr(6, 2), "second");
+    if (!d.ok() || hh > 23 || mm > 59 || ss > 59) throw Error("Invalid start date/time");
     header.info.start =
         std::chrono::local_days{d} + std::chrono::hours{hh} + std::chrono::minutes{mm} + std::chrono::seconds{ss};
     auto ns = integer(fixed_header::signal_count.read(f), "signal count");

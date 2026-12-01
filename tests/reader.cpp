@@ -190,6 +190,19 @@ TEST_F(ReaderTest, RejectsInvalidDate)
     patch(path, 168, "32.01.24");
     EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
 }
+TEST_F(ReaderTest, RequiresDigitsInDateAndTimeComponents)
+{
+    const std::pair<std::uint64_t, std::string_view> cases[] = {
+        {168, "+1.01.24"}, {168, "01. 1.24"}, {168, "01.01.-1"},        {176, "-0.00.00"},
+        {176, "00.0 .00"}, {176, "00.00.+1"}, {8, "P M 01-JAN-+123 N"}, {88, "Startdate +1-JAN-2024 X X X"}};
+    for (const auto& [offset, value] : cases) {
+        SCOPED_TRACE(value);
+        fixture(path);
+        patch(path, 88, field("Startdate X X X X", 80));
+        patch(path, offset, value);
+        EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
+    }
+}
 TEST_F(ReaderTest, RejectsMalformedLazyAndEagerAnnotations)
 {
     fixture(path, false);

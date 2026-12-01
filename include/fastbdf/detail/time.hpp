@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <charconv>
 #include <limits>
 
 #include <fastbdf/types.hpp>
@@ -12,6 +13,15 @@ inline constexpr std::array<std::string_view, 12> month_names = {"JAN", "FEB", "
                                                                  "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
 
 inline constexpr std::int64_t nanoseconds_per_second = std::chrono::nanoseconds::period::den;
+
+inline unsigned parse_date_time_digits(std::string_view text, const char* field)
+{
+    unsigned value{};
+    const auto end = text.data() + text.size();
+    const auto [ptr, ec] = std::from_chars(text.data(), end, value);
+    if (ec != std::errc{} || ptr != end) throw Error(std::string("Invalid ") + field);
+    return value;
+}
 
 inline std::chrono::nanoseconds parse_seconds(std::string_view s, const char* field)
 {
