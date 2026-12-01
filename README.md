@@ -111,10 +111,12 @@ with fastbdf.Reader("recording.bdf") as reader:
     signal = reader.signals[0]
     codes = np.empty(1024, dtype=np.int32)
     n = reader.read_digital_into(0, 0, codes)
-    first_second = reader.read_physical_window([0, 1], 0, 1_000_000_000)
+    fp1, temp = reader.read_physical_window(["Fp1", "Temp"], start_s=30, stop_s=40)
 ```
 
-`read_digital_into` 和 `read_physical_into` 从通道的原始样本下标开始，返回实际写入点数。使用可写、连续、对齐的 NumPy 数组，数字码用 `int32`，物理值用 `float64`，单位见 `signal.unit`。时间窗使用整数纳秒，包含起点并排除终点。各通道样本数相同时，`read_physical_window_into(ids, start_ns, stop_ns, out)` 可直接填充形状为「通道数 × 样本数」的二维数组。混合采样率可用 `read_physical_window`，按请求顺序返回独立的一维数组。I/O 期间释放 GIL，并发请求应使用独立的输出缓冲区。
+上例按通道名读取第 30 到 40 秒。若 Fp1 为 256 Hz、Temp 为 1 Hz，且这十秒的记录完整，则两个数组分别包含 2560 和 10 个样本，单位沿用各通道的文件标定。名称按原文精确匹配，`start_s` 和 `stop_s` 是以秒为单位的关键字参数，四舍五入至纳秒。窗口包含起点并排除终点。遇到重名通道，可从 `reader.signals` 确认顺序，再用索引和整数纳秒读取，例如 `reader.read_physical_window([1, 0], 0, 1_000_000_000)`。
+
+`read_digital_into` 和 `read_physical_into` 从通道的原始样本下标开始，返回实际写入点数。使用可写、连续、对齐的 NumPy 数组，数字码用 `int32`，物理值用 `float64`，单位见 `signal.unit`。各通道样本数相同时，`read_physical_window_into(ids, start_ns, stop_ns, out)` 可直接填充形状为「通道数 × 样本数」的二维数组。混合采样率可用 `read_physical_window`，按请求顺序返回独立的一维数组。I/O 期间释放 GIL，并发请求应使用独立的输出缓冲区。
 
 Python 默认打开时解析事件。`reader.annotations` 的元素是 `(onset_ns, duration_ns_or_None, text_bytes)`，也可在打开时指定 `annotation_mode=fastbdf.AnnotationMode.lazy`。构建、测试及基准命令见 [Python 绑定与 MNE 性能对照](docs/python-benchmark.md)。
 

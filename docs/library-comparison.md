@@ -52,6 +52,18 @@ pixi run --locked -e mne bench-libraries --file SC4001E0-PSG.edf --file sub-001_
 - Sleep-EDF Expanded 的 SC4001E0-PSG 包含 7 个通道、24,168,000 个样本，SHA-256 为 `2b40a18adf76af69a42d6db1f30f31d26b369f6d27ca0050ef30147ef892b131`。[PhysioNet 文件](https://physionet.org/files/sleep-edfx/1.0.0/sleep-cassette/SC4001E0-PSG.edf)
 - OpenNeuro ds005284 的 sub-001 BDF 包含 65 个通道、21,831,680 个样本，本次也读取 Status 通道。SHA-256 为 `a3dcbdc69c5cd2b47c19cd2fcbe27ddbca0baa3deca6881b37e8e02fed970cda`。[数据集及作者](https://doi.org/10.18112/openneuro.ds005284.v1.0.0) · [BDF 文件](https://s3.amazonaws.com/openneuro.org/ds005284/sub-001/eeg/sub-001_task-26ByBiosemi_eeg.bdf)
 
+## 按名称提取混合采样率的片段
+
+假设已经打开上面的双通道文件，需要依次取得 `channel1` 和 `channel0` 在第 0.5 到 1.5 秒的波形。两个端点都落在原始采样时刻。下面的三个接口均能保留两个通道各自的 14 和 32 个物理样本。
+
+| 已打开的读取器 | 调用方式 |
+|---|---|
+| fastbdf | `reader.read_physical_window(labels, start_s=0.5, stop_s=1.5)`，一次提交有序的通道名和时间窗。 |
+| edfio | `[edf.get_signal(name).get_data_slice(0.5, 1.5) for name in labels]`，按名称取各通道后分别切片。 |
+| pyEDFlib | 从 `reader.getSignalLabels()` 确定通道索引，再按各自采样率把窗口换算为样本。此例分别调用 `reader.readSignal(1, start=7, n=14)` 和 `reader.readSignal(0, start=16, n=32)`。 |
+
+其中 `labels = ["channel1", "channel0"]`。fastbdf 和 edfio 都要求文件中的目标标签唯一。文件有重名时，fastbdf 的索引接口可以单独选中其中任意一个通道。
+
 ## 如何解读覆盖范围
 
 - edfio 提供独立的 Python/NumPy 实现，其文档注明会将不连续记录视为连续。本表只覆盖连续文件。fastbdf 的间断时间窗由单独的原生测试验证。[edfio 格式支持与限制](https://edfio.readthedocs.io/en/stable/)
