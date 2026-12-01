@@ -73,19 +73,13 @@ inline std::string date(std::chrono::year_month_day d, bool extended)
     if (extended) return std::format("{:02}-{}-{:04}", day, month_names[m - 1], y);
     return std::format("{:02}.{:02}.{:02}", day, m, y % 100);
 }
-inline std::string birthdate(std::string value)
+inline std::string birthdate(std::string_view value)
 {
     if (value.empty() || value == "X") return "X";
     if (value.size() != 10 || value[4] != '-' || value[7] != '-') throw Error("birthdate must be YYYY-MM-DD");
-    auto number = [](std::string_view s) {
-        unsigned n = 0;
-        auto r = std::from_chars(s.data(), s.data() + s.size(), n);
-        if (r.ec != std::errc{} || r.ptr != s.data() + s.size()) throw Error("invalid birthdate");
-        return n;
-    };
-    std::chrono::year_month_day d{std::chrono::year(int(number(std::string_view(value).substr(0, 4)))),
-                                  std::chrono::month(number(std::string_view(value).substr(5, 2))),
-                                  std::chrono::day(number(std::string_view(value).substr(8, 2)))};
+    const auto d = std::chrono::year{static_cast<int>(parse_date_time_digits(value.substr(0, 4), "birthdate"))} /
+                   std::chrono::month{parse_date_time_digits(value.substr(5, 2), "birthdate")} /
+                   std::chrono::day{parse_date_time_digits(value.substr(8, 2), "birthdate")};
     if (!d.ok()) throw Error("invalid birthdate");
     return date(d, true);
 }

@@ -28,6 +28,7 @@ target_include_directories(fastbdf INTERFACE
 
 install(TARGETS fastbdf EXPORT fastbdfTargets)
 install(DIRECTORY include/fastbdf DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/fastbdf")
 set(fastbdf_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/fastbdf")
 install(EXPORT fastbdfTargets NAMESPACE fastbdf:: FILE fastbdfConfig.cmake
     DESTINATION "${fastbdf_cmake_dir}")
