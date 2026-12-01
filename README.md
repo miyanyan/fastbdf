@@ -122,7 +122,7 @@ Python 默认打开时解析事件。`reader.annotations` 的元素是 `(onset_n
 
 ## 与其他 EDF/BDF 库对照
 
-fastbdf 与 edfio、pyEDFlib 在经典 EDF、BDF 和连续 EDF+、BDF+ 上做双向文件互读。测试逐点比较原始数字码和文件单位下的物理值，并检查混合采样率及 Plus 事件。格式覆盖、版本和复现命令见[跨库对照](docs/library-comparison.md)。
+fastbdf 与 edfio、pyEDFlib 在经典 EDF、BDF 和连续 EDF+、BDF+ 上做双向文件互读。Linux CI 还使用 BioSig 的 C 接口读取 fastbdf 生成的这四种文件。测试逐点比较原始数字码和文件单位下的物理值，并检查混合采样率及 Plus 事件。格式覆盖、性能实测和复现命令见[跨库对照](docs/library-comparison.md)。
 
 ## 与 MNE-Python 对照
 

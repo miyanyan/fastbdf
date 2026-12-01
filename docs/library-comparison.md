@@ -17,6 +17,19 @@ pixi run --locked -e mne test-binding
 
 `python_interop` 是其中的跨库 CTest 用例。它使用临时生成的文件，覆盖随 PR 运行的 Windows 和 Linux 测试。
 
+## BioSig 原生读取
+
+Ubuntu 24.04 的 `libbiosig-dev`（包版本 2.6.0-1ubuntu1，运行库报告 3.0.2）能读取 fastbdf 写出的 EDF、BDF、EDF+C 和 BDF+C。两个读取器逐通道比较标签、采样率、原始数字码和标定后的物理值。BioSig 把 32 Hz 和 14 Hz 两路波形展开到 224 Hz 的共同网格，测试在每隔 7 个和 16 个网格点的位置比较原始样本。为保留数字量程端点，读取时关闭 BioSig 的溢出检测。
+
+Plus 文件还核对事件文本、起点和持续时间。BioSig 在这组文件中把缺失持续时间读为零。此项对照覆盖从文件开头读取完整记录的路径。
+
+```sh
+sudo apt-get install libbiosig-dev libgtest-dev
+cmake -S . -B build/biosig -DFASTBDF_BIOSIG=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/biosig
+ctest --test-dir build/biosig --output-on-failure
+```
+
 ## 波形读取实测
 
 三端读取相同的经典 EDF/BDF 文件，使用全部通道、原始采样率和通道头部的单位。首屏返回 `[0 s, 10 s)` 的各通道 float64 数组，全量返回整段记录；计时包含打开、解码、输出分配和关闭。随机短读保持读者打开，在同一组通道及样本下标读取 64 个数字码，三端都返回独立的 int32 数组。

@@ -4,8 +4,8 @@
 #include <vector>
 
 #include <fastbdf/fastbdf.hpp>
+#include <fastbdf_test/mixed_rate_file.hpp>
 using namespace fastbdf;
-using namespace std::chrono_literals;
 namespace
 {
 void generate(const std::filesystem::path& dir)
@@ -13,29 +13,8 @@ void generate(const std::filesystem::path& dir)
     std::filesystem::create_directories(dir);
     const char* names[] = {"edf", "bdf", "edf_plus", "bdf_plus"};
     const Format formats[] = {Format::edf, Format::bdf, Format::edf_plus, Format::bdf_plus};
-    for (int f = 0; f < 4; ++f) {
-        RecordingInfo h;
-        h.format = formats[f];
-        h.start = std::chrono::local_days{std::chrono::year{2000} / 1 / 1};
-        h.record_duration = 500ms;
-        h.add_signal({.label = "channel0", .unit = "uV", .physical_range = {-100, 100}, .samples_per_record = 16});
-        h.add_signal({.label = "channel1", .unit = "V", .physical_range = {-0.1, 0.1}, .samples_per_record = 7});
-        auto w = Writer::create(dir / (std::string(names[f]) + (f % 2 ? ".bdf" : ".edf")), h);
-        if (f >= 2) {
-            w.add_annotation({250ms, 125ms, "event \xce\xb1"});
-            w.add_annotation({1'250ms, {}, "end"});
-        }
-        for (int r = 0; r < 4; ++r) {
-            std::vector<std::int32_t> values;
-            for (const auto& s : w.info().signals)
-                for (unsigned i = 0; i < s.samples_per_record; ++i)
-                    values.push_back(i % 5 == 0   ? s.digital_range->min
-                                     : i % 5 == 1 ? s.digital_range->max
-                                                  : (r * 31 + int(i) - 40));
-            w.write_record(values);
-        }
-        w.finish();
-    }
+    for (int f = 0; f < 4; ++f)
+        fastbdf_test::write_mixed_rate_file(dir / (std::string(names[f]) + (f % 2 ? ".bdf" : ".edf")), formats[f]);
 }
 void array(const std::vector<double>& v)
 {

@@ -67,7 +67,7 @@ inline std::int32_t to_digital(PhysicalSample auto sample, const SignalSpec& s)
     const auto digital = *s.digital_range;
     const auto physical = s.physical_range;
     const double x = sample;
-    if (!std::isfinite(x)) throw Error("non-finite physical sample");
+    if (!(std::isfinite)(x)) throw Error("non-finite physical sample");
     if (physical.min < physical.max) {
         if (x <= physical.min) return digital.min;
         if (x >= physical.max) return digital.max;
@@ -80,7 +80,7 @@ inline std::int32_t to_digital(PhysicalSample auto sample, const SignalSpec& s)
     if (std::isnormal(bitvalue)) {
         const auto offset = physical.max / bitvalue - digital.max;
         const auto value = x / bitvalue - offset;
-        if (std::isfinite(value))
+        if ((std::isfinite)(value))
             return static_cast<std::int32_t>(std::clamp(value, double(digital.min), double(digital.max)));
     }
     // Scale the endpoints before subtracting when the gain is too small or large.
