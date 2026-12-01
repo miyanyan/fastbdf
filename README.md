@@ -4,6 +4,8 @@ C++20 header-only 库，用于读取 EDF、BDF 波形和 EDF+/BDF+ 注释。可�
 
 ## 接入应用
 
+fastbdf 使用 [Apache License 2.0](LICENSE)。CMake 安装目录和 Python 分发包均包含许可证全文。
+
 将 `include` 加入头文件搜索路径并启用 C++20，或通过 CMake 的 `add_subdirectory` 使用 `fastbdf::fastbdf`。也可以安装后使用包配置。
 
 ```sh
