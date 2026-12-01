@@ -34,10 +34,15 @@ inline std::string field(std::string value, std::size_t width)
 }
 inline std::string decimal(double value)
 {
-    std::array<char, 64> buf{};
+    std::array<char, signal_header::physical_min.width> buf{};
+    // Try round-trip representations before reducing precision to fit the field.
+    for (auto format : {std::chars_format::fixed, std::chars_format::scientific}) {
+        const auto result = std::to_chars(buf.data(), buf.data() + buf.size(), value, format);
+        if (result.ec == std::errc{}) return {buf.data(), result.ptr};
+    }
     for (int precision = 7; precision >= 0; --precision) {
         auto result = std::to_chars(buf.data(), buf.data() + buf.size(), value, std::chars_format::fixed, precision);
-        if (result.ec == std::errc{} && result.ptr - buf.data() <= 8) {
+        if (result.ec == std::errc{}) {
             std::string out(buf.data(), result.ptr);
             if (out.find('.') != std::string::npos) {
                 while (out.back() == '0')
@@ -50,7 +55,7 @@ inline std::string decimal(double value)
     }
     for (int precision = 7; precision >= 1; --precision) {
         auto result = std::to_chars(buf.data(), buf.data() + buf.size(), value, std::chars_format::general, precision);
-        if (result.ec == std::errc{} && result.ptr - buf.data() <= 8) return {buf.data(), result.ptr};
+        if (result.ec == std::errc{}) return {buf.data(), result.ptr};
     }
     throw Error("numeric header value cannot fit eight bytes");
 }

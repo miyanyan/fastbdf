@@ -685,6 +685,28 @@ TEST_P(Interop, PhysicalAndPackedConversion)
 {
     conversion_tests(directory.path(), GetParam());
 }
+TEST_P(Interop, PreservesScientificCalibration)
+{
+    auto header = info(GetParam());
+    header.signals[0].physical_range = {1.2e-6, 1.4e-6};
+    header.signals[1].physical_range = {-1.2e-5, -1.4e-5};
+    const auto path = directory.path() / (GetParam() ? "calibration.bdf" : "calibration.edf");
+    create_fast(path, header);
+
+    Reader reader(path);
+    auto ref = std::make_unique<edflib_hdr_t>();
+    ASSERT_EQ(edfopen_file_readonly(path.string().c_str(), ref.get(), EDFLIB_DO_NOT_READ_ANNOTATIONS), 0);
+    UpstreamFile file(ref->handle);
+    for (std::size_t id = 0; id < header.signals.size(); ++id) {
+        const auto range = header.signals[id].physical_range;
+        std::array<double, 2> endpoints{};
+        ASSERT_EQ(reader.read_at(id, 0, endpoints), endpoints.size());
+        EXPECT_EQ(endpoints[0], range.min);
+        EXPECT_EQ(endpoints[1], range.max);
+        EXPECT_DOUBLE_EQ(ref->signalparam[id].phys_min, range.min);
+        EXPECT_DOUBLE_EQ(ref->signalparam[id].phys_max, range.max);
+    }
+}
 TEST_P(Interop, FastbdfWriter)
 {
     auto header = info(GetParam());
