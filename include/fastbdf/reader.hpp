@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -466,10 +467,11 @@ public:
         std::size_t found = header_.info.signals.size();
         for (std::size_t i = 0; i < header_.info.signals.size(); ++i)
             if (header_.info.signals[i].label == label) {
-                if (found != header_.info.signals.size()) throw Error("Signal label is ambiguous");
+                if (found != header_.info.signals.size())
+                    throw Error("Signal label is ambiguous: '" + std::string(label) + "'. Select by channel index.");
                 found = i;
             }
-        if (found == header_.info.signals.size()) throw Error("Signal label not found");
+        if (found == header_.info.signals.size()) throw Error("Signal label not found: '" + std::string(label) + "'");
         return found;
     }
     std::vector<std::size_t> select_unique(std::span<const std::string_view> labels) const

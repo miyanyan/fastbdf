@@ -1,3 +1,7 @@
+#include <cmath>
+#include <cstdint>
+#include <string>
+
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/filesystem.h>
@@ -14,6 +18,14 @@ namespace
 {
 template<class T>
 using Array = nb::ndarray<nb::numpy, T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+
+std::int64_t nanoseconds_from_seconds(double seconds)
+{
+    const auto rounded = std::round(static_cast<long double>(seconds) * 1'000'000'000);
+    if (!(seconds >= 0 && rounded < 0x1p63L))
+        throw nb::value_error("Time in seconds must be finite, nonnegative and fit in signed 64-bit nanoseconds");
+    return static_cast<std::int64_t>(rounded);
+}
 
 class PythonReader
 {
@@ -57,6 +69,19 @@ public:
         nb::gil_scoped_release release;
         reader->read_physical_into(channels, {std::chrono::nanoseconds{start_ns}, std::chrono::nanoseconds{stop_ns}},
                                    rows);
+    }
+
+    nb::list named_window(const std::vector<std::string>& labels, double start_s, double stop_s) const
+    {
+        const auto start_ns = nanoseconds_from_seconds(start_s);
+        const auto stop_ns = nanoseconds_from_seconds(stop_s);
+        if (stop_s < start_s) throw nb::value_error("stop_s must be at or after start_s");
+        auto reader = get();
+        std::vector<size_t> channels;
+        channels.reserve(labels.size());
+        for (const auto& label : labels)
+            channels.push_back(reader->select_unique(label));
+        return window(channels, start_ns, stop_ns);
     }
 
     nb::list window(const std::vector<size_t>& channels, int64_t start_ns, int64_t stop_ns) const
@@ -136,5 +161,8 @@ NB_MODULE(fastbdf, m)
              "must have exactly out.shape[1] native samples in the window.")
         .def("read_physical_window", &PythonReader::window, "channels"_a, "start_ns"_a, "stop_ns"_a,
              "Return one NumPy array per channel, in file units, for "
-             "[start_ns, stop_ns). Times are integer nanoseconds.");
+             "[start_ns, stop_ns). Times are integer nanoseconds.")
+        .def("read_physical_window", &PythonReader::named_window, "labels"_a, nb::kw_only(), "start_s"_a, "stop_s"_a,
+             "Read uniquely named channels in order on their native sample grids. "
+             "Times in seconds are rounded to the nearest nanosecond. The stop time is exclusive.");
 }

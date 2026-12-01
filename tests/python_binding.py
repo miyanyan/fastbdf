@@ -6,6 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import edfio
 import fastbdf
 import mne
 import numpy as np
@@ -13,9 +14,9 @@ import numpy as np
 NS_PER_SECOND = 1_000_000_000
 
 
-def rejects(call, *args):
+def rejects(call, *args, **kwargs):
     try:
-        call(*args)
+        call(*args, **kwargs)
     except (TypeError, ValueError, IndexError, OverflowError, RuntimeError):
         return
     raise AssertionError("invalid argument was accepted")
@@ -123,6 +124,39 @@ def check_file(path):
                 output, expected_physical[channel][first:last], rtol=2e-12, atol=1e-13
             )
     assert reader.read_physical_window([], 0, 2000000000) == []
+    named = reader.read_physical_window(
+        labels=["channel1", "channel0", "channel1"], start_s=0.25, stop_s=1.25
+    )
+    for actual, expected in zip(
+        named, reader.read_physical_window(ids, 250000000, 1250000000), strict=True
+    ):
+        np.testing.assert_array_equal(actual, expected)
+    assert not np.shares_memory(named[0], named[2])
+    for start_s, stop_s, start_ns, stop_ns in [
+        (0.4e-9, 0.6e-9, 0, 1),
+        (0.5, 0.5, 500000000, 500000000),
+        (1.75, 3, 1750000000, 3000000000),
+    ]:
+        actual = reader.read_physical_window(
+            ["channel1"], start_s=start_s, stop_s=stop_s
+        )
+        np.testing.assert_array_equal(
+            actual[0], reader.read_physical_window([1], start_ns, stop_ns)[0]
+        )
+    assert reader.read_physical_window([], start_s=0, stop_s=1) == []
+    for start, stop in [
+        (-1, 0),
+        (1e-10, 0),
+        (float("nan"), 1),
+        (0, float("inf")),
+        (0, 1e10),
+    ]:
+        rejects(reader.read_physical_window, ["channel0"], start_s=start, stop_s=stop)
+    rejects(reader.read_physical_window, ["channel1"], 0, 1)
+    with np.testing.assert_raises_regex(RuntimeError, "not found.*no-such-channel"):
+        reader.read_physical_window(
+            ["channel1", "no-such-channel"], start_s=0, stop_s=1
+        )
     # Public keyword arguments carry explicit nanosecond units.
     keyword_window = reader.read_physical_window(
         channels=[0], start_ns=1, stop_ns=31250001
@@ -203,6 +237,7 @@ def check_file(path):
     rejects(getattr, reader, "annotations")
     rejects(reader.read_physical_into, 0, 0, np.empty(1))
     rejects(reader.read_physical_window, [0], 0, 1)
+    rejects(reader.read_physical_window, ["channel0"], start_s=0, stop_s=1)
     rejects(reader.read_physical_window_into, [0], 0, NS_PER_SECOND, valid)
     del method
     del reader
@@ -231,6 +266,18 @@ def main():
         for stem in ["edf", "bdf", "edf_plus", "bdf_plus"]:
             suffix = ".bdf" if stem.startswith("bdf") else ".edf"
             check_file(Path(directory) / (stem + suffix))
+        duplicate = Path(directory) / "duplicate.edf"
+        edfio.Edf(
+            [
+                edfio.EdfSignal(np.array([0.0, peak]), 2, label="EEG")
+                for peak in (1.0, 2.0)
+            ]
+        ).write(duplicate)
+        with fastbdf.Reader(duplicate) as reader:
+            with np.testing.assert_raises_regex(RuntimeError, "ambiguous.*EEG.*index"):
+                reader.read_physical_window(["EEG"], start_s=0, stop_s=1)
+            rows = reader.read_physical_window([1, 0], 0, NS_PER_SECOND)
+            assert rows[0][1] > rows[1][1]
         # Also consume an independently produced EDF+ fixture (edfio via MNE).
         exported = Path(directory) / "mne_export.edf"
         data = np.array([20e-6 * np.sin(np.arange(64) / 32 * 2 * np.pi)])
