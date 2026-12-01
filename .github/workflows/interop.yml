@@ -90,3 +90,5 @@ jobs:
           locked: true
       - run: pixi run --locked -e mne test-mne
       - run: pixi run --locked -e mne test-binding
+      - name: Verify comparison workloads on synthetic EDF and BDF
+        run: pixi run --locked -e mne python benchmarks/library_reads.py --repeats 1 --windows 3
