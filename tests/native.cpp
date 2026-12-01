@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <limits>
 #include <list>
 #include <string>
 #include <tuple>
@@ -329,6 +330,32 @@ TEST_F(NativeTest, RejectsDigitalRangeOutsideFinalFormat)
     info.add_signal({.label = "wide", .digital_range = DigitalRange{-8388608, 8388607}});
     info.format = Format::edf;
     EXPECT_THROW(Writer::create(temp.path() / "range.edf", info), Error);
+}
+
+TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
+{
+    const auto path = temp.path() / "calibration.edf";
+    for (double bound : {1e-320, -1e-320, 1e-319, -1e-319}) {
+        SCOPED_TRACE(bound);
+        RecordingInfo info{.format = Format::edf};
+        info.add_signal({.label = "tiny",
+                         .physical_range = {-bound, bound},
+                         .digital_range = DigitalRange{-32766, 32766},
+                         .samples_per_record = 2});
+        auto writer = Writer::create(path, info);
+        writer.write_record(std::array{0.0, bound / 2});
+        writer.write_record(std::array<std::int32_t, 2>{0, 16383});
+        writer.finish();
+
+        Reader reader(path);
+        std::array<std::int32_t, 2> digital{};
+        ASSERT_EQ(reader.read_at(0, 0, digital), 2);
+        EXPECT_EQ(digital, (std::array<std::int32_t, 2>{0, 16383}));
+        std::array<double, 2> physical{};
+        ASSERT_EQ(reader.read_at(0, 2, physical), 2);
+        EXPECT_EQ(physical[0], 0.0);
+        EXPECT_NEAR(physical[1], bound / 2, std::numeric_limits<double>::denorm_min());
+    }
 }
 TEST(NativeLinkage, HeaderOnlyCrossTranslationUnit)
 {

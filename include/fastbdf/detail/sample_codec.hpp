@@ -35,7 +35,7 @@ inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec&
             sample = physical.min;
         else if (value == digital.max)
             sample = physical.max;
-        else if (std::isfinite(gain))
+        else if (std::isnormal(gain))
             sample = physical.min + (static_cast<double>(value) - digital.min) * gain;
         else
             sample = std::lerp(
@@ -77,13 +77,16 @@ inline std::int32_t to_digital(PhysicalSample auto sample, const SignalSpec& s)
         if (x <= physical.max) return digital.max;
     }
     const auto bitvalue = (physical.max - physical.min) / (double(digital.max) - digital.min);
-    const auto offset = physical.max / bitvalue - digital.max;
-    auto value = x / bitvalue - offset;
-    if (!std::isfinite(value) || !std::isfinite(bitvalue) || bitvalue == 0) {
-        const auto scale = (std::max)(std::abs(physical.min), std::abs(physical.max));
-        const auto fraction = (x / scale - physical.min / scale) / (physical.max / scale - physical.min / scale);
-        value = fraction * (double(digital.max) - digital.min) + digital.min;
+    if (std::isnormal(bitvalue)) {
+        const auto offset = physical.max / bitvalue - digital.max;
+        const auto value = x / bitvalue - offset;
+        if (std::isfinite(value))
+            return static_cast<std::int32_t>(std::clamp(value, double(digital.min), double(digital.max)));
     }
+    // Scale the endpoints before subtracting when the gain is too small or large.
+    const auto scale = (std::max)(std::abs(physical.min), std::abs(physical.max));
+    const auto fraction = (x / scale - physical.min / scale) / (physical.max / scale - physical.min / scale);
+    const auto value = fraction * (double(digital.max) - digital.min) + digital.min;
     return static_cast<std::int32_t>(std::clamp(value, double(digital.min), double(digital.max)));
 }
 template<std::size_t Width, class T>
