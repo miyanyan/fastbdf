@@ -165,14 +165,20 @@ build/dev/benchmarks/Release/fastbdf_bench.exe 1000 --benchmark_filter=scan_sing
 
 `--benchmark_filter=short_read_across_records` 专门测量跨记录边界的 64 点短读。它分别生成每记录 4,096 点和 524,288 点的 EDF 与 EDF+，两侧各读 32 点。文件创建和样本核对均在计时外。
 
-下表保留迁移到 Google Benchmark 前的历史结果。测量环境为 Windows x64、MSVC 19.51 Release、1,000 条记录、46.875 MiB 样本。吞吐操作取预热后 5 次的中位数；短读 P95 取 512 对请求，首屏 P95 取 40 对打开并读取 10 秒全通道数据的请求。写入计时包含创建、写记录和关闭，结果在计时外校验。
+下表使用 Windows x64、Ryzen 7 9700X 和 MSVC 19.51 Release，输入为 1,000 条记录，共 46.875 MiB 波形样本。可用以下命令复测并导出 JSON。
+
+```sh
+fastbdf_bench 1000 --benchmark_min_time=0.1s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_out=native.json --benchmark_out_format=json
+```
+
+吞吐项目取 5 轮实际耗时的中位数。首屏每轮重新打开文件 40 次，两端都跳过事件加载，分配缓冲区并读取前 10 秒的全部通道，再关闭文件。随机短读每次迭代发出 512 个 64 点请求。两项延迟均先在轮内计算 P95，再取 5 轮的中位数。输入文件刚刚写入，系统文件缓存可能命中。
 
 | 工作负载 | fastbdf | EDFlib 1.27 |
 |---|---:|---:|
-| 全通道批量读取 | 27.91 ms | 668.42 ms |
-| 单通道完整读取 | 5.04 ms | 41.86 ms |
-| 整文件数字样本写入 | 29.23 ms | 73.20 ms |
-| 打开到首屏 P95 | 0.89 ms | 17.43 ms |
-| 随机读取 64 点 P95 | 8.4 µs | 8.8 µs |
+| 全通道时间窗读取 | 44.35 ms | 1,019.33 ms |
+| 单通道完整读取 | 8.06 ms | 55.55 ms |
+| 整文件数字样本写入 | 39.95 ms | 85.42 ms |
+| 打开到首屏 P95 | 1.45 ms | 13.25 ms |
+| 随机读取 64 点 P95 | 11.3 µs | 14.0 µs |
 
 以上数字反映这一台机器和这一种缓存状态。真实睡眠记录用于验证兼容性。Windows 和 Linux 已执行双向互操作、安装后消费测试，Linux 另通过 AddressSanitizer 和 UndefinedBehaviorSanitizer 原生测试。
