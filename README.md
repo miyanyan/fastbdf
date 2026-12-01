@@ -118,6 +118,10 @@ with fastbdf.Reader("recording.bdf") as reader:
 
 Python 默认打开时解析事件。`reader.annotations` 的元素是 `(onset_ns, duration_ns_or_None, text_bytes)`，也可在打开时指定 `annotation_mode=fastbdf.AnnotationMode.lazy`。构建、测试及基准命令见 [Python 绑定与 MNE 性能对照](docs/python-benchmark.md)。
 
+## 与其他 EDF/BDF 库对照
+
+fastbdf 与 edfio、pyEDFlib 在经典 EDF、BDF 和连续 EDF+、BDF+ 上做双向文件互读。测试逐点比较原始数字码和文件单位下的物理值，并检查混合采样率及 Plus 事件。格式覆盖、版本和复现命令见[跨库对照](docs/library-comparison.md)。
+
 ## 与 MNE-Python 对照
 
 正确性测试读取 fastbdf 生成的 EDF、BDF、EDF+ 和 BDF+，逐通道核对采样率、样本数、物理量和读取窗口，并比较 Plus 文件的事件文本、起点和持续时间。反向测试用 MNE 和 edfio 导出 EDF，再由 fastbdf 读取，并按 EDF 的量化精度与原始浮点信号比较。
