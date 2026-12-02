@@ -49,6 +49,8 @@ auto n = cursor.read(chunk);    // 只使用 chunk 的前 n 个元素
 
 ## 写入并补记事件
 
+每个 `Writer` 实例从创建到销毁均由同一个线程顺序操作，包括写样本、登记事件、调用 `flush()` 和 `finish()`。不同线程可以各自使用独立的 Writer 写不同文件。
+
 ```cpp
 #include <array>
 
@@ -67,6 +69,14 @@ writer.finish();
 ```
 
 `create` 会覆盖目标路径。起始时间默认取本地系统时间，导出历史数据时应设置 `info.start` 和 `info.subsecond`。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
+
+设备一次提供多条预编码记录时，调用 `write_packed_records(std::span<const std::byte>)`。按时间顺序拼接完整记录，每条内部按文件通道顺序排列，仅传入波形通道。每条的字节数等于所有波形通道的 `samples_per_record` 之和乘以 2（EDF）或 3（BDF）。例如 16 通道、每条每通道 256 点的 BDF，每条占 12 KiB。当 `buffer` 的前 60 KiB 已填入 5 条记录时，可以一次提交这段数据。
+
+```cpp
+writer.write_packed_records(std::span{buffer}.first(5 * 16 * 256 * 3));
+```
+
+由调用者决定一批攒几条以及何时提交。Writer 在调用返回前将本批交给底层流，此后可立即复用输入。空批次写入零条，末尾有残缺记录时整批报错。逐通道写到一半时需先补齐当前记录。
 
 逐通道写入使用 `write_samples(samples)`，也可以用 `write_samples(channel, samples)` 显式核对通道顺序。每次传入该通道一条记录的样本。两种写入方式都支持 C 数组、`std::array`、`std::vector` 和 `std::span` 等连续范围。`std::int16_t` 和 `std::int32_t` 按数字码写入，`float` 和 `double` 按物理值标定，换算使用双精度。
 

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <ranges>
 #include <span>
 #include <string>
@@ -26,7 +27,7 @@ concept SampleRange =
 
 // Metadata is supplied before creation. Samples are signal-major within each
 // record. finish() is required: it validates and writes late annotations and
-// the record count.
+// the record count. Use each Writer from a single thread throughout its lifetime.
 class Writer
 {
 public:
@@ -77,6 +78,32 @@ public:
         ensure_open();
         if (next_signal_ || bytes.size() != layout_.data_bytes) fail("packed record size or channel order mismatch");
         emit_record(reinterpret_cast<const char*>(bytes.data()));
+    }
+    // Concatenated complete records, each in signal order, excluding annotation channels.
+    void write_packed_records(std::span<const std::byte> bytes)
+    {
+        ensure_open();
+        if (next_signal_) fail("cannot write packed records during a partially written record");
+        if (bytes.empty()) return;
+        if (!layout_.data_bytes || bytes.size() % layout_.data_bytes) fail("expected complete packed waveform records");
+        const auto count = bytes.size() / layout_.data_bytes;
+        check_record_count(count);
+        if (layout_.plus && count > 1) detail::record_onset(info_, records_ + count - 1);
+
+        // Classic records already have the on-disk layout. Plus records need
+        // space for the timekeeping and annotation channels during this call.
+        const std::size_t max_bytes =
+            layout_.plus ? 64 * 1024 : static_cast<std::size_t>((std::numeric_limits<std::streamsize>::max)());
+        const auto per_write = (std::max)(std::size_t{1}, max_bytes / layout_.record_bytes);
+        while (!bytes.empty()) {
+            const auto n = (std::min)(bytes.size() / layout_.data_bytes, per_write);
+            const auto* data = reinterpret_cast<const char*>(bytes.data());
+            if (n == 1)
+                emit_record(data);
+            else
+                emit_packed_chunk(data, n);
+            bytes = bytes.subspan(n * layout_.data_bytes);
+        }
     }
     void add_annotation(Annotation annotation)
     {
@@ -201,19 +228,44 @@ private:
             channel_offset_ += samples.size() * layout_.sample_bytes;
         }
     }
+    void check_record_count(std::size_t additional) const
+    {
+        if (additional > detail::max_decimal_count(detail::fixed_header::record_count) - records_)
+            fail("EDF record count exceeds eight digits");
+    }
+    void write_bytes(const char* data, std::size_t size) { output_.write(data, static_cast<std::streamsize>(size)); }
+    template<class Append>
+    void write_record_parts(const char* data, std::uint64_t record, Append append) const
+    {
+        auto block = layout_.plus ? detail::timekeeping(info_, record) : std::string{};
+        if (layout_.plus) block.resize(options_.annotation_bytes_per_signal * options_.annotation_signals, '\0');
+        if (layout_.annotation_offset) append(data, layout_.annotation_offset);
+        if (layout_.plus) append(block.data(), block.size());
+        if (layout_.data_bytes > layout_.annotation_offset)
+            append(data + layout_.annotation_offset, layout_.data_bytes - layout_.annotation_offset);
+    }
     void emit_record(const char* data)
     {
-        if (records_ >= detail::max_decimal_count(detail::fixed_header::record_count))
-            fail("EDF record count exceeds eight digits");
-        auto block = layout_.plus ? detail::timekeeping(info_, records_) : std::string{};
-        if (layout_.plus) block.resize(options_.annotation_bytes_per_signal * options_.annotation_signals, '\0');
-        if (layout_.annotation_offset) output_.write(data, static_cast<std::streamsize>(layout_.annotation_offset));
-        if (layout_.plus) output_.write(block.data(), static_cast<std::streamsize>(block.size()));
-        if (layout_.data_bytes > layout_.annotation_offset)
-            output_.write(data + layout_.annotation_offset,
-                          static_cast<std::streamsize>(layout_.data_bytes - layout_.annotation_offset));
+        check_record_count(1);
+        write_record_parts(data, records_, [this](const char* p, std::size_t size) { write_bytes(p, size); });
         check_io();
         ++records_;
+    }
+    void emit_packed_chunk(const char* data, std::size_t count)
+    {
+        if (layout_.plus) {
+            record_buffer_.clear();
+            record_buffer_.reserve(count * layout_.record_bytes);
+            for (std::size_t i = 0; i < count; ++i)
+                write_record_parts(data + i * layout_.data_bytes, records_ + i,
+                                   [this](const char* p, std::size_t size) {
+                                       record_buffer_.insert(record_buffer_.end(), p, p + size);
+                                   });
+            data = record_buffer_.data();
+        }
+        write_bytes(data, count * layout_.record_bytes);
+        check_io();
+        records_ += count;
     }
     Writer(const std::filesystem::path& path, RecordingInfo info, WriterOptions options)
         : info_(std::move(info))

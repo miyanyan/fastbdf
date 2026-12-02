@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <iostream>
 #include <iterator>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -35,6 +36,7 @@ struct Workload
     unsigned records = 1024;
     unsigned channels = 16;
     unsigned samples = 256;
+    unsigned records_per_call = 1;
 };
 constexpr Workload workloads[]{
     {.name = "edf-digital", .format = Format::edf},
@@ -42,6 +44,13 @@ constexpr Workload workloads[]{
     {.name = "bdf-packed", .format = Format::bdf, .input = Input::packed},
     {.name = "bdf-physical", .format = Format::bdf, .input = Input::physical},
     {.name = "bdf-packed-long", .format = Format::bdf, .input = Input::packed, .records = 16384},
+    {.name = "bdf-packed-long-five",
+     .format = Format::bdf,
+     .input = Input::packed,
+     .records = 16384,
+     .records_per_call = 5},
+    {.name = "bdfplus-packed", .format = Format::bdf_plus, .input = Input::packed},
+    {.name = "bdfplus-packed-five", .format = Format::bdf_plus, .input = Input::packed, .records_per_call = 5},
     {.name = "plus-empty", .format = Format::bdf_plus},
     {.name = "plus-sparse", .format = Format::bdf_plus, .events_per_record = 1, .event_stride = 64},
     {.name = "plus-dense", .format = Format::bdf_plus, .events_per_record = 4},
@@ -82,6 +91,14 @@ void run(const Workload& w, const std::filesystem::path& directory)
                     static_cast<std::byte>((static_cast<std::uint32_t>(value) >> (8 * byte)) & 255));
         }
     }
+    std::array<std::vector<std::byte>, 2> batches;
+    if (w.records_per_call > 1) {
+        for (unsigned phase = 0; phase < 2; ++phase)
+            for (unsigned i = 0; i < w.records_per_call; ++i) {
+                const auto& record = packed[(phase + i) % 2];
+                batches[phase].insert(batches[phase].end(), record.begin(), record.end());
+            }
+    }
     std::vector<fastbdf::Annotation> events;
     for (unsigned r = 0; r < w.records; r += w.event_stride)
         for (unsigned e = 0; e < w.events_per_record; ++e)
@@ -91,9 +108,13 @@ void run(const Workload& w, const std::filesystem::path& directory)
     const auto begin = Clock::now();
     auto writer = fastbdf::Writer::create(path, info, {.annotation_signals = w.slots});
     const auto created = Clock::now();
-    for (unsigned r = 0; r < w.records; ++r) {
+    for (unsigned r = 0; r < w.records; r += w.records_per_call) {
         const unsigned phase = r % 2;
-        if (w.input == Input::packed)
+        if (w.records_per_call > 1) {
+            const auto n = (std::min)(w.records - r, w.records_per_call);
+            writer.write_packed_records(std::span{batches[phase]}.first(n * packed[phase].size()));
+        }
+        else if (w.input == Input::packed)
             writer.write_packed_record(packed[phase]);
         else if (w.input == Input::physical)
             writer.write_record(physical[phase]);
