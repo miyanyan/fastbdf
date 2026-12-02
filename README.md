@@ -49,6 +49,8 @@ auto n = cursor.read(chunk);    // 只使用 chunk 的前 n 个元素
 
 ## 写入并补记事件
 
+每个 `Writer` 实例从创建到销毁均由同一个线程顺序操作，包括写样本、登记事件、调用 `flush()` 和 `finish()`。不同线程可以各自使用独立的 Writer 写不同文件。
+
 ```cpp
 #include <array>
 

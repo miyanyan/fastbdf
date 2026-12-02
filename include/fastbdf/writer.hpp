@@ -26,7 +26,7 @@ concept SampleRange =
 
 // Metadata is supplied before creation. Samples are signal-major within each
 // record. finish() is required: it validates and writes late annotations and
-// the record count.
+// the record count. Use each Writer from a single thread throughout its lifetime.
 class Writer
 {
 public:
@@ -38,7 +38,11 @@ public:
     Writer& operator=(const Writer&) = delete;
     Writer(Writer&&) noexcept = default;
     Writer& operator=(Writer&&) = delete;
-    ~Writer() = default;
+    ~Writer()
+    {
+        // Preserve complete records when closing an unfinished file.
+        if (output_.is_open()) drain_batch();
+    }
 
     const RecordingInfo& info() const noexcept { return info_; }
     std::uint64_t records_written() const noexcept { return records_; }
@@ -94,6 +98,7 @@ public:
     void flush()
     {
         ensure_open();
+        drain_batch();
         output_.flush();
         check_io();
     }
@@ -110,6 +115,8 @@ public:
             while (records_ < count)
                 emit_record(nullptr);
         }
+        drain_batch();
+        check_io();
         for (std::size_t slot = 0; slot < blocks.size(); ++slot) {
             const auto record = slot / options_.annotation_signals;
             const auto channel = slot % options_.annotation_signals;
@@ -137,6 +144,8 @@ private:
     std::ofstream output_;
     std::vector<Annotation> annotations_;
     std::vector<char> record_buffer_;
+    static constexpr std::size_t batch_bytes = 64 * 1024;
+    std::vector<char> write_batch_;
     std::size_t channel_offset_{};
     detail::WriteLayout layout_;
     std::size_t next_signal_{};
@@ -201,17 +210,30 @@ private:
             channel_offset_ += samples.size() * layout_.sample_bytes;
         }
     }
+    void drain_batch()
+    {
+        if (write_batch_.empty()) return;
+        output_.write(write_batch_.data(), static_cast<std::streamsize>(write_batch_.size()));
+        write_batch_.clear();
+    }
+    void write_record_bytes(const char* data, std::size_t size)
+    {
+        if (size > batch_bytes - write_batch_.size()) drain_batch();
+        if (size >= batch_bytes)
+            output_.write(data, static_cast<std::streamsize>(size));
+        else
+            write_batch_.insert(write_batch_.end(), data, data + size);
+    }
     void emit_record(const char* data)
     {
         if (records_ >= detail::max_decimal_count(detail::fixed_header::record_count))
             fail("EDF record count exceeds eight digits");
         auto block = layout_.plus ? detail::timekeeping(info_, records_) : std::string{};
         if (layout_.plus) block.resize(options_.annotation_bytes_per_signal * options_.annotation_signals, '\0');
-        if (layout_.annotation_offset) output_.write(data, static_cast<std::streamsize>(layout_.annotation_offset));
-        if (layout_.plus) output_.write(block.data(), static_cast<std::streamsize>(block.size()));
+        if (layout_.annotation_offset) write_record_bytes(data, layout_.annotation_offset);
+        if (layout_.plus) write_record_bytes(block.data(), block.size());
         if (layout_.data_bytes > layout_.annotation_offset)
-            output_.write(data + layout_.annotation_offset,
-                          static_cast<std::streamsize>(layout_.data_bytes - layout_.annotation_offset));
+            write_record_bytes(data + layout_.annotation_offset, layout_.data_bytes - layout_.annotation_offset);
         check_io();
         ++records_;
     }
@@ -221,6 +243,7 @@ private:
         , layout_(detail::prepare_layout(info_, options_))
     {
         const auto header = detail::encode_header(info_, options_, layout_);
+        write_batch_.reserve(batch_bytes);
         output_.open(path, std::ios::binary | std::ios::trunc);
         if (!output_) throw Error("Cannot create recording file", Errc::io);
         output_.write(header.data(), static_cast<std::streamsize>(header.size()));

@@ -1,6 +1,10 @@
+#include <algorithm>
+#include <array>
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -74,6 +78,67 @@ TEST_F(WriterTest, RejectsNegativeDurationAndEmptyFinish)
                  Error);
     EXPECT_THROW(w.finish(), Error);
     EXPECT_FALSE(w.finished());
+}
+TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
+{
+    info.format = Format::edf;
+    auto source = Writer::create(path, info);
+    std::array<std::byte, 12> packed;
+    packed.fill(std::byte{0x17});
+    source.write_packed_record(packed);
+    packed.fill(std::byte{0});
+
+    Writer writer(std::move(source));
+    const std::array<std::int16_t, 3> channel{1, 2, 3};
+    writer.write_samples(channel);
+    writer.flush();
+    const auto flushed = contents(path);
+    EXPECT_EQ(flushed.substr(236, 8), "-1      ");
+    EXPECT_EQ(flushed.substr(768), std::string(12, '\x17'));
+
+    writer.write_samples(channel);
+    writer.finish();
+    const auto finished = contents(path);
+    EXPECT_EQ(finished.substr(236, 8), "2       ");
+    ASSERT_EQ(finished.size(), 768 + 24);
+    EXPECT_EQ(sample(finished, 768 + 12), 1);
+    EXPECT_EQ(sample(finished, 768 + 22), 3);
+}
+TEST_F(WriterTest, RetainsCompleteRecordsWhenDestroyedBeforeFinish)
+{
+    info.format = Format::edf;
+    {
+        auto writer = Writer::create(path, info);
+        const std::array<std::int16_t, 6> record{1, 2, 3, 4, 5, 6};
+        writer.write_record(record);
+    }
+    const auto bytes = contents(path);
+    EXPECT_EQ(bytes.substr(236, 8), "-1      ");
+    ASSERT_EQ(bytes.size(), 768 + 12);
+    EXPECT_EQ(sample(bytes, 768 + 10), 6);
+}
+TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
+{
+    info.signals.resize(1);
+    WriterOptions options;
+    options.annotation_position = AnnotationPosition::start;
+    for (const unsigned samples : {32767u, 32768u, 32769u}) {
+        SCOPED_TRACE(samples);
+        info.signals.front().samples_per_record = samples;
+        auto writer = Writer::create(path, info, options);
+        std::vector<std::byte> packed(2 * samples, std::byte{0x11});
+        writer.write_packed_record(packed);
+        std::fill(packed.begin(), packed.end(), std::byte{0x22});
+        writer.write_packed_record(packed);
+        writer.add_annotation({std::chrono::seconds(1), {}, "late"});
+        writer.finish();
+        const auto bytes = contents(path);
+        const auto record_bytes = 240 + packed.size();
+        ASSERT_EQ(bytes.size(), 768 + 2 * record_bytes);
+        EXPECT_NE(bytes.substr(768, 240).find("late"), std::string::npos);
+        EXPECT_EQ(bytes.substr(768 + 240, packed.size()), std::string(packed.size(), '\x11'));
+        EXPECT_EQ(bytes.substr(768 + record_bytes + 240), std::string(packed.size(), '\x22'));
+    }
 }
 class WriterFormats : public WriterTest, public ::testing::WithParamInterface<Format>
 {
