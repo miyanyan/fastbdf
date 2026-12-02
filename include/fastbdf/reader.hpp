@@ -32,9 +32,9 @@ class Reader
   // Prefer per-channel reads when the requested data occupies under roughly
   // one quarter of a record. Otherwise amortize I/O across whole records.
     static constexpr unsigned sparse_read_divisor = 4;
+    static constexpr std::uint64_t target_batch_bytes = 8 * 1024 * 1024;
     std::uint64_t records_per_batch() const
     {
-        constexpr std::uint64_t target_batch_bytes = 8 * 1024 * 1024;
         return std::max<std::uint64_t>(1, target_batch_bytes / header_.record_bytes);
     }
 
@@ -193,17 +193,27 @@ class Reader
         }
         prepare_window(result, bounds);
         if (first_record >= end_record) return;
-        if (signals.size() == 1 || selected_bytes < header_.record_bytes / sparse_read_divisor) {
+        const bool sparse = selected_bytes < header_.record_bytes / sparse_read_divisor;
+        // Across several records, adjacent sparse channels can share one read per record.
+        const bool grouped =
+            sparse && signals.size() > 1 && end_record - first_record >= 3 && selected_bytes <= target_batch_bytes &&
+            std::adjacent_find(signals.begin(), signals.end(), [&](auto left, auto right) {
+                const auto& ch = channel(left);
+                return ch.offset + detail::product(ch.spec.samples_per_record, header_.width) != channel(right).offset;
+            }) == signals.end();
+        if (signals.size() == 1 || (sparse && !grouped)) {
             for (std::size_t i = 0; i < signals.size(); ++i)
                 read_at(signals[i], bounds[i].first, std::span<T>(result[i]));
             return;
         }
-        const auto batch = records_per_batch();
+        const auto batch = grouped ? 1 : records_per_batch();
+        const auto block_offset = grouped ? channel(signals.front()).offset : 0;
+        const auto block_bytes = grouped ? selected_bytes : header_.record_bytes;
         std::vector<char> buffer;
         for (auto r = first_record; r < end_record;) {
             const auto n = (std::min)(batch, end_record - r);
-            buffer.resize(static_cast<std::size_t>(detail::product(n, header_.record_bytes)));
-            file_.read_at(header_.header_bytes + r * header_.record_bytes, buffer);
+            buffer.resize(static_cast<std::size_t>(detail::product(n, block_bytes)));
+            file_.read_at(header_.header_bytes + r * header_.record_bytes + block_offset, buffer);
             for (std::size_t i = 0; i < signals.size(); ++i) {
                 const auto& ch = channel(signals[i]);
                 const auto spr = ch.spec.samples_per_record;
@@ -212,9 +222,9 @@ class Reader
                     const auto begin = (std::max)(lo, rec * spr);
                     const auto end = (std::min)(hi, (rec + 1) * spr);
                     if (end <= begin) continue;
-                    auto* ptr =
-                        reinterpret_cast<const unsigned char*>(buffer.data() + (rec - r) * header_.record_bytes +
-                                                               ch.offset + (begin - rec * spr) * header_.width);
+                    auto* ptr = reinterpret_cast<const unsigned char*>(buffer.data() + (rec - r) * block_bytes +
+                                                                       (ch.offset - block_offset) +
+                                                                       (begin - rec * spr) * header_.width);
                     detail::decode(header_.width, ptr,
                                    std::span<T>(result[i]).subspan(static_cast<std::size_t>(begin - lo),
                                                                    static_cast<std::size_t>(end - begin)),
