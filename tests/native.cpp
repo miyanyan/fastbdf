@@ -1,10 +1,13 @@
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <limits>
 #include <list>
+#include <span>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -13,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <fastbdf/detail/sample_codec.hpp>
 #include <fastbdf/fastbdf.hpp>
 #include <fastbdf_test/temp_directory.hpp>
 
@@ -386,6 +390,23 @@ TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
 TEST(NativeLinkage, HeaderOnlyCrossTranslationUnit)
 {
     EXPECT_EQ(nanoseconds_in_one_second(), 1'000'000'000);
+}
+TEST(SampleCodec, UnpacksBdfRowsWithoutPadding)
+{
+    const SignalSpec spec{.digital_range = DigitalRange{-8388608, 8388607}};
+    const std::array<std::int32_t, 5> codes{-8388608, 8388607, -1, 0, -123456};
+    detail::decode<3>(nullptr, std::span<std::int32_t>{}, spec);
+    for (std::size_t n = 1; n <= codes.size(); ++n) {
+        std::vector<unsigned char> bytes(3 * n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto raw = static_cast<std::uint32_t>(codes[i]);
+            for (unsigned j = 0; j < 3; ++j)
+                bytes[3 * i + j] = static_cast<unsigned char>(raw >> (8 * j));
+        }
+        std::vector<std::int32_t> out(n);
+        detail::decode<3>(bytes.data(), std::span(out), spec);
+        EXPECT_TRUE(std::equal(out.begin(), out.end(), codes.begin()));
+    }
 }
 TEST_F(NativeTest, RejectsNonAsciiSignalLabel)
 {
