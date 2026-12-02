@@ -24,24 +24,34 @@ template<std::size_t Width, class T>
 inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec& s)
 {
     const auto digital = *s.digital_range;
-    const auto physical = s.physical_range;
-    const double gain = (physical.max - physical.min) / (static_cast<double>(digital.max) - digital.min);
-    for (auto& sample : out) {
-        const auto raw = load_signed_le<Width>(ptr);
-        const auto value = std::clamp(raw, digital.min, digital.max);
-        if constexpr (std::is_same_v<T, std::int32_t>)
-            sample = value;
-        else if (value == digital.min)
-            sample = physical.min;
-        else if (value == digital.max)
-            sample = physical.max;
-        else if (std::isnormal(gain))
-            sample = physical.min + (static_cast<double>(value) - digital.min) * gain;
-        else
-            sample = std::lerp(
-                physical.min, physical.max,
-                (static_cast<double>(value) - digital.min) / (static_cast<double>(digital.max) - digital.min));
-        ptr += Width;
+    if constexpr (std::is_same_v<T, std::int32_t>) {
+        for (auto& sample : out) {
+            sample = std::clamp(load_signed_le<Width>(ptr), digital.min, digital.max);
+            ptr += Width;
+        }
+    }
+    else {
+        const auto physical = s.physical_range;
+        const double codes = static_cast<double>(digital.max) - digital.min;
+        const double gain = (physical.max - physical.min) / codes;
+        const auto calibrated = [&](auto scale) {
+            for (auto& sample : out) {
+                const auto raw = load_signed_le<Width>(ptr);
+                if (raw <= digital.min)
+                    sample = physical.min;
+                else if (raw >= digital.max)
+                    sample = physical.max;
+                else
+                    sample = scale(static_cast<double>(raw) - digital.min);
+                ptr += Width;
+            }
+        };
+        if (std::isnormal(gain)) {
+            calibrated([&](double delta) { return physical.min + delta * gain; });
+        }
+        else {
+            calibrated([&](double delta) { return std::lerp(physical.min, physical.max, delta / codes); });
+        }
     }
 }
 
