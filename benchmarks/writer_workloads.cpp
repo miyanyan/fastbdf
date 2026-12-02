@@ -1,0 +1,166 @@
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <fastbdf/fastbdf.hpp>
+#include <fastbdf_test/temp_directory.hpp>
+
+namespace
+{
+using Clock = std::chrono::steady_clock;
+using fastbdf::Format;
+enum class Input
+{
+    digital,
+    physical,
+    packed
+};
+struct Workload
+{
+    std::string_view name;
+    Format format;
+    Input input = Input::digital;
+    unsigned slots = 1;
+    unsigned events_per_record = 0;
+    unsigned event_stride = 1;
+    unsigned records = 1024;
+    unsigned channels = 16;
+    unsigned samples = 256;
+};
+constexpr Workload workloads[]{
+    {.name = "edf-digital", .format = Format::edf},
+    {.name = "bdf-digital", .format = Format::bdf},
+    {.name = "bdf-packed", .format = Format::bdf, .input = Input::packed},
+    {.name = "bdf-physical", .format = Format::bdf, .input = Input::physical},
+    {.name = "bdf-packed-long", .format = Format::bdf, .input = Input::packed, .records = 16384},
+    {.name = "plus-empty", .format = Format::bdf_plus},
+    {.name = "plus-sparse", .format = Format::bdf_plus, .events_per_record = 1, .event_stride = 64},
+    {.name = "plus-dense", .format = Format::bdf_plus, .events_per_record = 4},
+    {.name = "edfplus-dense", .format = Format::edf_plus, .events_per_record = 4},
+    {.name = "plus-dense4", .format = Format::bdf_plus, .slots = 4, .events_per_record = 16},
+    {.name = "plus-small", .format = Format::bdf_plus, .records = 4096, .channels = 2, .samples = 8},
+};
+
+double milliseconds(Clock::time_point begin, Clock::time_point end)
+{
+    return std::chrono::duration<double, std::milli>(end - begin).count();
+}
+
+void run(const Workload& w, const std::filesystem::path& directory)
+{
+    const bool bdf = w.format == Format::bdf || w.format == Format::bdf_plus;
+    const unsigned width = bdf ? 3 : 2;
+    const auto path = directory / (bdf ? "recording.bdf" : "recording.edf");
+    fastbdf::RecordingInfo info{.format = w.format};
+    info.start = std::chrono::local_days{std::chrono::year{2024} / 1 / 1};
+    for (unsigned c = 0; c < w.channels; ++c)
+        info.add_signal({.label = "ch" + std::to_string(c),
+                         .unit = "uV",
+                         .physical_range = {-250, 250},
+                         .samples_per_record = w.samples});
+    const int limit = 1 << (8 * width - 1);
+    const unsigned count = w.channels * w.samples;
+    std::array<std::vector<std::int32_t>, 2> codes;
+    std::array<std::vector<double>, 2> physical;
+    std::array<std::vector<std::byte>, 2> packed;
+    for (unsigned phase = 0; phase < 2; ++phase) {
+        for (unsigned i = 0; i < count; ++i) {
+            const auto value = static_cast<int>((i * 7919u + phase * 104729u) % (2 * limit)) - limit;
+            codes[phase].push_back(value);
+            physical[phase].push_back(-250 + (value + limit) * (500.0 / (2 * limit - 1)));
+            for (unsigned byte = 0; byte < width; ++byte)
+                packed[phase].push_back(
+                    static_cast<std::byte>((static_cast<std::uint32_t>(value) >> (8 * byte)) & 255));
+        }
+    }
+    std::vector<fastbdf::Annotation> events;
+    for (unsigned r = 0; r < w.records; r += w.event_stride)
+        for (unsigned e = 0; e < w.events_per_record; ++e)
+            events.push_back({std::chrono::seconds(r) + std::chrono::milliseconds(50 * e),
+                              std::chrono::milliseconds(25), "stimulus-response marker " + std::to_string(e)});
+
+    const auto begin = Clock::now();
+    auto writer = fastbdf::Writer::create(path, info, {.annotation_signals = w.slots});
+    const auto created = Clock::now();
+    for (unsigned r = 0; r < w.records; ++r) {
+        const unsigned phase = r % 2;
+        if (w.input == Input::packed)
+            writer.write_packed_record(packed[phase]);
+        else if (w.input == Input::physical)
+            writer.write_record(physical[phase]);
+        else
+            writer.write_record(codes[phase]);
+    }
+    const auto written = Clock::now();
+    for (const auto& event : events)
+        writer.add_annotation(event);
+    const auto added = Clock::now();
+    writer.flush();
+    const auto flushed = Clock::now();
+    writer.finish();
+    const auto finished = Clock::now();
+
+    fastbdf::Reader reader(path);
+    const auto& actual_events = reader.annotations();
+    if (reader.record_count() != w.records || reader.signals().size() != w.channels ||
+        actual_events.size() != events.size())
+        throw std::runtime_error("unexpected recording metadata");
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        const auto& actual = actual_events[i];
+        if (actual.onset != events[i].onset || actual.duration != events[i].duration || actual.text != events[i].text)
+            throw std::runtime_error("annotation mismatch");
+    }
+    std::vector<std::int32_t> samples(w.samples * w.records);
+    for (unsigned c = 0; c < w.channels; ++c) {
+        if (reader.read_at(c, 0, samples) != samples.size()) throw std::runtime_error("short read");
+        for (unsigned r = 0; r < w.records; ++r)
+            for (unsigned i = 0; i < w.samples; ++i) {
+                const auto delta = samples[r * w.samples + i] - codes[r % 2][c * w.samples + i];
+                const auto tolerance = w.input == Input::physical ? 1 : 0;
+                if (delta < -tolerance || delta > tolerance) throw std::runtime_error("waveform mismatch");
+            }
+    }
+    std::cout << "case,records,events,file_bytes,create_ms,records_ms,add_ms,flush_ms,finish_ms,total_ms\n"
+              << w.name << ',' << w.records << ',' << events.size() << ',' << std::filesystem::file_size(path) << ','
+              << milliseconds(begin, created) << ',' << milliseconds(created, written) << ','
+              << milliseconds(written, added) << ',' << milliseconds(added, flushed) << ','
+              << milliseconds(flushed, finished) << ',' << milliseconds(begin, finished) << '\n';
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    try {
+        if (argc < 2 || argc > 3) {
+            std::cerr << "usage: fastbdf_writer_bench CASE [NEW_OUTPUT_DIRECTORY]\n";
+            for (const auto& w : workloads)
+                std::cerr << w.name << '\n';
+            return 2;
+        }
+        const auto* w = std::find_if(std::begin(workloads), std::end(workloads),
+                                     [&](const auto& entry) { return entry.name == argv[1]; });
+        if (w == std::end(workloads)) throw std::invalid_argument("unknown writer workload");
+        if (argc == 3) {
+            if (!std::filesystem::create_directory(argv[2]))
+                throw std::invalid_argument("output directory already exists");
+            run(*w, argv[2]);
+        }
+        else {
+            fastbdf_test::TempDirectory temporary;
+            run(*w, temporary.path());
+        }
+    }
+    catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

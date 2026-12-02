@@ -7,6 +7,10 @@ target_link_libraries(fastbdf_bench PRIVATE fastbdf::fastbdf benchmark::benchmar
 add_test(NAME bench COMMAND fastbdf_bench)
 set_tests_properties(bench PROPERTIES LABELS benchmark FAIL_REGULAR_EXPRESSION "ERROR OCCURRED:")
 
+add_executable(fastbdf_writer_bench writer_workloads.cpp)
+target_include_directories(fastbdf_writer_bench PRIVATE "${PROJECT_SOURCE_DIR}/tests/include")
+target_link_libraries(fastbdf_writer_bench PRIVATE fastbdf::fastbdf)
+
 if(FASTBDF_MNE)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_executable(fastbdf_mne_bench mne_bench.cpp)
