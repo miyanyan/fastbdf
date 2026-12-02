@@ -27,6 +27,7 @@
 #include <benchmark/benchmark.h>
 #include <edflib.h>
 
+#include <fastbdf/detail/sample_codec.hpp>
 #include <fastbdf/fastbdf.hpp>
 #include <fastbdf_test/temp_directory.hpp>
 
@@ -301,6 +302,31 @@ void register_pair(std::string workload, unsigned records, void (*fast)(benchmar
     register_case("EDFlib/" + workload, upstream);
 }
 
+template<std::size_t Width, class Sample>
+void DecodeSamples(benchmark::State& state)
+{
+    const auto count = static_cast<std::size_t>(state.range(0));
+    std::vector<unsigned char> packed(count * Width);
+    std::uint32_t seed = 2026;
+    for (auto& byte : packed) {
+        seed = seed * 1664525u + 1013904223u;
+        byte = static_cast<unsigned char>(seed >> 24);
+    }
+    const int limit = 1 << (8 * Width - 1);
+    fastbdf::SignalSpec signal{.physical_range = {-100, 100},
+                               .digital_range = fastbdf::DigitalRange{-limit, limit - 1}};
+    std::vector<Sample> output(count);
+    // Keep input and calibration opaque, as they are when loaded from an actual file.
+    benchmark::DoNotOptimize(packed.data());
+    benchmark::DoNotOptimize(&signal);
+    for (auto _ : state) {
+        fastbdf::detail::decode<Width>(packed.data(), std::span(output), signal);
+        benchmark::DoNotOptimize(output.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * count);
+}
+
 void ShortReadAcrossRecords(benchmark::State& state)
 {
     fastbdf_test::TempDirectory directory;
@@ -342,6 +368,10 @@ int main(int argc, char** argv)
         return 1;
     }
     register_pair("write", records, Write<true>, Write<false>);
+    benchmark::RegisterBenchmark("decode/edf_physical", DecodeSamples<2, double>)->Arg(1024);
+    benchmark::RegisterBenchmark("decode/bdf_physical", DecodeSamples<3, double>)->Arg(1024);
+    benchmark::RegisterBenchmark("decode/edf_digital", DecodeSamples<2, std::int32_t>)->Arg(1024);
+    benchmark::RegisterBenchmark("decode/bdf_digital", DecodeSamples<3, std::int32_t>)->Arg(1024);
     register_pair("scan_single", records, Read<true, Work::Single>, Read<false, Work::Single>);
     register_pair("scan_all", records, Read<true, Work::All>, Read<false, Work::All>);
     register_pair("full_window", records, Read<true, Work::Window>, Read<false, Work::Window>);
