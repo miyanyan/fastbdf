@@ -17,7 +17,9 @@ pixi run --locked -e mne python benchmarks/python_bench.py --file sub-001_task-2
 
 实测文件为 65,511,936 字节，SHA-256 为 `a3dcbdc69c5cd2b47c19cd2fcbe27ddbca0baa3deca6881b37e8e02fed970cda`。数据来自 Zhao Xiangyue 等人的 OpenNeuro ds005284 v1.0.0，CC0。记录时长 328 秒，采样率 1024 Hz。对照选取 A1–A32 和 B1–B32 共 64 个 EEG 通道，Status 为独立触发通道，未纳入电压比较。[数据集及作者](https://doi.org/10.18112/openneuro.ds005284.v1.0.0)
 
-## 本机结果
+## 历史本机结果
+
+下表为此前运行的 MNE 对照，未在 2026-12-02 这轮重新计时。本轮只复验了 MNE 互操作性。[本轮三库原始观测](results/2026-12-02/python-reads.json)使用文件单位并包含 Status 通道，不能用来复算此表。
 
 Windows 11 x64、AMD Ryzen 7 9700X、MSVC Release、Python 3.12.16、NumPy 2.5.5、nanobind 3.1.0。首屏和完整读取含打开、读取、关闭，预热后交替顺序测量 5 对，报告中位数。窗口测试保持文件打开，使用同一随机种子的 200 个请求，每次随机选 4 个通道及一个起始样本读取 4 秒，报告 P95。各次输出在计时外逐点核对，物理值容差为 `rtol=2e-11, atol=1e-15 V`。文件处于操作系统热缓存。峰值内存按每个读者单独启动新进程测量，含公共模块导入、各自运行时和完整输出矩阵。
 
