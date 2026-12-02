@@ -11,6 +11,20 @@ Writer 使用 `std::ofstream`。调用者可逐条写，也可用 `write_packed_
 | 经典 BDF，192 MiB 波形 | 147.80 | 56.43 | 90.69 | 54.03 |
 | BDF+，12 MiB 波形，每条含时间标记 | 9.67 | 4.81 | 5.71 | 3.73 |
 
+## 批大小与等待时间
+
+在同一台工作站上固定每条波形为 12 KiB，分别写 12 MiB 和 192 MiB 的文件。所有批大小都用 `write_packed_records()` 顺序遍历同一布局的整块输入，缓冲区在计时前填好。每个组合预热一次，再以打乱的顺序各运行七个独立进程。图中吞吐量按波形字节数除以从创建到完成的耗时计算，包含末尾一次 `flush()`，使用操作系统写缓存。曲线取中位数，阴影为四分位区间，每个输出文件都与基线核对了 SHA-256。
+
+![经典 BDF 在每批约 32 条后收益减小，BDF+ 在约 5 条时已接近平台期](writer-batch-sizes.png)
+
+Windows 写 192 MiB 经典 BDF 的中位耗时，在每批 1、5、32、64、1,024 条时分别为 171.88、58.21、41.01、38.28、39.63 ms。从 32 条加到 1,024 条，输入批次由 384 KiB 增至 12 MiB，耗时只减少约 3%。WSL2 上这两档的排序随复测变化。全量混排时分别为 36.90 和 77.72 ms，单独交替复测六轮则为 45.82 和 34.49 ms（图中空心菱形）。因此不宜从其中一次测量指定通用最优值。
+
+对于每条 12 KiB 波形、每条预留 240 字节注释区的 BDF+，Writer 单次可以组装 `floor(65536 / (12288 + 240)) = 5` 条完整记录。提交 10 条会分成两组。这个分组大小随通道布局变化，经典 BDF 可以直接把调用者给出的连续波形送入流。
+
+写 12 MiB BDF+，Windows 每批 1、5、1,024 条分别用时 11.62、5.43、5.13 ms，WSL2 分别为 5.90、3.35、3.35 ms。若输入已备好，对于这种通道布局，可以从 BDF+ 每批 5 条、经典 BDF 每批 32 条开始测。
+
+实时采集时，如果每 T 秒产生一条完整记录，凑齐 N 条才提交，第一条完成后还要等 `(N − 1) × T`。每秒一条时，5 条一批要多等 4 秒。可以按采集允许的延迟设置提交期限，数量或期限先到就提交已有的完整记录。需要让其他进程及时观察到数据时，提交后还要调用 `flush()`。
+
 ## 早期跨调用合批实验
 
 使用同一份 `fastbdf_writer_bench` 比较合批前的 `e9a12d6` 与在多次调用间保留数据的实验版本 `579120a`。每个负载、每个版本预热一次，再分别测六个独立进程，两版交替先后运行。下表为从创建到完成的中位毫秒数，包含一次末尾 `flush()`，使用操作系统写缓存。11 种负载在两平台上的全部输出均与选型实验保存的 SHA-256 一致。
@@ -69,6 +83,7 @@ Windows 多配置构建可以运行
 
 ```powershell
 build/dev/benchmarks/Release/fastbdf_writer_bench.exe bdf-packed-long
+build/dev/benchmarks/Release/fastbdf_writer_bench.exe bdf-packed-long --batch-records=32
 build/dev/benchmarks/Release/fastbdf_writer_bench.exe plus-dense4 writer-output
 ```
 
@@ -76,6 +91,9 @@ Linux 单配置构建可以运行
 
 ```sh
 build/dev/benchmarks/fastbdf_writer_bench plus-sparse
+build/dev/benchmarks/fastbdf_writer_bench bdfplus-packed --batch-records=5
 ```
 
 预编码 BDF 的五条一批使用 `bdf-packed-long-five`，其逐条对照为 `bdf-packed-long`。BDF+ 的对应负载为 `bdfplus-packed-five` 和 `bdfplus-packed`。直接运行 `fastbdf_writer_bench` 可以列出全部负载名。
+
+给预编码负载传入 `--batch-records=N` 可以复测其他批大小。即使 N 为 1，指定该参数时也会使用 `write_packed_records()`。CSV 的 `records_per_call` 列记录选定的批大小，最后一批按剩余记录数提交。
