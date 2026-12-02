@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -23,7 +24,8 @@ enum class Input
 {
     digital,
     physical,
-    packed
+    packed,
+    packed_batch
 };
 struct Workload
 {
@@ -46,11 +48,11 @@ constexpr Workload workloads[]{
     {.name = "bdf-packed-long", .format = Format::bdf, .input = Input::packed, .records = 16384},
     {.name = "bdf-packed-long-five",
      .format = Format::bdf,
-     .input = Input::packed,
+     .input = Input::packed_batch,
      .records = 16384,
      .records_per_call = 5},
     {.name = "bdfplus-packed", .format = Format::bdf_plus, .input = Input::packed},
-    {.name = "bdfplus-packed-five", .format = Format::bdf_plus, .input = Input::packed, .records_per_call = 5},
+    {.name = "bdfplus-packed-five", .format = Format::bdf_plus, .input = Input::packed_batch, .records_per_call = 5},
     {.name = "plus-empty", .format = Format::bdf_plus},
     {.name = "plus-sparse", .format = Format::bdf_plus, .events_per_record = 1, .event_stride = 64},
     {.name = "plus-dense", .format = Format::bdf_plus, .events_per_record = 4},
@@ -91,13 +93,13 @@ void run(const Workload& w, const std::filesystem::path& directory)
                     static_cast<std::byte>((static_cast<std::uint32_t>(value) >> (8 * byte)) & 255));
         }
     }
-    std::array<std::vector<std::byte>, 2> batches;
-    if (w.records_per_call > 1) {
-        for (unsigned phase = 0; phase < 2; ++phase)
-            for (unsigned i = 0; i < w.records_per_call; ++i) {
-                const auto& record = packed[(phase + i) % 2];
-                batches[phase].insert(batches[phase].end(), record.begin(), record.end());
-            }
+    std::vector<std::byte> packed_input;
+    if (w.input == Input::packed || w.input == Input::packed_batch) {
+        packed_input.reserve(w.records * packed.front().size());
+        for (unsigned i = 0; i < w.records; ++i) {
+            const auto& record = packed[i % 2];
+            packed_input.insert(packed_input.end(), record.begin(), record.end());
+        }
     }
     std::vector<fastbdf::Annotation> events;
     for (unsigned r = 0; r < w.records; r += w.event_stride)
@@ -110,12 +112,15 @@ void run(const Workload& w, const std::filesystem::path& directory)
     const auto created = Clock::now();
     for (unsigned r = 0; r < w.records; r += w.records_per_call) {
         const unsigned phase = r % 2;
-        if (w.records_per_call > 1) {
+        if (!packed_input.empty()) {
             const auto n = (std::min)(w.records - r, w.records_per_call);
-            writer.write_packed_records(std::span{batches[phase]}.first(n * packed[phase].size()));
+            const auto stride = packed.front().size();
+            const auto bytes = std::span{packed_input}.subspan(r * stride, n * stride);
+            if (w.input == Input::packed_batch)
+                writer.write_packed_records(bytes);
+            else
+                writer.write_packed_record(bytes);
         }
-        else if (w.input == Input::packed)
-            writer.write_packed_record(packed[phase]);
         else if (w.input == Input::physical)
             writer.write_record(physical[phase]);
         else
@@ -150,19 +155,20 @@ void run(const Workload& w, const std::filesystem::path& directory)
                 if (delta < -tolerance || delta > tolerance) throw std::runtime_error("waveform mismatch");
             }
     }
-    std::cout << "case,records,events,file_bytes,create_ms,records_ms,add_ms,flush_ms,finish_ms,total_ms\n"
-              << w.name << ',' << w.records << ',' << events.size() << ',' << std::filesystem::file_size(path) << ','
-              << milliseconds(begin, created) << ',' << milliseconds(created, written) << ','
-              << milliseconds(written, added) << ',' << milliseconds(added, flushed) << ','
-              << milliseconds(flushed, finished) << ',' << milliseconds(begin, finished) << '\n';
+    std::cout
+        << "case,records,events,file_bytes,create_ms,records_ms,add_ms,flush_ms,finish_ms,total_ms,records_per_call\n"
+        << w.name << ',' << w.records << ',' << events.size() << ',' << std::filesystem::file_size(path) << ','
+        << milliseconds(begin, created) << ',' << milliseconds(created, written) << ',' << milliseconds(written, added)
+        << ',' << milliseconds(added, flushed) << ',' << milliseconds(flushed, finished) << ','
+        << milliseconds(begin, finished) << ',' << w.records_per_call << '\n';
 }
 } // namespace
 
 int main(int argc, char** argv)
 {
     try {
-        if (argc < 2 || argc > 3) {
-            std::cerr << "usage: fastbdf_writer_bench CASE [NEW_OUTPUT_DIRECTORY]\n";
+        if (argc < 2 || argc > 4) {
+            std::cerr << "usage: fastbdf_writer_bench CASE [--batch-records=N] [NEW_OUTPUT_DIRECTORY]\n";
             for (const auto& w : workloads)
                 std::cerr << w.name << '\n';
             return 2;
@@ -170,14 +176,37 @@ int main(int argc, char** argv)
         const auto* w = std::find_if(std::begin(workloads), std::end(workloads),
                                      [&](const auto& entry) { return entry.name == argv[1]; });
         if (w == std::end(workloads)) throw std::invalid_argument("unknown writer workload");
-        if (argc == 3) {
-            if (!std::filesystem::create_directory(argv[2]))
+        auto workload = *w;
+        std::filesystem::path output;
+        constexpr std::string_view flag = "--batch-records=";
+        bool batch_set = false;
+        for (int i = 2; i < argc; ++i) {
+            const std::string_view arg{argv[i]};
+            if (arg.starts_with(flag)) {
+                if (batch_set || (workload.input != Input::packed && workload.input != Input::packed_batch))
+                    throw std::invalid_argument("expected one batch size for a packed workload");
+                const auto digits = arg.substr(flag.size());
+                const auto end = digits.data() + digits.size();
+                const auto [pos, error] = std::from_chars(digits.data(), end, workload.records_per_call);
+                if (error != std::errc{} || pos != end || !workload.records_per_call ||
+                    workload.records_per_call > workload.records)
+                    throw std::invalid_argument("batch size must be between one and the workload record count");
+                workload.input = Input::packed_batch;
+                batch_set = true;
+            }
+            else if (!arg.empty() && !arg.starts_with("--") && output.empty())
+                output = argv[i];
+            else
+                throw std::invalid_argument("unexpected writer benchmark argument");
+        }
+        if (!output.empty()) {
+            if (!std::filesystem::create_directory(output))
                 throw std::invalid_argument("output directory already exists");
-            run(*w, argv[2]);
+            run(workload, output);
         }
         else {
             fastbdf_test::TempDirectory temporary;
-            run(*w, temporary.path());
+            run(workload, temporary.path());
         }
     }
     catch (const std::exception& error) {
