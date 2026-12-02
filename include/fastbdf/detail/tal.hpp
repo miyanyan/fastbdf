@@ -85,13 +85,17 @@ inline bool parse_tals(std::span<const char> bytes, bool first_channel, Annotati
     return false;
 }
 
-inline std::string timekeeping(const RecordingInfo& info, std::uint64_t record)
+inline std::chrono::nanoseconds record_onset(const RecordingInfo& info, std::uint64_t record)
 {
     const auto duration = info.record_duration.count();
     if (duration && record > static_cast<std::uint64_t>(
                                  ((std::numeric_limits<std::int64_t>::max)() - info.subsecond.count()) / duration))
         throw Error("record time overflow");
-    auto s = format_seconds(info.record_duration * static_cast<std::int64_t>(record) + info.subsecond, true);
+    return info.record_duration * static_cast<std::int64_t>(record) + info.subsecond;
+}
+inline std::string timekeeping(const RecordingInfo& info, std::uint64_t record)
+{
+    auto s = format_seconds(record_onset(info, record), true);
     s.append("\x14\x14\0", 3);
     return s;
 }

@@ -1,10 +1,19 @@
 # Writer 写入性能
 
-Writer 使用 `std::ofstream`。每个实例由单个线程顺序操作，独占 64 KiB 缓冲区，用于连续写入波形记录和记录内的时间标记。积累的字节在下一段放不下、调用 `flush()` 或进入 `finish()` 回填前写出。长度达到 64 KiB 的连续数据段直接交给流。
+Writer 使用 `std::ofstream`。调用者可逐条写，也可用 `write_packed_records()` 提交连续的多条预编码记录。经典 EDF/BDF 的批量输入可以直接写入流。EDF+/BDF+ 需要在每条记录中插入时间标记和预留的注释区，Writer 在一次调用内按最多 64 KiB 分组，较大的单条记录直接分段写入流。各次调用均在返回前提交完整记录。`flush()` 将底层流的缓冲交给操作系统。
 
-## 正式实现复测
+## 调用者合批
 
-使用同一份 `fastbdf_writer_bench` 比较合批前的 `aa32c02` 与合批实现。每个负载、每个版本预热一次，再分别测六个独立进程，两版交替先后运行。下表为从创建到完成的中位毫秒数，包含一次末尾 `flush()`，使用操作系统写缓存。11 种负载在两平台上的全部输出均与选型实验保存的 SHA-256 一致。这次改动只合并顺序写入，密集注释仍沿用原有回填路径。
+以下负载使用已经连续存放的预编码样本，每条记录的波形占 12 KiB。两种接口分别每次提交一条和五条，最后一批按实际条数提交。在同一台 Ryzen 7 9700X 上，每个负载预热一次，再交替先后顺序各测六个独立进程。表中为从创建到完成的中位毫秒数，包含末尾一次 `flush()`，采集端准备输入缓冲区的时间在计时外。每个输出的整文件 SHA-256 都与对应的逐条写入基线相同。
+
+| 负载 | Windows 11 逐条 | Windows 11 五条一批 | WSL2 逐条 | WSL2 五条一批 |
+|---|---:|---:|---:|---:|
+| 经典 BDF，192 MiB 波形 | 147.80 | 56.43 | 90.69 | 54.03 |
+| BDF+，12 MiB 波形，每条含时间标记 | 9.67 | 4.81 | 5.71 | 3.73 |
+
+## 早期跨调用合批实验
+
+使用同一份 `fastbdf_writer_bench` 比较合批前的 `e9a12d6` 与在多次调用间保留数据的实验版本 `579120a`。每个负载、每个版本预热一次，再分别测六个独立进程，两版交替先后运行。下表为从创建到完成的中位毫秒数，包含一次末尾 `flush()`，使用操作系统写缓存。11 种负载在两平台上的全部输出均与选型实验保存的 SHA-256 一致。
 
 | 负载 | Windows 合批前 | Windows 合批后 | WSL2 合批前 | WSL2 合批后 |
 |---|---:|---:|---:|---:|
@@ -69,4 +78,4 @@ Linux 单配置构建可以运行
 build/dev/benchmarks/fastbdf_writer_bench plus-sparse
 ```
 
-可用负载为 `edf-digital`、`bdf-digital`、`bdf-packed`、`bdf-packed-long`、`bdf-physical`、`plus-empty`、`plus-sparse`、`plus-dense`、`edfplus-dense`、`plus-dense4` 和 `plus-small`。
+预编码 BDF 的五条一批使用 `bdf-packed-long-five`，其逐条对照为 `bdf-packed-long`。BDF+ 的对应负载为 `bdfplus-packed-five` 和 `bdfplus-packed`。直接运行 `fastbdf_writer_bench` 可以列出全部负载名。

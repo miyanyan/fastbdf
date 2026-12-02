@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -126,23 +127,102 @@ TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
         SCOPED_TRACE(samples);
         info.signals.front().samples_per_record = samples;
         auto writer = Writer::create(path, info, options);
-        std::vector<std::byte> packed(2 * samples, std::byte{0x11});
-        writer.write_packed_record(packed);
-        std::fill(packed.begin(), packed.end(), std::byte{0x22});
-        writer.write_packed_record(packed);
+        const std::size_t waveform_bytes = 2 * samples;
+        std::vector<std::byte> packed(2 * waveform_bytes, std::byte{0x11});
+        std::fill(packed.begin() + waveform_bytes, packed.end(), std::byte{0x22});
+        writer.write_packed_records(packed);
         writer.add_annotation({std::chrono::seconds(1), {}, "late"});
         writer.finish();
         const auto bytes = contents(path);
-        const auto record_bytes = 240 + packed.size();
+        const auto record_bytes = 240 + waveform_bytes;
         ASSERT_EQ(bytes.size(), 768 + 2 * record_bytes);
         EXPECT_NE(bytes.substr(768, 240).find("late"), std::string::npos);
-        EXPECT_EQ(bytes.substr(768 + 240, packed.size()), std::string(packed.size(), '\x11'));
-        EXPECT_EQ(bytes.substr(768 + record_bytes + 240), std::string(packed.size(), '\x22'));
+        EXPECT_EQ(bytes.substr(768 + 240, waveform_bytes), std::string(waveform_bytes, '\x11'));
+        EXPECT_EQ(bytes.substr(768 + record_bytes + 240), std::string(waveform_bytes, '\x22'));
     }
 }
 class WriterFormats : public WriterTest, public ::testing::WithParamInterface<Format>
 {
 };
+TEST_P(WriterFormats, PackedBatchMatchesIndividualRecords)
+{
+    info.format = GetParam();
+    info.signals.front().samples_per_record = 2;
+    const bool bdf = info.format == Format::bdf || info.format == Format::bdf_plus;
+    const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
+    if (plus) info.subsecond = std::chrono::milliseconds(125);
+    const std::size_t stride = 5 * (bdf ? 3 : 2);
+    constexpr std::size_t count = 301;
+    std::vector<std::byte> payload(count * stride);
+    for (std::size_t i = 0; i < payload.size(); ++i)
+        payload[i] = static_cast<std::byte>(i % 251);
+    const std::span bytes{payload};
+    const auto reference = temp.path() / "reference";
+    for (const auto position : {AnnotationPosition::start, AnnotationPosition::middle, AnnotationPosition::end}) {
+        SCOPED_TRACE(static_cast<int>(position));
+        WriterOptions options;
+        options.annotation_signals = 2;
+        options.annotation_position = position;
+        auto single = Writer::create(reference, info, options);
+        auto batch = Writer::create(path, info, options);
+        for (std::size_t i = 0; i < count; ++i)
+            single.write_packed_record(bytes.subspan(i * stride, stride));
+        batch.write_packed_record(bytes.first(stride));
+        batch.write_packed_records(bytes.subspan(stride, (count - 2) * stride));
+        batch.write_packed_records(bytes.last(stride));
+        ASSERT_EQ(batch.records_written(), count);
+        single.flush();
+        batch.flush();
+        EXPECT_EQ(contents(reference), contents(path));
+        if (plus) {
+            const Annotation event{std::chrono::seconds(2), {}, "late event"};
+            single.add_annotation(event);
+            batch.add_annotation(event);
+        }
+        single.finish();
+        batch.finish();
+        EXPECT_EQ(contents(reference), contents(path));
+    }
+}
+TEST_F(WriterTest, RejectsInvalidPackedBatchBeforeWriting)
+{
+    auto writer = Writer::create(path, info);
+    std::array<std::byte, 24> pair{};
+    writer.write_packed_records({});
+    EXPECT_THROW(writer.write_packed_records(std::span{pair}.first(23)), Error);
+    EXPECT_THROW(writer.write_packed_record(pair), Error);
+    const std::array<std::int16_t, 3> channel{};
+    writer.write_samples(channel);
+    EXPECT_THROW(writer.write_packed_records(pair), Error);
+    EXPECT_EQ(writer.records_written(), 0);
+    writer.write_samples(channel);
+    writer.write_packed_records(pair);
+    writer.finish();
+    EXPECT_EQ(writer.records_written(), 3);
+    EXPECT_THROW(writer.write_packed_records({}), Error);
+}
+TEST_F(WriterTest, RejectsBatchWithUnrepresentableFinalOnset)
+{
+    info.record_duration = std::chrono::seconds(99999999);
+    auto writer = Writer::create(path, info);
+    const std::array<std::byte, 100 * 12> bytes{};
+    EXPECT_THROW(writer.write_packed_records(bytes), Error);
+    EXPECT_EQ(writer.records_written(), 0);
+    writer.write_packed_records(std::span{bytes}.first(24));
+    writer.finish();
+    EXPECT_EQ(writer.records_written(), 2);
+}
+TEST_F(WriterTest, EmptyPackedBatchAddsNoAnnotationOnlyRecords)
+{
+    auto writer = Writer::create(path, RecordingInfo{});
+    writer.write_packed_records({});
+    const std::array<std::byte, 1> data{};
+    EXPECT_THROW(writer.write_packed_records(data), Error);
+    EXPECT_EQ(writer.records_written(), 0);
+    writer.write_packed_record({});
+    EXPECT_EQ(writer.records_written(), 1);
+    writer.finish();
+}
 TEST_P(WriterFormats, AcceptsDataAfterEmptyFinish)
 {
     info.format = GetParam();
