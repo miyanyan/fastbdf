@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include <nanobind/nanobind.h>
@@ -87,19 +88,31 @@ public:
     nb::list window(const std::vector<size_t>& channels, int64_t start_ns, int64_t stop_ns) const
     {
         auto reader = get();
-        std::vector<std::vector<double>> values;
+        const TimeRange range{std::chrono::nanoseconds{start_ns}, std::chrono::nanoseconds{stop_ns}};
+        if (start_ns < 0 || stop_ns < start_ns) throw Error("Invalid time range");
+        std::vector<std::unique_ptr<double[]>> storage;
+        std::vector<std::span<double>> rows;
+        rows.reserve(channels.size());
+        storage.reserve(channels.size());
         {
             nb::gil_scoped_release release;
-            reader->read_physical_into(channels,
-                                       {std::chrono::nanoseconds{start_ns}, std::chrono::nanoseconds{stop_ns}}, values);
+            for (auto channel : channels) {
+                const auto first = reader->sample_index_at_or_after(channel, range.begin);
+                const auto last = reader->sample_index_at_or_after(channel, range.end);
+                const auto count = last - first;
+                if (count > std::vector<double>{}.max_size()) throw Error("Requested window too large");
+                // Give empty arrays a valid address too. Each row has its own lifetime in Python.
+                auto data = std::make_unique_for_overwrite<double[]>(count ? count : 1);
+                rows.emplace_back(data.get(), static_cast<size_t>(count));
+                storage.push_back(std::move(data));
+            }
+            reader->read_physical_into(channels, range, rows);
         }
         nb::list result;
-        for (auto& channel : values) {
-            auto storage = std::make_unique<std::vector<double>>(std::move(channel));
-            if (storage->empty()) storage->reserve(1); // provide a valid array address for empty windows
-            nb::capsule owner(storage.get(), [](void* p) noexcept { delete static_cast<std::vector<double>*>(p); });
-            auto* v = storage.release();
-            result.append(Array<double>(v->data(), {v->size()}, owner).cast());
+        for (size_t i = 0; i < rows.size(); ++i) {
+            nb::capsule owner(storage[i].get(), [](void* p) noexcept { delete[] static_cast<double*>(p); });
+            storage[i].release();
+            result.append(Array<double>(rows[i].data(), {rows[i].size()}, owner).cast());
         }
         return result;
     }
