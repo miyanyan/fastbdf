@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <fastbdf/reader.hpp>
+#include <fastbdf/writer.hpp>
 #include <fastbdf_test/temp_directory.hpp>
 using namespace fastbdf;
 using namespace std::chrono_literals;
@@ -169,6 +170,29 @@ TEST_F(ReaderTest, SeeksRelativeToCurrentPositionAndEnd)
     EXPECT_ERROR_CODE(cursor.seek(std::numeric_limits<std::int64_t>::min(), std::ios_base::cur),
                       Errc::invalid_argument);
     EXPECT_ERROR_CODE(cursor.seek(1, std::ios_base::end), Errc::invalid_argument);
+}
+TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
+{
+    RecordingInfo info{.format = Format::bdf};
+    info.record_duration = 1s;
+    info.add_signal({.label = "prefix", .samples_per_record = 32});
+    info.add_signal({.label = "A", .samples_per_record = 4});
+    info.add_signal({.label = "B", .samples_per_record = 2});
+    info.add_signal({.label = "suffix", .samples_per_record = 64});
+    auto writer = Writer::create(path, info);
+    for (int record = 0; record < 6; ++record) {
+        std::array<std::int32_t, 102> samples;
+        for (std::size_t i = 0; i < samples.size(); ++i)
+            samples[i] = record * 1000 + static_cast<int>(i);
+        writer.write_record(samples);
+    }
+    writer.finish();
+    Reader reader(path);
+    const TimeRange window{1250ms, 4250ms};
+    const std::vector<std::int32_t> a{1033, 1034, 1035, 2032, 2033, 2034, 2035, 3032, 3033, 3034, 3035, 4032};
+    const std::vector<std::int32_t> b{1037, 2036, 2037, 3036, 3037, 4036};
+    EXPECT_EQ(reader.read_digital(reader.select_unique({"A", "B"}), window), (std::vector{a, b}));
+    EXPECT_EQ(reader.read_digital(reader.select_unique({"B", "A", "B"}), window), (std::vector{b, a, b}));
 }
 TEST_F(ReaderTest, ExtremePhysicalInterpolation)
 {

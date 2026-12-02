@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstring>
 #include <span>
 #include <type_traits>
 
@@ -20,28 +22,53 @@ constexpr std::int32_t load_signed_le(const unsigned char* ptr)
     return static_cast<std::int32_t>(bits ^ sign_bit) - sign_bit;
 }
 
+template<std::size_t Width, class T, class Convert>
+inline void unpack_samples(const unsigned char* ptr, std::span<T> out, Convert convert)
+{
+    if constexpr (Width == 3 && std::endian::native == std::endian::little) {
+        if (out.empty()) return;
+        out.front() = convert(load_signed_le<3>(ptr));
+        // Use the preceding sample's last byte as padding for each unaligned word.
+        // Every load ends exactly at the end of the sample being decoded.
+        for (auto& sample : out.subspan(1)) {
+            ptr += Width;
+            std::int32_t word;
+            std::memcpy(&word, ptr - 1, sizeof(word));
+            sample = convert(word >> 8);
+        }
+    }
+    else {
+        for (auto& sample : out) {
+            sample = convert(load_signed_le<Width>(ptr));
+            ptr += Width;
+        }
+    }
+}
+
 template<std::size_t Width, class T>
 inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec& s)
 {
     const auto digital = *s.digital_range;
-    const auto physical = s.physical_range;
-    const double gain = (physical.max - physical.min) / (static_cast<double>(digital.max) - digital.min);
-    for (auto& sample : out) {
-        const auto raw = load_signed_le<Width>(ptr);
-        const auto value = std::clamp(raw, digital.min, digital.max);
-        if constexpr (std::is_same_v<T, std::int32_t>)
-            sample = value;
-        else if (value == digital.min)
-            sample = physical.min;
-        else if (value == digital.max)
-            sample = physical.max;
-        else if (std::isnormal(gain))
-            sample = physical.min + (static_cast<double>(value) - digital.min) * gain;
-        else
-            sample = std::lerp(
-                physical.min, physical.max,
-                (static_cast<double>(value) - digital.min) / (static_cast<double>(digital.max) - digital.min));
-        ptr += Width;
+    if constexpr (std::is_same_v<T, std::int32_t>) {
+        unpack_samples<Width>(ptr, out, [&](std::int32_t raw) { return std::clamp(raw, digital.min, digital.max); });
+    }
+    else {
+        const auto physical = s.physical_range;
+        const double codes = static_cast<double>(digital.max) - digital.min;
+        const double gain = (physical.max - physical.min) / codes;
+        const auto calibrated = [&](auto scale) {
+            unpack_samples<Width>(ptr, out, [&](std::int32_t raw) {
+                if (raw <= digital.min) return physical.min;
+                if (raw >= digital.max) return physical.max;
+                return scale(static_cast<double>(raw) - digital.min);
+            });
+        };
+        if (std::isnormal(gain)) {
+            calibrated([&](double delta) { return physical.min + delta * gain; });
+        }
+        else {
+            calibrated([&](double delta) { return std::lerp(physical.min, physical.max, delta / codes); });
+        }
     }
 }
 
