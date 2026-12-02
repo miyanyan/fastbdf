@@ -183,6 +183,8 @@ build/dev/benchmarks/Release/fastbdf_bench.exe 1000 --benchmark_filter=scan_sing
 
 `--benchmark_filter=short_read_across_records` 专门测量跨记录边界的 64 点短读。它分别生成每记录 4,096 点和 524,288 点的 EDF 与 EDF+，两侧各读 32 点。文件创建和样本核对均在计时外。
 
+大文件全量读取、首屏、连续翻页和随机跳转的实测见[读取性能与复现命令](docs/reader-performance.md)，其中也包含同一个 Reader 同时服务后台扫描和前台翻页的结果。
+
 下表使用 Windows x64、Ryzen 7 9700X 和 MSVC 19.51 Release，输入为 1,000 条记录，共 46.875 MiB 波形样本。可用以下命令复测并导出 JSON。
 
 ```sh
