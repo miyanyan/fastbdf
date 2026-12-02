@@ -1,4 +1,4 @@
-"""Compare public waveform APIs on identical classic EDF and BDF files."""
+"""Compare public waveform APIs on identical EDF/BDF files, including Plus events."""
 
 import argparse
 import hashlib
@@ -18,9 +18,14 @@ import numpy as np
 import pyedflib
 
 ENGINES = ("fastbdf", "edfio", "pyEDFlib")
+PLUS_EVENTS = (
+    (0.25, 0.125, "stimulus α"),
+    (63.5, None, "marker"),
+    (119.75, 0.25, "end"),
+)
 
 
-def synthetic(path):
+def synthetic(path, events=()):
     bdf = path.suffix == ".bdf"
     width = 24 if bdf else 16
     signals = []
@@ -36,7 +41,10 @@ def synthetic(path):
                 physical_range=(-200, 300),
             )
         )
-    (edfio.Bdf if bdf else edfio.Edf)(signals, data_record_duration=4).write(path)
+    annotations = [edfio.EdfAnnotation(*event) for event in events] if events else None
+    (edfio.Bdf if bdf else edfio.Edf)(
+        signals, data_record_duration=4, annotations=annotations
+    ).write(path)
 
 
 @contextmanager
@@ -56,16 +64,35 @@ def open_reader(engine, path, bdf, full=False):
         )
 
 
-def physical(engine, path, bdf, ids, sizes, stop, full):
+def read_events(engine, reader):
+    if engine == "fastbdf":
+        return tuple(
+            (t / 1e9, None if d is None else d / 1e9, text.decode("utf-8"))
+            for t, d, text in reader.annotations
+        )
+    if engine == "pyEDFlib":
+        return tuple(
+            (float(t), None if d < 0 else float(d), str(text))
+            for t, d, text in zip(*reader.readAnnotations(), strict=True)
+        )
+    return tuple((a.onset, a.duration, a.text) for a in reader.annotations)
+
+
+def physical(engine, path, bdf, ids, sizes, stop, full, with_events):
     with open_reader(engine, path, bdf, full) as reader:
+        events = read_events(engine, reader) if with_events else ()
         if engine == "fastbdf":
-            return reader.read_physical_window(ids, 0, stop * 1_000_000_000)
-        if engine == "pyEDFlib":
-            return [reader.readSignal(i, n=n) for i, n in zip(ids, sizes, strict=True)]
-        return [
-            s.data if full else s.get_data_slice(0, n / s.sampling_frequency)
-            for s, n in zip(reader.signals, sizes, strict=True)
-        ]
+            values = reader.read_physical_window(ids, 0, stop * 1_000_000_000)
+        elif engine == "pyEDFlib":
+            values = [
+                reader.readSignal(i, n=n) for i, n in zip(ids, sizes, strict=True)
+            ]
+        else:
+            values = [
+                s.data if full else s.get_data_slice(0, n / s.sampling_frequency)
+                for s, n in zip(reader.signals, sizes, strict=True)
+            ]
+        return values, events
 
 
 def digital(engine, readers, channel, start, rate):
@@ -95,14 +122,16 @@ def measure(iteration, times, operation, *args):
     return outputs
 
 
-def benchmark(path, repeats, windows, seed):
+def benchmark(path, repeats, windows, seed, expected_events=()):
     with path.open("rb") as stream:
         fixed = stream.read(256)
-        if fixed[:8] not in (b"0       ", b"\xffBIOSEMI") or fixed[192:196] in (
-            b"EDF+",
-            b"BDF+",
-        ):
-            raise ValueError(f"{path}: expected classic EDF or BDF")
+        if fixed[:8] not in (b"0       ", b"\xffBIOSEMI"):
+            raise ValueError(f"{path}: expected EDF or BDF")
+        plus = fixed[192:196] in (b"EDF+", b"BDF+")
+        if plus != bool(expected_events) or (plus and fixed[196:197] != b"C"):
+            raise ValueError(
+                f"{path}: expected classic input or a generated continuous Plus fixture"
+            )
         stream.seek(0)
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     bdf = fixed[:8] == b"\xffBIOSEMI"
@@ -112,6 +141,14 @@ def benchmark(path, repeats, windows, seed):
         rates = [reader.sample_rate(i) for i in ids]
         bounds = [max(abs(s.physical_min), abs(s.physical_max)) for s in reader.signals]
         per_record = [s.samples_per_record for s in reader.signals]
+        layout = [
+            {
+                "label": s.label,
+                "unit": s.unit,
+                "samples_per_record": s.samples_per_record,
+            }
+            for s in reader.signals
+        ]
     duration = Fraction(fixed[244:252].decode().strip())
     eligible = [i for i in ids if counts[i] >= 64]
     if not eligible:
@@ -132,10 +169,13 @@ def benchmark(path, repeats, windows, seed):
         )
         for run in range(repeats + 1):
             outputs = measure(
-                run, timings[work], physical, path, bdf, ids, sizes, stop, full
+                run, timings[work], physical, path, bdf, ids, sizes, stop, full, plus
             )
+            for engine, (_, events) in outputs.items():
+                if events != expected_events:
+                    raise ValueError(f"{engine}: unexpected events {events!r}")
             for i, rows in enumerate(
-                zip(*(outputs[e] for e in ENGINES), sizes, strict=True)
+                zip(*(outputs[e][0] for e in ENGINES), sizes, strict=True)
             ):
                 reference, edfio_values, pyedf_values, size = rows
                 for row in (reference, edfio_values, pyedf_values):
@@ -178,6 +218,10 @@ def benchmark(path, repeats, windows, seed):
         "file": path.name,
         "sha256": digest,
         "channels": len(ids),
+        "bytes": path.stat().st_size,
+        "record_duration_s": str(duration),
+        "layout": layout,
+        "events_s": expected_events,
         "samples": sum(counts),
         "summary_ms": summary,
         "observations_ms": timings,
@@ -212,11 +256,14 @@ def main():
         "files": [],
     }
     with tempfile.TemporaryDirectory(prefix="fastbdf-bench-") as directory:
-        generated = [Path(directory) / f"mixed.{ext}" for ext in ("edf", "bdf")]
-        for path in generated:
-            synthetic(path)
-        for path in generated + args.file:
-            result = benchmark(path, args.repeats, args.windows, args.seed)
+        fixtures = []
+        for ext in ("edf", "bdf"):
+            for stem, events in (("mixed", ()), ("mixed-plus", PLUS_EVENTS)):
+                path = Path(directory) / f"{stem}.{ext}"
+                synthetic(path, events)
+                fixtures.append((path, events))
+        for path, events in fixtures + [(path, ()) for path in args.file]:
+            result = benchmark(path, args.repeats, args.windows, args.seed, events)
             report["files"].append(result)
             print(path.name, json.dumps(result["summary_ms"]), flush=True)
     if args.json:
