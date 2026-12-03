@@ -2,18 +2,29 @@
 
 [中文](README.md) · English
 
+[![Interoperability tests](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml/badge.svg?branch=main)](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml)
+
 fastbdf is a header-only C++20 library for reading and writing EDF/BDF signals and EDF+/BDF+ events. Read by sample index or request a time window across channels with different sampling rates. Each channel keeps its original samples and physical unit. The C++ API supports writing. The Python binding provides a NumPy reader. [Apache-2.0 license](LICENSE)
 
-## Use from C++
+## Install for C++
 
-Add `include/` to your header search path and enable C++20. The library has no third-party runtime dependencies. With CMake, use `add_subdirectory` or install from the source root:
+Use a C++20 compiler and standard library with chrono time-zone and formatting support. The library has no third-party runtime dependencies. You can add `include/` to your header search path directly. With CMake 3.25 or later, choose the setup that matches your project.
+
+**Vendored source** · Place the checkout at `external/fastbdf` and link your target.
+
+```cmake
+add_subdirectory(external/fastbdf)
+target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
+```
+
+**Installed package** · From the fastbdf source directory, install the headers and package configuration.
 
 ```sh
 cmake -S . -B build/package -DCMAKE_INSTALL_PREFIX=build/install
 cmake --install build/package
 ```
 
-Point your application's `CMAKE_PREFIX_PATH` at the absolute installation prefix and link the target:
+Set your application's `CMAKE_PREFIX_PATH` to the absolute path of `build/install`. Then link the same target.
 
 ```cmake
 find_package(fastbdf CONFIG REQUIRED)
@@ -82,29 +93,15 @@ with fastbdf.Reader("example.bdf") as reader:
 
 [Detailed C++ usage and format notes (Chinese)](docs/cpp-usage.md) · [Buildable installed-package example](tests/consumer/roundtrip.cpp)
 
-## Comparison with other libraries
+## Benchmarks
 
-Measured on December 2, 2026, on Windows 11 and a Ryzen 7 9700X with the OS file cache warm. Each row compares median elapsed time for the same API layer and workload.
+On a Ryzen 7 9700X running Windows 11 with a warm file cache, opening a BioSemi BDF and reading all 65 channels as physical values from Python took a median of 35.61 ms with fastbdf, 172.52 ms with edfio and 964.89 ms with pyEDFlib. For random 64-sample digital reads from an already open synthetic BDF+, P95 was 9.6 µs, 7.2 µs and 14.7 µs respectively. The benchmark report includes inputs, units, timing boundaries and raw observations. [Read benchmark report](docs/benchmark-2026-12-02.md)
 
-| Workload | fastbdf | Same-workload comparison |
-|---|---:|---|
-| Python, real BioSemi BDF, open and read physical values for all 65 channels | 35.61 ms | edfio 172.52 ms, pyEDFlib 964.89 ms |
-| Python, synthetic BDF+, open, retrieve all 3 events and read the first 10 s of every channel | 0.42 ms | edfio 6.13 ms, pyEDFlib 3.85 ms |
-| Native C++, BDF+ reader already open, read digital codes for all 16 channels | 24.40 ms | EDFlib 691.45 ms |
+## Project resources
 
-Including file open changes the comparison. edfio decodes BDF waveforms into memory on open. With the same synthetic BDF+ already open, each Python request allocates an independent int32 array for 64 digital samples at a random offset. P95 across 240 requests was **9.6 µs** for fastbdf, **7.2 µs** for edfio and **14.7 µs** for pyEDFlib. Python first-screen and full-read timings are medians of nine individual calls. The native full window allocates its output and the single-channel scan reuses a buffer. Native timings are medians of seven repetition means. [Methods, recalculation example and raw observations](docs/benchmark-2026-12-02.md)
-
-EDFlib supplies a C ABI. fastbdf offers C++ objects and multichannel windows. edfio and pyEDFlib both support writing from Python, while fastbdf's Python binding currently exposes a reader. MNE provides Raw objects, channel types and SI units for analysis. BioSig's C API reads multiple formats and can present mixed-rate channels on a common sampling grid. [Feature and interoperability comparisons (Chinese)](docs/library-comparison.md) · [EDFlib 1.27 API coverage (Chinese)](docs/edflib-1.27.md)
-
-Earlier experiments cover [reading and scrolling](docs/reader-performance.md), [writing and packed batch sizes](docs/writer-performance.md), and [Python reads with MNE](docs/python-benchmark.md). The historical MNE comparison selected 64 BioSemi EEG channels and converted voltages to volts. This round's three-library table uses file units and includes the 65th channel, Status. This round tested MNE interoperability only. The earlier reports are in Chinese.
-
-## Development and validation
-
-The native suite uses Pixi and a bootstrapped vcpkg with `VCPKG_ROOT` set. Python tests use the locked `mne` environment. Set `FASTBDF_INTEROP_FILE` to compare an additional local EDF/BDF file sample by sample against EDFlib.
-
-```sh
-pixi run --locked test
-pixi run --locked -e mne test-binding
-pixi run --locked -e mne test-mne
-pre-commit run --all-files
-```
+| Topic | Guide |
+|---|---|
+| C++ API | [Mixed-rate windows, cursors, annotations and writing (Chinese)](docs/cpp-usage.md) |
+| Interoperability | [Library comparison (Chinese)](docs/library-comparison.md) · [EDFlib 1.27 coverage (Chinese)](docs/edflib-1.27.md) |
+| Performance | [Reader workloads (Chinese)](docs/reader-performance.md) · [Writer batching (Chinese)](docs/writer-performance.md) · [Python and MNE (Chinese)](docs/python-benchmark.md) |
+| Contributing | [Build, test and check a change](CONTRIBUTING.md) |
