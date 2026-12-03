@@ -6,7 +6,7 @@ if(SKBUILD_SABI_COMPONENT STREQUAL "Development.SABIModule" AND NOT TARGET Pytho
 endif()
 find_package(nanobind CONFIG REQUIRED)
 add_subdirectory(.. fastbdf-core EXCLUDE_FROM_ALL)
-nanobind_add_module(fastbdf_python STABLE_ABI bindings.cpp)
+nanobind_add_module(fastbdf_python STABLE_ABI bindings.cpp writer.cpp)
 target_link_libraries(fastbdf_python PRIVATE fastbdf::fastbdf)
 set_target_properties(fastbdf_python PROPERTIES OUTPUT_NAME fastbdf)
 install(TARGETS fastbdf_python LIBRARY DESTINATION . RUNTIME DESTINATION .)

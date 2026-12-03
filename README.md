@@ -4,7 +4,7 @@
 
 [![互操作测试](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml/badge.svg?branch=main)](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml)
 
-fastbdf 是一个 C++20 header-only 库，用于读写 EDF/BDF 生理信号和 EDF+/BDF+ 事件。可以按通道样本下标随机读取，也可以一次请求多个采样率不同的通道，各自保留原始采样点和物理单位。C++ 支持写入，Python 绑定提供 NumPy 读取接口。[Apache-2.0 许可证](LICENSE)
+fastbdf 是一个 C++20 header-only 库，用于读写 EDF/BDF 生理信号和 EDF+/BDF+ 事件。可以按通道样本下标随机读取，也可以一次请求多个采样率不同的通道，各自保留原始采样点和物理单位。C++ 和 Python 均支持读写，Python 接口使用 NumPy 数组。[Apache-2.0 许可证](LICENSE)
 
 ## C++ 安装
 
@@ -65,13 +65,19 @@ int main()
 
 ## Python / NumPy
 
-在源码目录运行 `python -m pip install .`，需要 Python 3.10+ 和 C++20 编译器。下面读取上例生成的文件。物理值保留文件头标明的单位，事件时间以纳秒表示。
+在源码目录运行 `python -m pip install .`，需要 Python 3.10+ 和 C++20 编译器。下面用 Python 写入一条混合采样率记录，再回读样本和事件。物理值保留文件头标明的单位，事件时间以纳秒表示。
 
 ```python
 import fastbdf
 import numpy as np
 
-with fastbdf.Reader("example.bdf") as reader:
+signals = [fastbdf.Signal("Fp1", 4, unit="uV"), fastbdf.Signal("Temp", 1, unit="C")]
+info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
+with fastbdf.Writer("python-example.bdf", info) as writer:
+    writer.write_record(np.array([-200, 0, 200, 400, 20], dtype=np.int32))
+    writer.add_annotation(250_000_000, "stimulus")
+
+with fastbdf.Reader("python-example.bdf") as reader:
     fp1, temp = reader.read_physical_window(["Fp1", "Temp"], start_s=0, stop_s=1)
     codes = np.empty(4, dtype=np.int32)
     n = reader.read_digital_into(0, 0, codes)
@@ -79,7 +85,11 @@ with fastbdf.Reader("example.bdf") as reader:
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
 ```
 
+`Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `finish()` 写回记录数和事件。若代码块抛出异常，文件会关闭，可能只包含部分数据。`write_record` 接受按通道依次拼接的一维数组；各通道每条记录的样本数相同时，也可传入形状为 `(通道数, 每通道样本数)` 的二维数组。输入须按 C 顺序连续且对齐。`int16`、`int32` 表示数字码，`float32`、`float64` 表示文件单位下的物理值。逐通道写入可按文件顺序调用 `write_samples(samples)`，每次提交该通道在当前记录中的全部样本。
+
 `read_digital_into` 和 `read_physical_into` 将结果写入可写、对齐且连续的 `int32` 或 `float64` 数组。等长通道可以用 `read_physical_window_into` 填充「通道 × 样本」矩阵；混合采样率窗口返回按请求顺序排列的一维数组。名称须唯一，重名时按索引读取。
+
+用 `enumerate(reader.signals)` 可以按文件顺序查看波形通道的 ID 和属性。跨多条记录读取少数通道时，按 ID 升序请求物理相邻的通道，可以减少 I/O 调用。返回的行始终按传入顺序排列。
 
 ## 格式和边界
 

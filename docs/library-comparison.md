@@ -2,7 +2,7 @@
 
 ## 文件互读
 
-下表的每个单元格包含两个实际写入方向。一个方向由 fastbdf 的 C++ Writer 生成文件，交给对应 Python 库读取；另一个方向由该库从数字样本新建文件，交给 fastbdf Reader 读取。
+下表覆盖两个写入方向。fastbdf 分别用 C++ 和 Python Writer 生成文件，交给对应 Python 库读取。对照库也从数字样本新建文件，交给 fastbdf Reader 读取。
 
 | 对照库（锁定环境） | EDF | BDF | EDF+C | BDF+C |
 |---|---|---|---|---|

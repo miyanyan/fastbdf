@@ -1,11 +1,15 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/filesystem.h>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
@@ -14,6 +18,8 @@
 namespace nb = nanobind;
 using namespace nb::literals;
 using namespace fastbdf;
+
+void bind_writer(nb::module_& m);
 
 namespace
 {
@@ -129,13 +135,36 @@ NB_MODULE(fastbdf, m)
         .value("all", AnnotationMode::all)
         .value("until_recording_ends", AnnotationMode::until_recording_ends);
     nb::class_<SignalSpec>(m, "Signal")
+        .def(nb::new_([](std::string label, std::uint32_t samples_per_record, std::string unit,
+                         std::pair<double, double> physical_range,
+                         std::optional<std::pair<std::int32_t, std::int32_t>> digital_range, std::string transducer,
+                         std::string prefilter) {
+                 SignalSpec signal{.label = std::move(label),
+                                   .unit = std::move(unit),
+                                   .transducer = std::move(transducer),
+                                   .prefilter = std::move(prefilter),
+                                   .physical_range = {physical_range.first, physical_range.second},
+                                   .samples_per_record = samples_per_record};
+                 if (digital_range) signal.digital_range = DigitalRange{digital_range->first, digital_range->second};
+                 return signal;
+             }),
+             "label"_a, "samples_per_record"_a, nb::kw_only(), "unit"_a = "", "physical_range"_a = std::pair{-1., 1.},
+             "digital_range"_a = nb::none(), "transducer"_a = "", "prefilter"_a = "")
         .def_ro("label", &SignalSpec::label)
         .def_ro("unit", &SignalSpec::unit)
         .def_ro("samples_per_record", &SignalSpec::samples_per_record)
         .def_prop_ro("physical_min", [](const SignalSpec& s) { return s.physical_range.min; })
         .def_prop_ro("physical_max", [](const SignalSpec& s) { return s.physical_range.max; })
-        .def_prop_ro("digital_min", [](const SignalSpec& s) { return s.digital_range->min; })
-        .def_prop_ro("digital_max", [](const SignalSpec& s) { return s.digital_range->max; });
+        .def_prop_ro("digital_min",
+                     [](const SignalSpec& s) -> std::optional<std::int32_t> {
+                         if (s.digital_range) return s.digital_range->min;
+                         return std::nullopt;
+                     })
+        .def_prop_ro("digital_max", [](const SignalSpec& s) -> std::optional<std::int32_t> {
+            if (s.digital_range) return s.digital_range->max;
+            return std::nullopt;
+        });
+    bind_writer(m);
     nb::class_<PythonReader>(m, "Reader")
         .def(nb::init<const std::filesystem::path&, AnnotationMode>(), "path"_a,
              "annotation_mode"_a = AnnotationMode::all)
@@ -148,7 +177,10 @@ NB_MODULE(fastbdf, m)
             },
             nb::rv_policy::reference)
         .def("__exit__", [](PythonReader& self, nb::args) { self.close(); })
-        .def_prop_ro("signals", [](const PythonReader& self) { return self.get()->signals(); })
+        .def_prop_ro(
+            "signals", [](const PythonReader& self) { return self.get()->signals(); },
+            "Waveform channels in file order. Use enumerate(reader.signals) to get (channel_id, signal) pairs. "
+            "Annotation channels are excluded.")
         .def_prop_ro(
             "annotations",
             [](const PythonReader& self) {
@@ -173,11 +205,17 @@ NB_MODULE(fastbdf, m)
         .def("read_physical_window_into", &PythonReader::window_into, "channels"_a, "start_ns"_a, "stop_ns"_a,
              "out"_a.noconvert(),
              "Fill a writable C-contiguous float64 matrix. Each selected channel "
-             "must have exactly out.shape[1] native samples in the window.")
+             "must have exactly out.shape[1] native samples in the window. Rows follow the requested channel order. "
+             "When reading a few channels across several records, requesting physically adjacent channels "
+             "in reader.signals order can reduce I/O calls.")
         .def("read_physical_window", &PythonReader::window, "channels"_a, "start_ns"_a, "stop_ns"_a,
              "Return one NumPy array per channel, in file units, for "
-             "[start_ns, stop_ns). Times are integer nanoseconds.")
+             "[start_ns, stop_ns). Times are integer nanoseconds. Arrays follow the requested channel order. "
+             "When reading a few channels across several records, requesting physically adjacent channels "
+             "in reader.signals order can reduce I/O calls.")
         .def("read_physical_window", &PythonReader::named_window, "labels"_a, nb::kw_only(), "start_s"_a, "stop_s"_a,
              "Read uniquely named channels in order on their native sample grids. "
-             "Times in seconds are rounded to the nearest nanosecond. The stop time is exclusive.");
+             "Times in seconds are rounded to the nearest nanosecond. The stop time is exclusive. "
+             "When reading a few channels across several records, passing physically adjacent channels' labels "
+             "in reader.signals order can reduce I/O calls.");
 }

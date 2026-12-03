@@ -4,6 +4,7 @@ import gc
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 import edfio
@@ -259,9 +260,71 @@ def check_file(path):
     print(f"PASS Python binding: {path.name}")
 
 
+def check_writer(path):
+    default = fastbdf.Signal("default", 2)
+    assert default.digital_min is None and default.digital_max is None
+    signals = [
+        fastbdf.Signal(name, 2, physical_range=(-100, 100), digital_range=(-100, 100))
+        for name in ("left", "right")
+    ]
+    start = datetime(2004, 3, 2, 12, 34, 56, 123456)
+    info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.edf_plus, start=start)
+    assert info.subsecond_ns == 123456000
+    matrix = np.array([[-100, 10], [15, 100]], dtype=np.int16)
+    matrix.flags.writeable = False
+    with fastbdf.Writer(path, info) as writer:
+        for invalid in (
+            matrix.reshape(4, 1),
+            matrix.reshape(1, 2, 2),
+            matrix.T,
+            matrix.astype(np.int64),
+            matrix.astype(">i2"),
+            np.ndarray((2, 2), dtype=np.float32, buffer=bytearray(17), offset=1),
+        ):
+            rejects(writer.write_record, invalid)
+        rejects(writer.write_samples, matrix[0], channel=1)
+        writer.write_record(matrix)
+        writer.write_record(matrix.astype(np.float32))
+        writer.write_samples(matrix[0].astype(np.float64))
+        writer.write_samples(matrix[1].astype(np.int32))
+        writer.write_packed_record(
+            np.frombuffer(matrix.astype("<i2").tobytes(), np.uint8)
+        )
+        writer.add_annotation(0, b"zero", duration_ns=0)
+        writer.flush()
+        assert writer.records_written == 4 and not writer.finished
+    writer.close()
+    assert writer.finished and writer.records_written == 4
+    rejects(writer.write_record, matrix)
+    with path.open("rb") as stream:
+        stream.seek(168)
+        assert stream.read(16) == b"02.03.0412.34.56"
+    with fastbdf.Reader(path) as reader:
+        assert reader.annotations == [(0, 0, b"zero")]
+        output = np.empty(8, dtype=np.int32)
+        for channel, values in enumerate(matrix):
+            assert reader.read_digital_into(channel, 0, output) == 8
+            np.testing.assert_array_equal(output, np.tile(values, 4))
+    with (
+        np.testing.assert_raises_regex(RuntimeError, "partially written"),
+        fastbdf.Writer(path, info) as partial,
+    ):
+        partial.write_samples(matrix[0])
+    assert not partial.finished
+    with (
+        np.testing.assert_raises_regex(KeyError, "body error"),
+        fastbdf.Writer(path, info) as interrupted,
+    ):
+        interrupted.write_samples(matrix[0])
+        raise KeyError("body error")
+    rejects(interrupted.write_samples, matrix[1])
+    path.unlink()
+
+
 def main():
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="fastbdf-python-") as directory:
+        check_writer(Path(directory) / "python.edf")
         subprocess.run([str(executable), "generate", directory], check=True)
         for stem in ["edf", "bdf", "edf_plus", "bdf_plus"]:
             suffix = ".bdf" if stem.startswith("bdf") else ".edf"
