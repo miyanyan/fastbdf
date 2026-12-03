@@ -5,7 +5,7 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "fastbdf"
 version = "0.1.0"
-description = "Native EDF and BDF signal reader for NumPy"
+description = "Native EDF and BDF signal reader and writer for NumPy"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

@@ -186,15 +186,18 @@ TEST_F(ReaderTest, SeeksRelativeToCurrentPositionAndEnd)
 
 TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
 {
-    RecordingInfo info{.format = Format::bdf};
+    RecordingInfo info{.format = Format::bdf_plus};
     info.record_duration = 1s;
     info.add_signal({.label = "prefix", .samples_per_record = 32});
     info.add_signal({.label = "A", .samples_per_record = 4});
     info.add_signal({.label = "B", .samples_per_record = 2});
+    info.add_signal({.label = "C", .samples_per_record = 3});
+    info.add_signal({.label = "D", .samples_per_record = 1});
     info.add_signal({.label = "suffix", .samples_per_record = 64});
-    auto writer = Writer::create(path, info);
+    // The annotation channel separates B and C, which have consecutive waveform IDs.
+    auto writer = Writer::create(path, info, {.annotation_position = AnnotationPosition::middle});
     for (int record = 0; record < 6; ++record) {
-        std::array<std::int32_t, 102> samples;
+        std::array<std::int32_t, 106> samples;
         for (std::size_t i = 0; i < samples.size(); ++i)
             samples[i] = record * 1000 + static_cast<int>(i);
         writer.write_record(samples);
@@ -206,6 +209,22 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
     const std::vector<std::int32_t> b{1037, 2036, 2037, 3036, 3037, 4036};
     EXPECT_EQ(reader.read_digital(reader.select_unique({"A", "B"}), window), (std::vector{a, b}));
     EXPECT_EQ(reader.read_digital(reader.select_unique({"B", "A", "B"}), window), (std::vector{b, a, b}));
+    const std::vector<std::int32_t> c{1039, 1040, 2038, 2039, 2040, 3038, 3039, 3040, 4038};
+    const std::vector<std::int32_t> d{2041, 3041, 4041};
+    const auto ids = reader.select_unique({"D", "B", "A", "C", "B"});
+    EXPECT_EQ(reader.read_digital(ids, window), (std::vector{d, b, a, c, b}));
+
+    // Caller-owned rows can overlap; compare against filling them in request order.
+    std::array<double, 12> storage{}, expected{};
+    std::vector<std::span<double>> out;
+    for (const auto id : ids) {
+        const auto first = reader.sample_index_at_or_after(id, window.begin);
+        const auto count = reader.sample_index_at_or_after(id, window.end) - first;
+        out.push_back(std::span(storage).first(count));
+        reader.read_at(id, first, std::span(expected).first(count));
+    }
+    reader.read_physical_into(ids, window, out);
+    EXPECT_EQ(storage, expected);
 }
 
 TEST_F(ReaderTest, ExtremePhysicalInterpolation)

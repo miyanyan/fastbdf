@@ -2,7 +2,7 @@
 
 中文 · [English](README.en.md)
 
-fastbdf 是一个 C++20 header-only 库，用于读写 EDF/BDF 生理信号和 EDF+/BDF+ 事件。可以按通道样本下标随机读取，也可以一次请求多个采样率不同的通道，各自保留原始采样点和物理单位。C++ 支持写入，Python 绑定提供 NumPy 读取接口。[Apache-2.0 许可证](LICENSE)
+fastbdf 是一个 C++20 header-only 库，用于读写 EDF/BDF 生理信号和 EDF+/BDF+ 事件。可以按通道样本下标随机读取，也可以一次请求多个采样率不同的通道，各自保留原始采样点和物理单位。C++ 和 Python 均支持读写，Python 接口使用 NumPy 数组。[Apache-2.0 许可证](LICENSE)
 
 ## C++ 接入
 
@@ -54,13 +54,19 @@ int main()
 
 ## Python / NumPy
 
-在源码目录运行 `python -m pip install .`，需要 Python 3.10+ 和 C++20 编译器。下面读取上例生成的文件。物理值保留文件头标明的单位，事件时间以纳秒表示。
+在源码目录运行 `python -m pip install .`，需要 Python 3.10+ 和 C++20 编译器。下面用 Python 写入一条混合采样率记录，再回读样本和事件。物理值保留文件头标明的单位，事件时间以纳秒表示。
 
 ```python
 import fastbdf
 import numpy as np
 
-with fastbdf.Reader("example.bdf") as reader:
+signals = [fastbdf.Signal("Fp1", 4, unit="uV"), fastbdf.Signal("Temp", 1, unit="C")]
+info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
+with fastbdf.Writer("python-example.bdf", info) as writer:
+    writer.write_record(np.array([-200, 0, 200, 400, 20], dtype=np.int32))
+    writer.add_annotation(250_000_000, "stimulus")
+
+with fastbdf.Reader("python-example.bdf") as reader:
     fp1, temp = reader.read_physical_window(["Fp1", "Temp"], start_s=0, stop_s=1)
     codes = np.empty(4, dtype=np.int32)
     n = reader.read_digital_into(0, 0, codes)
@@ -68,7 +74,11 @@ with fastbdf.Reader("example.bdf") as reader:
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
 ```
 
+`Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `finish()` 写回记录数和事件。若代码块抛出异常，文件会关闭，可能只包含部分数据。`write_record` 接受按通道依次拼接的一维数组；各通道每条记录的样本数相同时，也可传入形状为 `(通道数, 每通道样本数)` 的二维数组。输入须按 C 顺序连续且对齐。`int16`、`int32` 表示数字码，`float32`、`float64` 表示文件单位下的物理值。逐通道写入可按文件顺序调用 `write_samples(samples)`，每次提交该通道在当前记录中的全部样本。
+
 `read_digital_into` 和 `read_physical_into` 将结果写入可写、对齐且连续的 `int32` 或 `float64` 数组。等长通道可以用 `read_physical_window_into` 填充「通道 × 样本」矩阵；混合采样率窗口返回按请求顺序排列的一维数组。名称须唯一，重名时按索引读取。
+
+用 `enumerate(reader.signals)` 可以按文件顺序查看波形通道的 ID 和属性。跨多条记录读取少数通道时，按 ID 升序请求物理相邻的通道，可以减少 I/O 调用。返回的行始终按传入顺序排列。
 
 ## 格式和边界
 
@@ -94,7 +104,7 @@ with fastbdf.Reader("example.bdf") as reader:
 
 短读的排序取决于是否包含打开成本。edfio 在打开 BDF 时已将波形解码到内存。同一合成 BDF+ 保持打开时，Python 每次随机读取 64 个数字码并分配独立的 int32 数组，240 次请求的 P95 为 fastbdf **9.6 µs**、edfio **7.2 µs**、pyEDFlib **14.7 µs**。Python 首屏和全量数据取 9 次单次调用的中位数；C++ 全通道窗口包含结果分配，单通道扫描复用缓冲区，报告 7 轮平均耗时的中位数。[本轮方法、复算示例及原始数据](docs/benchmark-2026-12-02.md)
 
-需要 EDFlib 的 C ABI 时可直接使用 EDFlib；fastbdf 提供 C++ 对象和多通道窗口。edfio 和 pyEDFlib 均提供 Python 写入；fastbdf 的 Python 绑定目前只读。MNE 适合需要 Raw、通道类型和 SI 单位的分析流程。BioSig 的 C 接口也能用于跨格式读取，其混合采样率输出需注意共同采样网格。[功能与互操作对照](docs/library-comparison.md) · [EDFlib 1.27 逐项对照](docs/edflib-1.27.md)
+需要 EDFlib 的 C ABI 时可直接使用 EDFlib；fastbdf 提供 C++ 对象和多通道窗口。fastbdf、edfio 和 pyEDFlib 均支持 Python 读写。MNE 适合需要 Raw、通道类型和 SI 单位的分析流程。BioSig 的 C 接口也能用于跨格式读取，其混合采样率输出需注意共同采样网格。[功能与互操作对照](docs/library-comparison.md) · [EDFlib 1.27 逐项对照](docs/edflib-1.27.md)
 
 历史实验覆盖[读取与翻页](docs/reader-performance.md)、[写入与 packed 批大小](docs/writer-performance.md)和[MNE 的 Python 读取性能](docs/python-benchmark.md)。历史 MNE 对照仅取 BioSemi 的 64 路 EEG，并统一转换为伏特；本轮三库表保留文件单位，包含第 65 路 Status。本轮对 MNE 只复验了互操作性。
 

@@ -3,6 +3,7 @@
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 import edfio
@@ -156,6 +157,42 @@ def read_fastbdf(path, headers, codes, events):
             check_samples(digital, physical, h, expected)
 
 
+def write_fastbdf(path, kind, headers, codes, events):
+    signals = [
+        fastbdf.Signal(
+            h["label"],
+            h["sample_frequency"] // 2,
+            unit=h["dimension"],
+            physical_range=(h["physical_min"], h["physical_max"]),
+        )
+        for h in headers
+    ]
+    info = fastbdf.RecordingInfo(
+        signals, format=kind, record_duration_ns=500_000_000, start=datetime(2000, 1, 1)
+    )
+    with fastbdf.Writer(path, info) as writer:
+        records = [channel.reshape(4, -1) for channel in codes]
+        for channel, values in enumerate(records):
+            writer.write_samples(values[0], channel=channel)
+        writer.write_record(np.concatenate([values[1] for values in records]))
+        width = 3 if path.suffix == ".bdf" else 2
+        packed = b"".join(
+            int(value).to_bytes(width, "little", signed=True)
+            for record in range(2, 4)
+            for channel in records
+            for value in channel[record]
+        )
+        writer.write_packed_records(packed)
+        for onset, duration, text in events:
+            writer.add_annotation(
+                round(onset * 1e9),
+                text,
+                duration_ns=None if duration is None else round(duration * 1e9),
+            )
+        assert writer.records_written == 4
+    assert writer.finished
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="fastbdf-interop-") as tmp:
         root = Path(tmp)
@@ -163,11 +200,21 @@ def main():
         for source in sorted(root.iterdir()):
             headers, codes = signal_headers_and_codes(source.suffix == ".bdf")
             events = EVENTS if source.stem.endswith("_plus") else []
+            python_file = root / f"python-{source.name}"
+            write_fastbdf(
+                python_file,
+                getattr(fastbdf.Format, source.stem),
+                headers,
+                codes,
+                events,
+            )
+            read_fastbdf(python_file, headers, codes, events)
             for name, read, write in [
                 ("edfio", read_edfio, write_edfio),
                 ("pyedflib", read_pyedflib, write_pyedflib),
             ]:
                 read(source, headers, codes, events)
+                read(python_file, headers, codes, events)
                 target = root / f"{name}-{source.name}"
                 write(target, headers, codes, events)
                 read_fastbdf(target, headers, codes, events)
