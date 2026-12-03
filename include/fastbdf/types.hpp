@@ -3,7 +3,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <ctime>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -156,18 +155,13 @@ inline std::string_view trim_spaces(std::string_view s)
 
 inline std::chrono::local_seconds local_now()
 {
-    const auto now = std::time(nullptr);
-    std::tm tm{};
-#ifdef _WIN32
-    if (localtime_s(&tm, &now) != 0)
-#else
-    if (!localtime_r(&now, &tm))
-#endif
-        throw Error("Cannot determine local recording time", Errc::io);
     using namespace std::chrono;
-    return local_days{year{tm.tm_year + 1900} / month{static_cast<unsigned>(tm.tm_mon + 1)} /
-                      day{static_cast<unsigned>(tm.tm_mday)}} +
-           hours{tm.tm_hour} + minutes{tm.tm_min} + seconds{tm.tm_sec};
+    try {
+        return current_zone()->to_local(floor<seconds>(system_clock::now()));
+    }
+    catch (const std::runtime_error&) {
+        throw Error("Cannot determine local recording time", Errc::io);
+    }
 }
 } // namespace detail
 

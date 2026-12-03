@@ -68,7 +68,7 @@ public:
         const std::span<const T> samples{input};
         ensure_open();
         if (next_signal_ || samples.size() != layout_.data_bytes / layout_.sample_bytes)
-            fail("record sample count or channel order mismatch");
+            throw Error("record sample count or channel order mismatch");
         record_buffer_.resize(layout_.data_bytes);
         std::size_t pos = 0;
         for (const auto& signal : info_.signals) {
@@ -82,7 +82,8 @@ public:
     void write_packed_record(std::span<const std::byte> bytes)
     {
         ensure_open();
-        if (next_signal_ || bytes.size() != layout_.data_bytes) fail("packed record size or channel order mismatch");
+        if (next_signal_ || bytes.size() != layout_.data_bytes)
+            throw Error("packed record size or channel order mismatch");
         emit_record(reinterpret_cast<const char*>(bytes.data()));
     }
 
@@ -90,9 +91,10 @@ public:
     void write_packed_records(std::span<const std::byte> bytes)
     {
         ensure_open();
-        if (next_signal_) fail("cannot write packed records during a partially written record");
+        if (next_signal_) throw Error("cannot write packed records during a partially written record");
         if (bytes.empty()) return;
-        if (!layout_.data_bytes || bytes.size() % layout_.data_bytes) fail("expected complete packed waveform records");
+        if (!layout_.data_bytes || bytes.size() % layout_.data_bytes)
+            throw Error("expected complete packed waveform records");
         const auto count = bytes.size() / layout_.data_bytes;
         check_record_count(count);
         if (layout_.plus && count > 1) detail::record_onset(info_, records_ + count - 1);
@@ -116,8 +118,8 @@ public:
     void add_annotation(Annotation annotation)
     {
         ensure_open();
-        if (!layout_.plus) fail("annotations require EDF+ or BDF+");
-        if (annotation.duration && annotation.duration->count() < 0) fail("negative annotation duration");
+        if (!layout_.plus) throw Error("annotations require EDF+ or BDF+");
+        if (annotation.duration && annotation.duration->count() < 0) throw Error("negative annotation duration");
     // Match EDFlib 1.27's byte-oriented description buffer.
         auto& text = annotation.text;
         text.resize((std::min)(text.size(), detail::edflib_limits::written_description_bytes));
@@ -138,9 +140,9 @@ public:
     {
         if (finished_) return;
         ensure_open();
-        if (next_signal_) fail("cannot finish a partially written data record");
+        if (next_signal_) throw Error("cannot finish a partially written data record");
         const bool generate_records = info_.signals.empty() && records_ == 0;
-        if (!records_ && !generate_records) fail("cannot finish without at least one data record");
+        if (!records_ && !generate_records) throw Error("cannot finish without at least one data record");
         auto blocks = plan_annotation_blocks(generate_records);
         if (generate_records) {
             const auto count = blocks.empty() ? 1 : (blocks.size() - 1) / options_.annotation_signals + 1;
@@ -180,8 +182,6 @@ private:
     std::uint64_t records_ = 0;
     bool finished_ = false;
 
-    [[noreturn]] static void fail(std::string message) { throw Error(std::move(message)); }
-
     void ensure_open() const
     {
         if (finished_ || !output_.is_open()) throw Error("Writer is closed", Errc::invalid_state);
@@ -201,22 +201,22 @@ private:
         const auto block_bytes = options_.annotation_bytes_per_signal;
         for (const auto& annotation : annotations_) {
             auto tal = detail::annotation_tal(info_, annotation);
-            if (tal.size() > block_bytes) fail("annotation exceeds channel capacity");
+            if (tal.size() > block_bytes) throw Error("annotation exceeds channel capacity");
             while (blocks.empty() || blocks.back().size() + tal.size() > block_bytes) {
                 const auto slot = blocks.size();
                 const auto record = slot / options_.annotation_signals;
                 if (!generate_records && record >= records_)
-                    fail(
+                    throw Error(
                         "annotation capacity exhausted; increase annotation channels or "
                         "bytes before writing");
                 if (record >= detail::max_decimal_count(detail::fixed_header::record_count))
-                    fail("EDF record count exceeds eight digits");
+                    throw Error("EDF record count exceeds eight digits");
                 auto& block = blocks.emplace_back();
                 if (slot % options_.annotation_signals == 0) {
                     block = detail::timekeeping(info_, record);
                     if (generate_records && options_.annotation_signals == 1 && record > 0 &&
                         block.size() + tal.size() > block_bytes)
-                        fail("annotation exceeds timekeeping channel capacity");
+                        throw Error("annotation exceeds timekeeping channel capacity");
                 }
             }
             blocks.back() += tal;
@@ -228,9 +228,10 @@ private:
     void write_channel(std::size_t channel, std::span<const T> samples)
     {
         ensure_open();
-        if (channel != next_signal_ || channel >= info_.signals.size()) fail("signals must be written in header order");
+        if (channel != next_signal_ || channel >= info_.signals.size())
+            throw Error("signals must be written in header order");
         const auto& s = info_.signals[channel];
-        if (samples.size() != s.samples_per_record) fail("channel sample count mismatch");
+        if (samples.size() != s.samples_per_record) throw Error("channel sample count mismatch");
         record_buffer_.resize(layout_.data_bytes);
         detail::encode_channel(layout_.sample_bytes, samples, s, record_buffer_.data() + channel_offset_);
         if (channel + 1 == info_.signals.size()) {
@@ -247,7 +248,7 @@ private:
     void check_record_count(std::size_t additional) const
     {
         if (additional > detail::max_decimal_count(detail::fixed_header::record_count) - records_)
-            fail("EDF record count exceeds eight digits");
+            throw Error("EDF record count exceeds eight digits");
     }
 
     void write_bytes(const char* data, std::size_t size) { output_.write(data, static_cast<std::streamsize>(size)); }

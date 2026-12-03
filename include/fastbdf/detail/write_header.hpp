@@ -68,13 +68,9 @@ inline std::string token(std::string value)
     return value;
 }
 
-inline std::string date(std::chrono::year_month_day d, bool extended)
+inline std::string extended_date(std::chrono::year_month_day d)
 {
-    const auto y = int(d.year());
-    const auto m = unsigned(d.month());
-    const auto day = unsigned(d.day());
-    if (extended) return std::format("{:02}-{}-{:04}", day, month_names[m - 1], y);
-    return std::format("{:02}.{:02}.{:02}", day, m, y % 100);
+    return std::format("{:02}-{}-{:04}", unsigned(d.day()), month_names[unsigned(d.month()) - 1], int(d.year()));
 }
 
 inline std::string birthdate(std::string_view value)
@@ -85,7 +81,7 @@ inline std::string birthdate(std::string_view value)
                    std::chrono::month{parse_date_time_digits(value.substr(5, 2), "birthdate")} /
                    std::chrono::day{parse_date_time_digits(value.substr(8, 2), "birthdate")};
     if (!d.ok()) throw Error("invalid birthdate");
-    return date(d, true);
+    return extended_date(d);
 }
 
 inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
@@ -156,11 +152,9 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
 {
     const auto& format = format_spec(info.format);
     const auto ns = info.signals.size() + options.annotation_signals;
-    const auto days = std::chrono::floor<std::chrono::days>(info.start);
-    const std::chrono::year_month_day ymd{days};
+    const std::chrono::year_month_day ymd{std::chrono::floor<std::chrono::days>(info.start)};
     if (!ymd.ok() || int(ymd.year()) < 1985 || int(ymd.year()) > 2084)
         throw Error("EDF start year must be 1985 through 2084");
-    const auto tod = std::chrono::hh_mm_ss(info.start - days);
     std::string h(layout.header_bytes, ' ');
     h.replace(fixed_header::version.offset, fixed_header::version.width,
               is_bdf(info.format) ? bdf_version : edf_version);
@@ -178,15 +172,14 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
         patient = token(info.patient_code) + ' ' + token(info.sex) + ' ' + birthdate(info.birthdate) + ' ' +
                   token(info.patient_name);
         if (!info.patient_additional.empty()) patient += ' ' + info.patient_additional;
-        recording = "Startdate " + date(ymd, true) + ' ' + token(info.admin_code) + ' ' + token(info.technician) + ' ' +
-                    token(info.equipment);
+        recording = "Startdate " + extended_date(ymd) + ' ' + token(info.admin_code) + ' ' + token(info.technician) +
+                    ' ' + token(info.equipment);
         if (!info.recording_additional.empty()) recording += ' ' + info.recording_additional;
     }
     put(fixed_header::patient, patient);
     put(fixed_header::recording, recording);
-    put(fixed_header::start_date, date(ymd, false));
-    put(fixed_header::start_time,
-        std::format("{:02}.{:02}.{:02}", tod.hours().count(), tod.minutes().count(), tod.seconds().count()));
+    put(fixed_header::start_date, std::format("{:%d.%m.%y}", ymd));
+    put(fixed_header::start_time, std::format("{:%H.%M.%S}", info.start));
     put(fixed_header::header_bytes, std::to_string(layout.header_bytes));
     put(fixed_header::reserved, layout.plus ? (is_bdf(info.format) ? "BDF+C" : "EDF+C") : "");
     put(fixed_header::record_count, "-1");

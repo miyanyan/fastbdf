@@ -35,15 +35,10 @@ struct ReadHeader
     bool discontinuous{};
 };
 
-inline std::string trim(std::string_view s)
-{
-    return std::string(detail::trim_spaces(s));
-}
-
 inline std::int64_t integer(std::string_view s, const char* field)
 {
-    auto t = trim(s);
-    if (t.size() >= 2 && t[0] == '+' && t[1] >= '0' && t[1] <= '9') t.erase(t.begin());
+    auto t = trim_spaces(s);
+    if (t.size() >= 2 && t[0] == '+' && t[1] >= '0' && t[1] <= '9') t.remove_prefix(1);
     std::int64_t n{};
     auto [p, e] = std::from_chars(t.data(), t.data() + t.size(), n);
     if (e != std::errc{} || p != t.data() + t.size() || t.empty()) throw Error(std::string("Invalid ") + field);
@@ -52,9 +47,9 @@ inline std::int64_t integer(std::string_view s, const char* field)
 
 inline double number(std::string_view s, const char* field)
 {
-    auto t = trim(s);
+    auto t = trim_spaces(s);
     double n{};
-    if (!t.empty() && t.front() == '+') t.erase(t.begin());
+    if (!t.empty() && t.front() == '+') t.remove_prefix(1);
     auto [p, e] = std::from_chars(t.data(), t.data() + t.size(), n);
     if (e != std::errc{} || p != t.data() + t.size() || t.empty() || !(std::isfinite)(n))
         throw Error(std::string("Invalid ") + field);
@@ -116,8 +111,7 @@ inline void parse_identification(RecordingInfo& info)
     info.patient_name = decoded(p[3]);
     if (!info.birthdate.empty()) {
         const auto date = parse_extended_date(info.birthdate, "patient birthdate");
-        const std::string_view text = info.birthdate;
-        info.birthdate = std::format("{}-{:02}-{}", text.substr(7), unsigned(date.month()), text.substr(0, 2));
+        info.birthdate = std::format("{:%F}", date);
     }
     info.patient_additional = patient_tail;
     info.admin_code = decoded(r[2]);
@@ -147,9 +141,9 @@ inline ReadHeader read_header(const FileSource& file)
     for (std::size_t i = fixed_header::version.end(); i < f.size(); ++i)
         if (static_cast<unsigned char>(f[i]) < 32 || static_cast<unsigned char>(f[i]) > 126)
             throw Error("Non-ASCII EDF/BDF header");
-    header.info.patient = trim(fixed_header::patient.read(f));
-    header.info.recording = trim(fixed_header::recording.read(f));
-    const auto reserved = trim(fixed_header::reserved.read(f));
+    header.info.patient = trim_spaces(fixed_header::patient.read(f));
+    header.info.recording = trim_spaces(fixed_header::recording.read(f));
+    const auto reserved = trim_spaces(fixed_header::reserved.read(f));
     const auto plus = reserved.starts_with(bdf ? "BDF+" : "EDF+");
     if (plus && !(reserved.starts_with(bdf ? "BDF+C" : "EDF+C") || reserved.starts_with(bdf ? "BDF+D" : "EDF+D")))
         throw Error("Invalid EDF+ continuity marker");
@@ -192,9 +186,9 @@ inline ReadHeader read_header(const FileSource& file)
     for (std::size_t i = 0; i < static_cast<std::size_t>(ns); ++i) {
         Channel c;
         auto& s = c.spec;
-        s.label = trim(field(signal_header::label, i));
-        s.transducer = trim(field(signal_header::transducer, i));
-        s.unit = trim(field(signal_header::unit, i));
+        s.label = trim_spaces(field(signal_header::label, i));
+        s.transducer = trim_spaces(field(signal_header::transducer, i));
+        s.unit = trim_spaces(field(signal_header::unit, i));
         s.physical_range.min = number(field(signal_header::physical_min, i), "physical minimum");
         s.physical_range.max = number(field(signal_header::physical_max, i), "physical maximum");
         auto mn = integer(field(signal_header::digital_min, i), "digital minimum");
@@ -202,7 +196,7 @@ inline ReadHeader read_header(const FileSource& file)
         if (!format.allows_digital_range(mn, mx)) throw Error("Invalid digital range");
         s.digital_range = DigitalRange{static_cast<std::int32_t>(mn), static_cast<std::int32_t>(mx)};
         if (s.physical_range.min == s.physical_range.max) throw Error("Invalid physical range");
-        s.prefilter = trim(field(signal_header::prefilter, i));
+        s.prefilter = trim_spaces(field(signal_header::prefilter, i));
         auto samples = integer(field(signal_header::samples_per_record, i), "samples per record");
         if (samples <= 0 || samples > (std::numeric_limits<std::uint32_t>::max)())
             throw Error("Invalid samples per record");
