@@ -35,6 +35,7 @@ public:
     {
         return Writer(path, std::move(info), options);
     }
+
     Writer(const Writer&) = delete;
     Writer& operator=(const Writer&) = delete;
     Writer(Writer&&) noexcept = default;
@@ -42,7 +43,9 @@ public:
     ~Writer() = default;
 
     const RecordingInfo& info() const noexcept { return info_; }
+
     std::uint64_t records_written() const noexcept { return records_; }
+
     bool finished() const noexcept { return finished_; }
 
     template<SampleRange R>
@@ -50,12 +53,14 @@ public:
     {
         write_samples(next_signal_, samples);
     }
+
     template<SampleRange R>
     void write_samples(std::size_t channel, const R& samples)
     {
         using T = std::ranges::range_value_t<const R>;
         write_channel(channel, std::span<const T>{samples});
     }
+
     template<SampleRange R>
     void write_record(const R& input)
     {
@@ -73,12 +78,14 @@ public:
         }
         emit_record(record_buffer_.data());
     }
+
     void write_packed_record(std::span<const std::byte> bytes)
     {
         ensure_open();
         if (next_signal_ || bytes.size() != layout_.data_bytes) fail("packed record size or channel order mismatch");
         emit_record(reinterpret_cast<const char*>(bytes.data()));
     }
+
     // Concatenated complete records, each in signal order, excluding annotation channels.
     void write_packed_records(std::span<const std::byte> bytes)
     {
@@ -105,6 +112,7 @@ public:
             bytes = bytes.subspan(n * layout_.data_bytes);
         }
     }
+
     void add_annotation(Annotation annotation)
     {
         ensure_open();
@@ -118,12 +126,14 @@ public:
             if (static_cast<unsigned char>(c) < 32 || c == '\x7f') c = '.';
         annotations_.push_back(std::move(annotation));
     }
+
     void flush()
     {
         ensure_open();
         output_.flush();
         check_io();
     }
+
     void finish()
     {
         if (finished_) return;
@@ -169,16 +179,20 @@ private:
     std::size_t next_signal_{};
     std::uint64_t records_ = 0;
     bool finished_ = false;
+
     [[noreturn]] static void fail(std::string message) { throw Error(std::move(message)); }
+
     void ensure_open() const
     {
         if (finished_ || !output_.is_open()) throw Error("Writer is closed", Errc::invalid_state);
         check_io();
     }
+
     void check_io() const
     {
         if (!output_) throw Error("Recording write failed", Errc::io);
     }
+
   // Slots are filled in file order. Plan them before emitting or patching
   // records.
     std::vector<std::string> plan_annotation_blocks(bool generate_records) const
@@ -209,6 +223,7 @@ private:
         }
         return blocks;
     }
+
     template<class T>
     void write_channel(std::size_t channel, std::span<const T> samples)
     {
@@ -228,12 +243,15 @@ private:
             channel_offset_ += samples.size() * layout_.sample_bytes;
         }
     }
+
     void check_record_count(std::size_t additional) const
     {
         if (additional > detail::max_decimal_count(detail::fixed_header::record_count) - records_)
             fail("EDF record count exceeds eight digits");
     }
+
     void write_bytes(const char* data, std::size_t size) { output_.write(data, static_cast<std::streamsize>(size)); }
+
     template<class Append>
     void write_record_parts(const char* data, std::uint64_t record, Append append) const
     {
@@ -244,6 +262,7 @@ private:
         if (layout_.data_bytes > layout_.annotation_offset)
             append(data + layout_.annotation_offset, layout_.data_bytes - layout_.annotation_offset);
     }
+
     void emit_record(const char* data)
     {
         check_record_count(1);
@@ -251,6 +270,7 @@ private:
         check_io();
         ++records_;
     }
+
     void emit_packed_chunk(const char* data, std::size_t count)
     {
         if (layout_.plus) {
@@ -267,6 +287,7 @@ private:
         check_io();
         records_ += count;
     }
+
     Writer(const std::filesystem::path& path, RecordingInfo info, WriterOptions options)
         : info_(std::move(info))
         , options_(options)

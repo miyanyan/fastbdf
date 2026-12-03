@@ -81,10 +81,12 @@ constexpr bool is_bdf(Format format)
 {
     return format == Format::bdf || format == Format::bdf_plus;
 }
+
 constexpr const FormatSpec& format_spec(Format format)
 {
     return is_bdf(format) ? bdf_spec : edf_spec;
 }
+
 constexpr bool is_reserved_annotation_label(std::string_view label)
 {
     return label == edf_spec.annotation_label || label == bdf_spec.annotation_label;
@@ -134,6 +136,7 @@ public:
         , code_(code)
     {
     }
+
     Errc code() const noexcept { return code_; }
 
 private:

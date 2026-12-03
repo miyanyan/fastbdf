@@ -24,6 +24,7 @@ using namespace std::chrono_literals;
 using namespace fastbdf;
 namespace fs = std::filesystem;
 std::int64_t nanoseconds_in_one_second();
+
 namespace
 {
 template<class R>
@@ -96,13 +97,16 @@ void classic_fixture(const fs::path& path, bool bdf)
             f.put(static_cast<char>(bits >> (8 * byte)));
     }
 }
+
 class ClassicFormats : public ::testing::TestWithParam<bool>
 {
 protected:
     fastbdf_test::TempDirectory temp;
     const fs::path path = temp.path() / "classic.dat";
+
     void SetUp() override { classic_fixture(path, GetParam()); }
 };
+
 TEST_P(ClassicFormats, ReadsMetadataAndClippedPhysicalAndDigitalSamples)
 {
     Reader file(path);
@@ -119,6 +123,7 @@ TEST_P(ClassicFormats, ReadsMetadataAndClippedPhysicalAndDigitalSamples)
     EXPECT_EQ(file.read_at(0, 1, phys), 3);
     EXPECT_EQ(phys, (std::array<double, 3>{10, 0, -1}));
 }
+
 TEST_P(ClassicFormats, RepresentsFractionalSampleTimesExactly)
 {
     Reader file(path);
@@ -131,6 +136,7 @@ TEST_P(ClassicFormats, RepresentsFractionalSampleTimesExactly)
         << "lookup on either side of a fractional sample time";
     EXPECT_THROW(file.sample_time(0, file.sample_count(0)), Error);
 }
+
 TEST_P(ClassicFormats, ReadsHalfOpenMixedRateWindows)
 {
     Reader file(path);
@@ -139,6 +145,7 @@ TEST_P(ClassicFormats, ReadsHalfOpenMixedRateWindows)
     EXPECT_EQ(data, (std::vector<std::vector<std::int32_t>>{{21}, {0, 1, 9, 10}})) << "half-open mixed-rate window";
     EXPECT_EQ(file.read_digital(ids, {500ms, 500ms}), std::vector<std::vector<std::int32_t>>(2)) << "empty window";
 }
+
 TEST_P(ClassicFormats, MaintainsIndependentDigitalAndPhysicalCursors)
 {
     Reader file(path);
@@ -157,6 +164,7 @@ TEST_P(ClassicFormats, MaintainsIndependentDigitalAndPhysicalCursors)
     EXPECT_EQ(file.read_at(0, 0, physical_sample), 1);
     EXPECT_EQ(two.tell(), 1);
 }
+
 TEST_P(ClassicFormats, RejectsInvalidChannelAndWindow)
 {
     Reader file(path);
@@ -166,6 +174,7 @@ TEST_P(ClassicFormats, RejectsInvalidChannelAndWindow)
     EXPECT_THROW(file.read_at(2, 0, x), Error);
     EXPECT_THROW(file.read_digital(ids, {2s, 1s}), Error);
 }
+
 TEST_P(ClassicFormats, SupportsConcurrentReads)
 {
     Reader file(path);
@@ -185,11 +194,13 @@ TEST_P(ClassicFormats, SupportsConcurrentReads)
     }
     background.get();
 }
+
 class NativeTest : public ::testing::Test
 {
 protected:
     fastbdf_test::TempDirectory temp;
 };
+
 TEST_F(NativeTest, RejectsTruncatedClassicFile)
 {
     const auto p = temp.path() / "recording.dat";
@@ -223,6 +234,7 @@ TEST_F(NativeTest, ShortReadAcrossRecordsSkipsOtherSignalsAndAnnotations)
     ASSERT_EQ(reader.read_at(1, samples - 2, values), values.size());
     EXPECT_EQ(values, (std::array<double, 3>{10, 10, 20}));
 }
+
 TEST_F(NativeTest, RejectsInconsistentRecordCount)
 {
     const auto p = temp.path() / "recording.dat";
@@ -234,6 +246,7 @@ TEST_F(NativeTest, RejectsInconsistentRecordCount)
     }
     EXPECT_THROW({ Reader bad(p); }, Error);
 }
+
 TEST_F(NativeTest, LongRecording)
 {
     const auto path = temp.path() / "recording.dat";
@@ -258,6 +271,7 @@ TEST_F(NativeTest, LongRecording)
     EXPECT_EQ(reader.read_at(0, last_in_range + 1, sample), 1) << "sample beyond nanosecond limit";
     EXPECT_EQ(sample[0], last_in_range + 1) << "sample beyond nanosecond limit";
 }
+
 TEST_F(NativeTest, AnnotationNanoseconds)
 {
     const auto path = temp.path() / "recording.dat";
@@ -277,6 +291,7 @@ TEST_F(NativeTest, AnnotationNanoseconds)
     EXPECT_EQ(events[1].onset, -1ns) << "signed nanosecond annotation round-trip";
     EXPECT_EQ(events[1].duration, 1ns) << "signed nanosecond annotation round-trip";
 }
+
 TEST_F(NativeTest, SampleOffsetOverflow)
 {
     const auto path = temp.path() / "recording.dat";
@@ -305,6 +320,7 @@ TEST_F(NativeTest, SampleOffsetOverflow)
     EXPECT_EQ(reader.sample_index_at_or_after(0, info.record_duration - 1ns), samples)
         << "exact sample boundaries when the intermediate product overflows";
 }
+
 TEST_F(NativeTest, WriteSamples)
 {
     const auto path = temp.path() / "recording.dat";
@@ -327,6 +343,7 @@ TEST_F(NativeTest, WriteSamples)
               (std::vector<std::vector<std::int32_t>>{{-20, 30, -50, 50}, {-100, 100, 50, -50}}))
         << "typed channel writes";
 }
+
 TEST_F(NativeTest, ResolvesDigitalRangesFromFinalFormat)
 {
     RecordingInfo info;
@@ -387,10 +404,12 @@ TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
         EXPECT_NEAR(physical[1], bound / 2, std::numeric_limits<double>::denorm_min());
     }
 }
+
 TEST(NativeLinkage, HeaderOnlyCrossTranslationUnit)
 {
     EXPECT_EQ(nanoseconds_in_one_second(), 1'000'000'000);
 }
+
 TEST(SampleCodec, UnpacksBdfRowsWithoutPadding)
 {
     const SignalSpec spec{.digital_range = DigitalRange{-8388608, 8388607}};
@@ -408,12 +427,14 @@ TEST(SampleCodec, UnpacksBdfRowsWithoutPadding)
         EXPECT_TRUE(std::equal(out.begin(), out.end(), codes.begin()));
     }
 }
+
 TEST_F(NativeTest, RejectsNonAsciiSignalLabel)
 {
     RecordingInfo invalid_header;
     invalid_header.add_signal({.label = "Andr\xe9", .samples_per_record = 1});
     EXPECT_THROW(Writer::create(temp.path() / "non-ascii.edf", invalid_header), Error);
 }
+
 TEST_F(NativeTest, BdfEndpointsAndSanitizedAnnotationRoundTrip)
 {
     RecordingInfo info;
@@ -439,6 +460,7 @@ TEST_F(NativeTest, BdfEndpointsAndSanitizedAnnotationRoundTrip)
     EXPECT_EQ(physical, (std::array<double, 2>{-1e20, 1}));
     EXPECT_EQ(reader.annotations().at(0).text, "a.b") << "DEL annotation round-trip";
 }
+
 INSTANTIATE_TEST_SUITE_P(EdfAndBdf, ClassicFormats, ::testing::Bool(),
                          [](const ::testing::TestParamInfo<bool>& info) { return info.param ? "Bdf" : "Edf"; });
 } // namespace

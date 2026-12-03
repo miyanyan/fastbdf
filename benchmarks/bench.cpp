@@ -46,11 +46,14 @@ void check(bool value)
 struct EdfReader
 {
     std::unique_ptr<edflib_hdr_t> header = std::make_unique<edflib_hdr_t>();
+
     explicit EdfReader(const std::filesystem::path& path)
     {
         check(edfopen_file_readonly(path.string().c_str(), header.get(), EDFLIB_DO_NOT_READ_ANNOTATIONS) == 0);
     }
+
     ~EdfReader() { edfclose_file(header->handle); }
+
     void read(unsigned channel, std::size_t offset, std::span<std::int32_t> out)
     {
         check(edfseek(header->handle, channel, offset, EDFSEEK_SET) == static_cast<long long>(offset));
@@ -66,6 +69,7 @@ struct Dataset
     fastbdf::RecordingInfo info;
     std::vector<std::int32_t> record = std::vector<std::int32_t>(channels * spr);
     unsigned records;
+
     explicit Dataset(unsigned count)
         : records(count)
     {
@@ -81,12 +85,14 @@ struct Dataset
         for (unsigned i = 0; i < record.size(); ++i)
             record[i] = int(i) - 8192;
     }
+
     ~Dataset()
     {
         // All readers are destroyed before this object, including on Windows.
         std::error_code error;
         std::filesystem::remove(path, error);
     }
+
     void write(bool fast)
     {
         if (fast) {
@@ -118,11 +124,13 @@ struct Dataset
             check(edfclose_file(handle) == 0);
         }
     }
+
     void verify(std::span<const std::int32_t> samples, unsigned channel, std::size_t offset = 0) const
     {
         for (std::size_t i = 0; i < samples.size(); ++i)
             check(samples[i] == record[channel * spr + (offset + i) % spr]);
     }
+
     void verify_file() const
     {
         EdfReader reader(path);

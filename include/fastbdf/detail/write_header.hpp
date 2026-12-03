@@ -32,6 +32,7 @@ inline std::string field(std::string value, std::size_t width)
     value.resize(width, ' ');
     return value;
 }
+
 inline std::string decimal(double value)
 {
     std::array<char, signal_header::physical_min.width> buf{};
@@ -59,12 +60,14 @@ inline std::string decimal(double value)
     }
     throw Error("numeric header value cannot fit eight bytes");
 }
+
 inline std::string token(std::string value)
 {
     if (value.empty()) return "X";
     std::replace(value.begin(), value.end(), ' ', '_');
     return value;
 }
+
 inline std::string date(std::chrono::year_month_day d, bool extended)
 {
     const auto y = int(d.year());
@@ -73,6 +76,7 @@ inline std::string date(std::chrono::year_month_day d, bool extended)
     if (extended) return std::format("{:02}-{}-{:04}", day, month_names[m - 1], y);
     return std::format("{:02}.{:02}.{:02}", day, m, y % 100);
 }
+
 inline std::string birthdate(std::string_view value)
 {
     if (value.empty() || value == "X") return "X";

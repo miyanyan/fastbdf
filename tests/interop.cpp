@@ -29,9 +29,12 @@ public:
         : handle_(handle)
     {
     }
+
     UpstreamFile(const UpstreamFile&) = delete;
     UpstreamFile& operator=(const UpstreamFile&) = delete;
+
     ~UpstreamFile() { close(); }
+
     int close()
     {
         if (handle_ < 0) return 0;
@@ -47,6 +50,7 @@ private:
 
 using namespace fastbdf;
 using namespace std::chrono_literals;
+
 static RecordingInfo info(bool bdf)
 {
     RecordingInfo h;
@@ -68,6 +72,7 @@ static RecordingInfo info(bool bdf)
     }
     return h;
 }
+
 static std::vector<std::int32_t> values(const SignalSpec& s, unsigned r)
 {
     std::vector<std::int32_t> v(s.samples_per_record);
@@ -75,6 +80,7 @@ static std::vector<std::int32_t> values(const SignalSpec& s, unsigned r)
         v[i] = i % 3 == 0 ? s.digital_range->min : i % 3 == 1 ? s.digital_range->max : int(r * 31 + i) - 100;
     return v;
 }
+
 static void create_fast(const std::filesystem::path& p, const RecordingInfo& h,
                         const std::vector<Annotation>& annotations = {{250ms, 125ms, "event \xCE\xB1"},
                                                                       {900ms, std::nullopt, "end"}})
@@ -92,6 +98,7 @@ static void create_fast(const std::filesystem::path& p, const RecordingInfo& h,
     }
     w.finish();
 }
+
 static void create_upstream(const std::filesystem::path& p, const RecordingInfo& h, bool bdf,
                             const std::vector<Annotation>& annotations = {{250ms, 125ms, "event \xCE\xB1"},
                                                                           {900ms, std::nullopt, "end"}})
@@ -131,6 +138,7 @@ static void create_upstream(const std::filesystem::path& p, const RecordingInfo&
         ASSERT_EQ(f_file.close(), 0);
     }
 }
+
 static void verify(const std::filesystem::path& p, const RecordingInfo& h)
 {
     SCOPED_TRACE(p.string());
@@ -233,6 +241,7 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
         ASSERT_EQ(f_file.close(), 0);
     }
 }
+
 static void conversion_tests(const std::filesystem::path& dir, bool bdf)
 {
     auto h = info(bdf);
@@ -353,12 +362,14 @@ static void annotation_modes(const std::filesystem::path& dir, bool bdf, std::si
     }
     ASSERT_EQ(hdr_file.close(), 0);
 }
+
 static std::string unpad(std::string s)
 {
     while (!s.empty() && s.back() == ' ')
         s.pop_back();
     return s;
 }
+
 static void annotation_edges(const std::filesystem::path& dir, bool bdf)
 {
     auto h = info(bdf);
@@ -669,22 +680,27 @@ class Interop : public testing::TestWithParam<bool>
 protected:
     fastbdf_test::TempDirectory directory;
 };
+
 TEST(InteropVersion, RequiresEdflib127)
 {
     ASSERT_EQ(edflib_version(), 127);
 }
+
 TEST_P(Interop, WriterFormats)
 {
     verify_writer_formats(directory.path(), GetParam());
 }
+
 TEST_P(Interop, AnnotationEdges)
 {
     annotation_edges(directory.path(), GetParam());
 }
+
 TEST_P(Interop, PhysicalAndPackedConversion)
 {
     conversion_tests(directory.path(), GetParam());
 }
+
 TEST_P(Interop, PreservesScientificCalibration)
 {
     auto header = info(GetParam());
@@ -707,6 +723,7 @@ TEST_P(Interop, PreservesScientificCalibration)
         EXPECT_DOUBLE_EQ(ref->signalparam[id].phys_max, range.max);
     }
 }
+
 TEST_P(Interop, FastbdfWriter)
 {
     auto header = info(GetParam());
@@ -714,6 +731,7 @@ TEST_P(Interop, FastbdfWriter)
     ASSERT_NO_FATAL_FAILURE(create_fast(path, header));
     verify(path, header);
 }
+
 TEST_P(Interop, EdflibWriter)
 {
     auto header = info(GetParam());
@@ -721,13 +739,16 @@ TEST_P(Interop, EdflibWriter)
     ASSERT_NO_FATAL_FAILURE(create_upstream(path, header, GetParam()));
     verify(path, header);
 }
+
 INSTANTIATE_TEST_SUITE_P(Formats, Interop, testing::Bool(),
                          [](const testing::TestParamInfo<bool>& parameter) { return parameter.param ? "BDF" : "EDF"; });
+
 class AnnotationModes : public testing::TestWithParam<std::tuple<bool, std::size_t, AnnotationMode>>
 {
 protected:
     fastbdf_test::TempDirectory directory;
 };
+
 TEST_P(AnnotationModes, MatchesEdflib)
 {
     const auto bdf = std::get<0>(GetParam());
@@ -735,6 +756,7 @@ TEST_P(AnnotationModes, MatchesEdflib)
     const auto mode = std::get<2>(GetParam());
     annotation_modes(directory.path(), bdf, tracks, mode);
 }
+
 INSTANTIATE_TEST_SUITE_P(FormatsAndTracks, AnnotationModes,
                          testing::Combine(testing::Bool(), testing::Values(std::size_t{1}, std::size_t{2}),
                                           testing::Values(AnnotationMode::none, AnnotationMode::lazy,

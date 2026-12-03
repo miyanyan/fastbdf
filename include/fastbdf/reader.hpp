@@ -33,6 +33,7 @@ class Reader
   // one quarter of a record. Otherwise amortize I/O across whole records.
     static constexpr unsigned sparse_read_divisor = 4;
     static constexpr std::uint64_t target_batch_bytes = 8 * 1024 * 1024;
+
     std::uint64_t records_per_batch() const
     {
         return std::max<std::uint64_t>(1, target_batch_bytes / header_.record_bytes);
@@ -44,6 +45,7 @@ class Reader
     std::vector<std::chrono::nanoseconds> record_onsets_;
     mutable bool annotations_loaded_ = true;
     std::unique_ptr<std::mutex> annotation_mutex_ = std::make_unique<std::mutex>();
+
     void normalize_annotations() const
     {
         for (auto& annotation : annotations_) {
@@ -52,6 +54,7 @@ class Reader
             annotation.onset -= header_.info.subsecond;
         }
     }
+
   // For index < samples, the whole part fits within duration. The leftover
   // product fits in 64 bits because both factors fit in 32 bits.
     static SampleTime time_within_record(std::uint32_t index, std::uint32_t samples, std::uint64_t duration)
@@ -61,6 +64,7 @@ class Reader
         return {std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(whole)},
                 static_cast<std::uint32_t>(part % samples), samples};
     }
+
   // First sample at or after elapsed nanoseconds within a record.
     static std::uint64_t sample_offset_at_or_after(std::chrono::nanoseconds elapsed_time, std::uint32_t samples,
                                                    std::uint64_t duration)
@@ -83,11 +87,13 @@ class Reader
         }
         return first;
     }
+
     const detail::Channel& channel(std::size_t signal) const
     {
         if (signal >= header_.data_channels.size()) throw Error("Signal index out of range");
         return header_.channels[header_.data_channels[signal]];
     }
+
     template<class T>
     std::size_t read_at_impl(std::size_t signal, std::uint64_t first, std::span<T> out) const
     {
@@ -153,7 +159,9 @@ class Reader
         }
         return written;
     }
+
     using SampleBounds = std::pair<std::uint64_t, std::uint64_t>;
+
     template<class T>
     static void prepare_window(std::vector<std::vector<T>>& out, const std::vector<SampleBounds>& bounds)
     {
@@ -161,6 +169,7 @@ class Reader
         for (std::size_t i = 0; i < bounds.size(); ++i)
             out[i].resize(static_cast<std::size_t>(bounds[i].second - bounds[i].first));
     }
+
     template<class T>
     static void prepare_window(std::span<std::span<T>> out, const std::vector<SampleBounds>& bounds)
     {
@@ -169,6 +178,7 @@ class Reader
             if (out[i].size() != bounds[i].second - bounds[i].first)
                 throw Error("Window output length differs from native sample count");
     }
+
     template<class Rows>
     void window_into(std::span<const std::size_t> signals, TimeRange range, Rows& result) const
     {
@@ -234,6 +244,7 @@ class Reader
             r += n;
         }
     }
+
     template<class T>
     std::vector<std::vector<T>> window(std::span<const std::size_t> signals, TimeRange range) const
     {
@@ -256,14 +267,19 @@ public:
         {
             reader.channel(id);
         }
+
         Cursor(const Reader&&, std::size_t) = delete;
+
         std::uint64_t tell() const noexcept { return position_; }
+
         void seek(std::uint64_t sample)
         {
             if (sample > reader_->sample_count(id_)) throw Error("Sample offset out of range");
             position_ = sample;
         }
+
         void rewind() noexcept { position_ = 0; }
+
         void seek(std::int64_t offset, std::ios_base::seekdir direction)
         {
             std::uint64_t base;
@@ -286,6 +302,7 @@ public:
                 seek(base + positive);
             }
         }
+
         template<SampleOutput R>
         std::size_t read(R&& out)
         {
@@ -325,6 +342,7 @@ private:
         }
         return false;
     }
+
     void validate_next_onset(std::chrono::nanoseconds previous, std::chrono::nanoseconds onset) const
     {
         const std::chrono::nanoseconds duration = header_.info.record_duration;
@@ -332,6 +350,7 @@ private:
         const std::chrono::nanoseconds expected = previous + duration;
         if (header_.discontinuous ? onset < expected : onset != expected) throw Error("Invalid record onset sequence");
     }
+
     void initialize_annotations(AnnotationMode mode)
     {
         if (header_.discontinuous) {
@@ -375,7 +394,9 @@ private:
 
 public:
     const RecordingInfo& header() const noexcept { return header_.info; }
+
     const std::vector<SignalSpec>& signals() const noexcept { return header_.info.signals; }
+
     const std::vector<Annotation>& annotations() const
     {
         if (!annotation_mutex_) {
@@ -411,13 +432,18 @@ public:
         }
         return annotations_;
     }
+
     const std::vector<std::chrono::nanoseconds>& record_onsets() const noexcept { return record_onsets_; }
+
     std::uint64_t record_count() const noexcept { return header_.records; }
+
     bool discontinuous() const noexcept { return header_.discontinuous; }
+
     std::uint64_t sample_count(std::size_t id) const
     {
         return detail::product(header_.records, channel(id).spec.samples_per_record);
     }
+
   // Elapsed from the first record, including any discontinuities.
     std::chrono::nanoseconds record_start(std::uint64_t record) const
     {
@@ -472,6 +498,7 @@ public:
         return static_cast<double>(channel(id).spec.samples_per_record) * detail::nanoseconds_per_second /
                header_.info.record_duration.count();
     }
+
     std::size_t select_unique(std::string_view label) const
     {
         std::size_t found = header_.info.signals.size();
@@ -484,6 +511,7 @@ public:
         if (found == header_.info.signals.size()) throw Error("Signal label not found: '" + std::string(label) + "'");
         return found;
     }
+
     std::vector<std::size_t> select_unique(std::span<const std::string_view> labels) const
     {
         std::vector<std::size_t> result;
@@ -492,29 +520,37 @@ public:
             result.push_back(select_unique(label));
         return result;
     }
+
     std::vector<std::size_t> select_unique(std::initializer_list<std::string_view> labels) const
     {
         return select_unique(std::span<const std::string_view>(labels.begin(), labels.size()));
     }
+
     // The cursor borrows this reader. Keep it alive and recreate the cursor after a move.
     Cursor cursor(std::size_t id) const& { return Cursor(*this, id); }
+
     Cursor cursor(std::size_t) const&& = delete;
+
     std::size_t read_at(std::size_t id, std::uint64_t first, std::span<std::int32_t> out) const
     {
         return read_at_impl(id, first, out);
     }
+
     std::size_t read_at(std::size_t id, std::uint64_t first, std::span<double> out) const
     {
         return read_at_impl(id, first, out);
     }
+
     std::vector<std::vector<std::int32_t>> read_digital(std::span<const std::size_t> ids, TimeRange range) const
     {
         return window<std::int32_t>(ids, range);
     }
+
     std::vector<std::vector<double>> read_physical(std::span<const std::size_t> ids, TimeRange range) const
     {
         return window<double>(ids, range);
     }
+
   // Results follow the requested signal order. Mixed-rate signals have separate
   // lengths; discontinuous gaps contribute no samples. The into variants reuse
   // the capacity of each output channel across repeated windows.
@@ -523,11 +559,13 @@ public:
     {
         window_into(ids, range, out);
     }
+
     void read_physical_into(std::span<const std::size_t> ids, TimeRange range,
                             std::vector<std::vector<double>>& out) const
     {
         window_into(ids, range, out);
     }
+
   // Read directly into caller-owned rows. Validate all lengths before decoding.
     void read_physical_into(std::span<const std::size_t> ids, TimeRange range, std::span<std::span<double>> out) const
     {

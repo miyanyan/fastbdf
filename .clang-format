@@ -13,6 +13,7 @@ ReferenceAlignment: Left
 AllowShortBlocksOnASingleLine: Never
 AllowShortCaseLabelsOnASingleLine: false
 AllowShortFunctionsOnASingleLine: Inline
+SeparateDefinitionBlocks: Always
 AllowShortIfStatementsOnASingleLine: WithoutElse
 AllowShortLoopsOnASingleLine: false
 AlignAfterOpenBracket: Align

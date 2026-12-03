@@ -13,6 +13,7 @@
 #include <fastbdf_test/temp_directory.hpp>
 
 using namespace fastbdf;
+
 namespace
 {
 std::string contents(const std::filesystem::path& p)
@@ -20,17 +21,20 @@ std::string contents(const std::filesystem::path& p)
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
+
 int sample(const std::string& s, std::size_t p)
 {
     const auto n = static_cast<unsigned char>(s.at(p)) | (static_cast<unsigned char>(s.at(p + 1)) << 8);
     return n >= 32768 ? n - 65536 : n;
 }
+
 class WriterTest : public ::testing::Test
 {
 protected:
     fastbdf_test::TempDirectory temp;
     const std::filesystem::path path = temp.path() / "recording.edf";
     RecordingInfo info;
+
     void SetUp() override
     {
         SignalSpec signal;
@@ -40,9 +44,11 @@ protected:
         info.signals = {signal, signal};
     }
 };
+
 class AnnotationPositions : public WriterTest, public ::testing::WithParamInterface<AnnotationPosition>
 {
 };
+
 TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
 {
     const auto position = GetParam();
@@ -72,6 +78,7 @@ TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
     EXPECT_EQ(sample(bytes, second + 4), 100);
     EXPECT_NE(bytes.find("late \xc3\xa9"), std::string::npos);
 }
+
 TEST_F(WriterTest, RejectsNegativeDurationAndEmptyFinish)
 {
     auto w = Writer::create(path, info);
@@ -80,6 +87,7 @@ TEST_F(WriterTest, RejectsNegativeDurationAndEmptyFinish)
     EXPECT_THROW(w.finish(), Error);
     EXPECT_FALSE(w.finished());
 }
+
 TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
 {
     info.format = Format::edf;
@@ -105,6 +113,7 @@ TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
     EXPECT_EQ(sample(finished, 768 + 12), 1);
     EXPECT_EQ(sample(finished, 768 + 22), 3);
 }
+
 TEST_F(WriterTest, RetainsCompleteRecordsWhenDestroyedBeforeFinish)
 {
     info.format = Format::edf;
@@ -118,6 +127,7 @@ TEST_F(WriterTest, RetainsCompleteRecordsWhenDestroyedBeforeFinish)
     ASSERT_EQ(bytes.size(), 768 + 12);
     EXPECT_EQ(sample(bytes, 768 + 10), 6);
 }
+
 TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
 {
     info.signals.resize(1);
@@ -141,9 +151,11 @@ TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
         EXPECT_EQ(bytes.substr(768 + record_bytes + 240), std::string(waveform_bytes, '\x22'));
     }
 }
+
 class WriterFormats : public WriterTest, public ::testing::WithParamInterface<Format>
 {
 };
+
 TEST_P(WriterFormats, PackedBatchMatchesIndividualRecords)
 {
     info.format = GetParam();
@@ -184,6 +196,7 @@ TEST_P(WriterFormats, PackedBatchMatchesIndividualRecords)
         EXPECT_EQ(contents(reference), contents(path));
     }
 }
+
 TEST_F(WriterTest, RejectsInvalidPackedBatchBeforeWriting)
 {
     auto writer = Writer::create(path, info);
@@ -201,6 +214,7 @@ TEST_F(WriterTest, RejectsInvalidPackedBatchBeforeWriting)
     EXPECT_EQ(writer.records_written(), 3);
     EXPECT_THROW(writer.write_packed_records({}), Error);
 }
+
 TEST_F(WriterTest, RejectsBatchWithUnrepresentableFinalOnset)
 {
     info.record_duration = std::chrono::seconds(99999999);
@@ -212,6 +226,7 @@ TEST_F(WriterTest, RejectsBatchWithUnrepresentableFinalOnset)
     writer.finish();
     EXPECT_EQ(writer.records_written(), 2);
 }
+
 TEST_F(WriterTest, EmptyPackedBatchAddsNoAnnotationOnlyRecords)
 {
     auto writer = Writer::create(path, RecordingInfo{});
@@ -223,6 +238,7 @@ TEST_F(WriterTest, EmptyPackedBatchAddsNoAnnotationOnlyRecords)
     EXPECT_EQ(writer.records_written(), 1);
     writer.finish();
 }
+
 TEST_P(WriterFormats, AcceptsDataAfterEmptyFinish)
 {
     info.format = GetParam();
@@ -232,6 +248,7 @@ TEST_P(WriterFormats, AcceptsDataAfterEmptyFinish)
     w.write_record(data);
     w.finish();
 }
+
 TEST_F(WriterTest, RejectsReservedAnnotationLabels)
 {
     auto reserved = info;
@@ -244,6 +261,7 @@ TEST_F(WriterTest, RejectsReservedAnnotationLabels)
     reserved.signals[0].label = " BDF Annotations";
     EXPECT_THROW({ auto w = Writer::create(path, reserved); }, Error);
 }
+
 TEST_F(WriterTest, WritesExtendedAnnotationCapacity)
 {
     WriterOptions opts;
@@ -255,6 +273,7 @@ TEST_F(WriterTest, WritesExtendedAnnotationCapacity)
     w.finish();
     EXPECT_NE(contents(path).find(std::string(40, 'a') + '\x14'), std::string::npos);
 }
+
 TEST_F(WriterTest, FormatsAncientBirthdate)
 {
     auto young = info;
@@ -265,6 +284,7 @@ TEST_F(WriterTest, FormatsAncientBirthdate)
     w.finish();
     EXPECT_NE(contents(path).find("01-JAN-0001"), std::string::npos);
 }
+
 TEST_F(WriterTest, WritesAnnotationOnlyRecording)
 {
     RecordingInfo only;
@@ -275,6 +295,7 @@ TEST_F(WriterTest, WritesAnnotationOnlyRecording)
     EXPECT_GT(w.records_written(), 0);
     EXPECT_NE(contents(path).find("latin\xe9"), std::string::npos);
 }
+
 TEST_F(WriterTest, PacksAnnotationsAcrossSignalsAndRecords)
 {
     // A 32-byte channel has room for 22 description bytes after the
@@ -294,6 +315,7 @@ TEST_F(WriterTest, PacksAnnotationsAcrossSignalsAndRecords)
     EXPECT_EQ(bytes.substr(768 + 32 + 3, 27), std::string(27, 'b'));
     EXPECT_EQ(bytes.at(768 + 64 + 8), 'c');
 }
+
 TEST_F(WriterTest, RecoversFromInsufficientAnnotationCapacity)
 {
     WriterOptions opts;
@@ -310,6 +332,7 @@ TEST_F(WriterTest, RecoversFromInsufficientAnnotationCapacity)
     EXPECT_EQ(w.records_written(), 2);
     EXPECT_NE(contents(path).find("later"), std::string::npos);
 }
+
 TEST_F(WriterTest, RejectsOversizedAnnotation)
 {
     WriterOptions opts;
@@ -319,12 +342,14 @@ TEST_F(WriterTest, RejectsOversizedAnnotation)
     EXPECT_THROW(w.finish(), Error);
     EXPECT_EQ(w.records_written(), 0);
 }
+
 TEST_F(WriterTest, RejectsAnnotationCapacityOverflow)
 {
     WriterOptions opts;
     opts.annotation_bytes_per_signal = std::numeric_limits<std::size_t>::max() - 1;
     EXPECT_THROW({ auto w = Writer::create(path, info, opts); }, Error);
 }
+
 TEST_F(WriterTest, WritesTinyPhysicalRange)
 {
     RecordingInfo tiny = info;
@@ -334,6 +359,7 @@ TEST_F(WriterTest, WritesTinyPhysicalRange)
     w.write_record(data);
     w.finish();
 }
+
 TEST_F(WriterTest, InterpolatesHugePhysicalRange)
 {
     RecordingInfo huge = info;
@@ -349,6 +375,7 @@ TEST_F(WriterTest, InterpolatesHugePhysicalRange)
     EXPECT_EQ(sample(b, 1026), 0);
     EXPECT_EQ(sample(b, 1028), 100);
 }
+
 TEST_F(WriterTest, WritesZeroDurationAnnotationRecords)
 {
     RecordingInfo only;
@@ -360,6 +387,7 @@ TEST_F(WriterTest, WritesZeroDurationAnnotationRecords)
     EXPECT_GT(w.records_written(), 1);
     EXPECT_EQ(contents(path).substr(244, 8), "0       ");
 }
+
 TEST_F(WriterTest, WritesPackedAndShortBdfRecords)
 {
     auto bdf = info;
@@ -380,6 +408,7 @@ TEST_F(WriterTest, WritesPackedAndShortBdfRecords)
     EXPECT_EQ(static_cast<unsigned char>(b.at(second + 1)), 255);
     EXPECT_EQ(static_cast<unsigned char>(b.at(second + 2)), 255);
 }
+
 INSTANTIATE_TEST_SUITE_P(AllPositions, AnnotationPositions,
                          ::testing::Values(AnnotationPosition::start, AnnotationPosition::middle,
                                            AnnotationPosition::end),

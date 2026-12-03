@@ -27,6 +27,7 @@ enum class Input
     packed,
     packed_batch
 };
+
 struct Workload
 {
     std::string_view name;
@@ -40,6 +41,7 @@ struct Workload
     unsigned samples = 256;
     unsigned records_per_call = 1;
 };
+
 constexpr Workload workloads[]{
     {.name = "edf-digital", .format = Format::edf},
     {.name = "bdf-digital", .format = Format::bdf},

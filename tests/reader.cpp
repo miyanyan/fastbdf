@@ -14,6 +14,7 @@
 using namespace fastbdf;
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
+
 namespace
 {
 #define EXPECT_ERROR_CODE(statement, expected) \
@@ -24,11 +25,13 @@ namespace
     catch (const Error& error) {               \
         EXPECT_EQ(error.code(), expected);     \
     }
+
 std::string field(std::string value, unsigned width)
 {
     value.resize(width, ' ');
     return value;
 }
+
 void fixture(const fs::path& path, bool discontinuous = true, bool extreme = false)
 {
     std::string h = "0       ";
@@ -72,18 +75,21 @@ void fixture(const fs::path& path, bool discontinuous = true, bool extreme = fal
         out.write(tal.data(), tal.size());
     }
 }
+
 void patch(const fs::path& path, std::uint64_t at, std::string_view value)
 {
     std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
     f.seekp(static_cast<std::streamoff>(at));
     f.write(value.data(), static_cast<std::streamsize>(value.size()));
 }
+
 class ReaderTest : public ::testing::Test
 {
 protected:
     fastbdf_test::TempDirectory temp;
     const fs::path path = temp.path() / "recording.edf";
 };
+
 TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
 {
     fixture(path);
@@ -101,6 +107,7 @@ TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
     EXPECT_EQ(r.sample_index_at_or_after(ids[0], 1500ms), 2) << "sample time includes the discontinuity";
     EXPECT_EQ(r.read_digital(ids, {1s, 2s}), std::vector<std::vector<std::int32_t>>(2)) << "gap window";
 }
+
 TEST_F(ReaderTest, ReadsLazyUtf8Annotation)
 {
     fixture(path);
@@ -111,6 +118,7 @@ TEST_F(ReaderTest, ReadsLazyUtf8Annotation)
     EXPECT_EQ(a[0].duration, 250ms) << "lazy UTF8 annotations";
     EXPECT_EQ(a[0].text, "\xc3\xa9") << "lazy UTF8 annotations";
 }
+
 TEST_F(ReaderTest, TreatsBdfAnnotationLabelAsDataInEdfPlus)
 {
     fixture(path);
@@ -120,6 +128,7 @@ TEST_F(ReaderTest, TreatsBdfAnnotationLabelAsDataInEdfPlus)
     EXPECT_EQ(reader.signals()[0].label, "BDF Annotations");
     EXPECT_EQ(reader.annotations().size(), 1);
 }
+
 TEST_F(ReaderTest, TransfersLazyAndLoadedAnnotationsOnMove)
 {
     fixture(path);
@@ -134,6 +143,7 @@ TEST_F(ReaderTest, TransfersLazyAndLoadedAnnotationsOnMove)
     ASSERT_EQ(source.annotations().size(), 1);
     EXPECT_EQ(source.annotations().front().text, "\xc3\xa9");
 }
+
 TEST_F(ReaderTest, InitializesStartFromFileHeader)
 {
     fixture(path);
@@ -142,6 +152,7 @@ TEST_F(ReaderTest, InitializesStartFromFileHeader)
     const auto expected = std::chrono::local_days{2024y / 1 / 1} + 13h + 45min + 12s;
     EXPECT_EQ(reader.header().start, expected);
 }
+
 TEST_F(ReaderTest, ReusesWindowOutputCapacity)
 {
     fixture(path);
@@ -156,6 +167,7 @@ TEST_F(ReaderTest, ReusesWindowOutputCapacity)
     EXPECT_EQ(reuse[0], std::vector<std::int32_t>{-10}) << "reused window capacity";
     EXPECT_EQ(reuse[0].capacity(), capacity) << "reused window capacity";
 }
+
 TEST_F(ReaderTest, SeeksRelativeToCurrentPositionAndEnd)
 {
     fixture(path);
@@ -171,6 +183,7 @@ TEST_F(ReaderTest, SeeksRelativeToCurrentPositionAndEnd)
                       Errc::invalid_argument);
     EXPECT_ERROR_CODE(cursor.seek(1, std::ios_base::end), Errc::invalid_argument);
 }
+
 TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
 {
     RecordingInfo info{.format = Format::bdf};
@@ -194,6 +207,7 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
     EXPECT_EQ(reader.read_digital(reader.select_unique({"A", "B"}), window), (std::vector{a, b}));
     EXPECT_EQ(reader.read_digital(reader.select_unique({"B", "A", "B"}), window), (std::vector{b, a, b}));
 }
+
 TEST_F(ReaderTest, ExtremePhysicalInterpolation)
 {
     fixture(path, false, true);
@@ -202,18 +216,21 @@ TEST_F(ReaderTest, ExtremePhysicalInterpolation)
     extreme.read_at(0, 0, physical);
     EXPECT_EQ(physical, (std::array<double, 4>{-1e308, 0, 1e308, 0}));
 }
+
 TEST_F(ReaderTest, RejectsTruncatedFile)
 {
     fixture(path);
     fs::resize_file(path, fs::file_size(path) - 1);
     EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
 }
+
 TEST_F(ReaderTest, RejectsInvalidDate)
 {
     fixture(path);
     patch(path, 168, "32.01.24");
     EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
 }
+
 TEST_F(ReaderTest, RequiresDigitsInDateAndTimeComponents)
 {
     const std::pair<std::uint64_t, std::string_view> cases[] = {
@@ -227,6 +244,7 @@ TEST_F(ReaderTest, RequiresDigitsInDateAndTimeComponents)
         EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
     }
 }
+
 TEST_F(ReaderTest, RejectsMalformedLazyAndEagerAnnotations)
 {
     fixture(path, false);
@@ -235,6 +253,7 @@ TEST_F(ReaderTest, RejectsMalformedLazyAndEagerAnnotations)
     EXPECT_ERROR_CODE(lazy.annotations(), Errc::invalid_file);
     EXPECT_ERROR_CODE((Reader{path, AnnotationMode::all}), Errc::invalid_file);
 }
+
 TEST_F(ReaderTest, PreservesRawAnnotationBytes)
 {
     fixture(path);

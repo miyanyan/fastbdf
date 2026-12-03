@@ -38,11 +38,13 @@ public:
         nb::gil_scoped_release release;
         reader_ = std::make_shared<Reader>(path, mode);
     }
+
     std::shared_ptr<const Reader> get() const
     {
         if (!reader_) throw nb::value_error("Reader is closed");
         return reader_;
     }
+
     void close() { reader_.reset(); }
 
     template<class T>

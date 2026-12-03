@@ -6,6 +6,7 @@
 #include <fastbdf/fastbdf.hpp>
 #include <fastbdf_test/mixed_rate_file.hpp>
 using namespace fastbdf;
+
 namespace
 {
 void generate(const std::filesystem::path& dir)
@@ -16,6 +17,7 @@ void generate(const std::filesystem::path& dir)
     for (int f = 0; f < 4; ++f)
         fastbdf_test::write_mixed_rate_file(dir / (std::string(names[f]) + (f % 2 ? ".bdf" : ".edf")), formats[f]);
 }
+
 void array(const std::vector<double>& v)
 {
     std::cout << '[';
@@ -25,6 +27,7 @@ void array(const std::vector<double>& v)
     }
     std::cout << ']';
 }
+
 std::string json_string(std::string_view value)
 {
     std::string result = "\"";
@@ -44,6 +47,7 @@ std::string json_string(std::string_view value)
     }
     return result + "\"";
 }
+
 void inspect(const std::filesystem::path& path, bool bounded)
 {
     Reader r(path);
@@ -84,6 +88,7 @@ void inspect(const std::filesystem::path& path, bool bounded)
     std::cout << "]}\n";
 }
 } // namespace
+
 int main(int argc, char** argv)
 {
     try {

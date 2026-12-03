@@ -65,6 +65,7 @@ public:
         , size_(other.size_)
     {
     }
+
     FileSource& operator=(FileSource&& other) noexcept
     {
         if (this != &other) {
@@ -74,8 +75,10 @@ public:
         }
         return *this;
     }
+
     FileSource(const FileSource&) = delete;
     FileSource& operator=(const FileSource&) = delete;
+
     ~FileSource() { close(); }
 
     std::uint64_t size() const noexcept { return size_; }
@@ -92,11 +95,13 @@ public:
             struct Event
             {
                 HANDLE value = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+
                 ~Event()
                 {
                     if (value) CloseHandle(value);
                 }
             };
+
             thread_local Event event;
             if (!event.value) fail("create read event", GetLastError());
             OVERLAPPED request{};
@@ -126,14 +131,18 @@ public:
 private:
 #ifdef _WIN32
     using Native = HANDLE;
+
     static Native invalid() noexcept { return INVALID_HANDLE_VALUE; }
+
     void close() noexcept
     {
         if (handle_ != invalid()) CloseHandle(handle_);
     }
 #else
     using Native = int;
+
     static Native invalid() noexcept { return -1; }
+
     void close() noexcept
     {
         if (handle_ != invalid()) ::close(handle_);
@@ -141,6 +150,7 @@ private:
 #endif
     Native handle_ = invalid();
     std::uint64_t size_{};
+
     [[noreturn]] static void fail(const char* operation, unsigned code)
     {
         throw Error(

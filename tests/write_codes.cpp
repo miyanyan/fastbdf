@@ -22,9 +22,12 @@ public:
         : handle_(handle)
     {
     }
+
     UpstreamFile(const UpstreamFile&) = delete;
     UpstreamFile& operator=(const UpstreamFile&) = delete;
+
     ~UpstreamFile() { close(); }
+
     int close()
     {
         if (handle_ < 0) return 0;
@@ -216,19 +219,23 @@ TEST(WriteCodes, EdfShortChannelsAndBlocks)
     fastbdf_test::TempDirectory directory;
     short_edf(directory.path());
 }
+
 TEST(WriteCodes, BdfDigitalAndPackedBlocks)
 {
     fastbdf_test::TempDirectory directory;
     digital_bdf(directory.path());
 }
+
 class NegativeGain : public testing::TestWithParam<Format>
 {
 };
+
 TEST_P(NegativeGain, PhysicalChannelsAndBlocks)
 {
     fastbdf_test::TempDirectory directory;
     negative_gain(directory.path(), GetParam());
 }
+
 INSTANTIATE_TEST_SUITE_P(Formats, NegativeGain, testing::Values(Format::edf_plus, Format::bdf_plus),
                          [](const testing::TestParamInfo<Format>& parameter) {
                              return parameter.param == Format::bdf_plus ? "BDF" : "EDF";

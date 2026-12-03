@@ -89,6 +89,7 @@ inline std::int32_t to_digital(DigitalSample auto x, const SignalSpec& s)
 {
     return std::clamp<std::int32_t>(x, s.digital_range->min, s.digital_range->max);
 }
+
 inline std::int32_t to_digital(PhysicalSample auto sample, const SignalSpec& s)
 {
     const auto digital = *s.digital_range;
@@ -116,6 +117,7 @@ inline std::int32_t to_digital(PhysicalSample auto sample, const SignalSpec& s)
     const auto value = fraction * (double(digital.max) - digital.min) + digital.min;
     return static_cast<std::int32_t>(std::clamp(value, double(digital.min), double(digital.max)));
 }
+
 template<std::size_t Width, class T>
 inline void encode(std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
@@ -127,6 +129,7 @@ inline void encode(std::span<const T> samples, const SignalSpec& signal, char* d
         dest += Width;
     }
 }
+
 template<class T>
 inline void encode_channel(std::size_t width, std::span<const T> samples, const SignalSpec& signal, char* dest)
 {

@@ -39,6 +39,7 @@ inline std::string trim(std::string_view s)
 {
     return std::string(detail::trim_spaces(s));
 }
+
 inline std::int64_t integer(std::string_view s, const char* field)
 {
     auto t = trim(s);
@@ -48,6 +49,7 @@ inline std::int64_t integer(std::string_view s, const char* field)
     if (e != std::errc{} || p != t.data() + t.size() || t.empty()) throw Error(std::string("Invalid ") + field);
     return n;
 }
+
 inline double number(std::string_view s, const char* field)
 {
     auto t = trim(s);
@@ -79,12 +81,14 @@ inline std::array<std::string, Count> identification_fields(std::string_view& ta
     }
     return fields;
 }
+
 inline std::string decoded(std::string s)
 {
     if (s == "X") return {};
     std::replace(s.begin(), s.end(), '_', ' ');
     return s;
 }
+
 inline std::chrono::year_month_day parse_extended_date(std::string_view text, const char* field)
 {
     if (text.size() != 11 || text[2] != '-' || text[6] != '-') throw Error(std::string("Invalid ") + field);

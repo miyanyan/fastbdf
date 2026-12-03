@@ -22,13 +22,16 @@ public:
         }
         throw std::runtime_error("temporary directory unavailable");
     }
+
     ~TempDirectory()
     {
         std::error_code ignored;
         std::filesystem::remove_all(directory_, ignored);
     }
+
     TempDirectory(const TempDirectory&) = delete;
     TempDirectory& operator=(const TempDirectory&) = delete;
+
     const std::filesystem::path& path() const { return directory_; }
 
 private:

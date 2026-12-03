@@ -93,12 +93,14 @@ inline std::chrono::nanoseconds record_onset(const RecordingInfo& info, std::uin
         throw Error("record time overflow");
     return info.record_duration * static_cast<std::int64_t>(record) + info.subsecond;
 }
+
 inline std::string timekeeping(const RecordingInfo& info, std::uint64_t record)
 {
     auto s = format_seconds(record_onset(info, record), true);
     s.append("\x14\x14\0", 3);
     return s;
 }
+
 inline std::string annotation_tal(const RecordingInfo& info, const Annotation& a)
 {
     if (a.onset.count() > (std::numeric_limits<std::int64_t>::max)() - info.subsecond.count())
