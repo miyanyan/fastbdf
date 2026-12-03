@@ -2,18 +2,29 @@
 
 中文 · [English](README.en.md)
 
+[![互操作测试](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml/badge.svg?branch=main)](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml)
+
 fastbdf 是一个 C++20 header-only 库，用于读写 EDF/BDF 生理信号和 EDF+/BDF+ 事件。可以按通道样本下标随机读取，也可以一次请求多个采样率不同的通道，各自保留原始采样点和物理单位。C++ 和 Python 均支持读写，Python 接口使用 NumPy 数组。[Apache-2.0 许可证](LICENSE)
 
-## C++ 接入
+## C++ 安装
 
-将 `include/` 加入头文件搜索路径并启用 C++20 即可，无第三方运行时依赖。使用 CMake 时，可以用 `add_subdirectory` 引入项目，或从源码根目录安装：
+需要 C++20 编译器，标准库须支持 chrono 时区和格式化。库没有第三方运行时依赖，可直接将 `include/` 加入头文件搜索路径。如果使用 CMake 3.25 或更高版本，有两种接入方式。
+
+**随应用源码构建** · 将 fastbdf 放在 `external/fastbdf`，再链接应用目标。
+
+```cmake
+add_subdirectory(external/fastbdf)
+target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
+```
+
+**使用已安装的包** · 在 fastbdf 源码目录执行以下命令，安装头文件和 CMake 包配置。
 
 ```sh
 cmake -S . -B build/package -DCMAKE_INSTALL_PREFIX=build/install
 cmake --install build/package
 ```
 
-让应用的 `CMAKE_PREFIX_PATH` 指向安装目录的绝对路径，然后链接：
+配置应用时，将 `CMAKE_PREFIX_PATH` 设为 `build/install` 的绝对路径，再链接同一个目标。
 
 ```cmake
 find_package(fastbdf CONFIG REQUIRED)
@@ -92,29 +103,15 @@ with fastbdf.Reader("python-example.bdf") as reader:
 
 [完整 C++ 用法与格式细节](docs/cpp-usage.md) · [安装后可编译的最小示例](tests/consumer/roundtrip.cpp)
 
-## 与其他库的实测
+## 性能实测
 
-2026-12-02 在 Windows 11、Ryzen 7 9700X 上测量，使用操作系统文件缓存。表内为耗时中位数，各行只比较同一调用层和工作负载。
+在 Windows 11、Ryzen 7 9700X、文件缓存已预热的条件下，用 Python 打开 BioSemi BDF 并读取全部 65 个通道的物理值，耗时中位数为 fastbdf 35.61 ms、edfio 172.52 ms、pyEDFlib 964.89 ms。在已打开的合成 BDF+ 上随机读取 64 个数字样本，三者的 P95 分别为 9.6 µs、7.2 µs、14.7 µs。报告中列出了输入文件、单位、计时范围和原始数据。[读取基准报告](docs/benchmark-2026-12-02.md)
 
-| 工作负载 | fastbdf | 同条件对照 |
-|---|---:|---|
-| Python，真实 BioSemi BDF，打开并读取全部 65 通道的物理值 | 35.61 ms | edfio 172.52 ms，pyEDFlib 964.89 ms |
-| Python，合成 BDF+，打开并取出全部 3 条事件、读取各通道前 10 秒 | 0.42 ms | edfio 6.13 ms，pyEDFlib 3.85 ms |
-| C++ 原生，已打开的 BDF+，读取全部 16 通道数字码 | 24.40 ms | EDFlib 691.45 ms |
+## 项目文档
 
-短读的排序取决于是否包含打开成本。edfio 在打开 BDF 时已将波形解码到内存。同一合成 BDF+ 保持打开时，Python 每次随机读取 64 个数字码并分配独立的 int32 数组，240 次请求的 P95 为 fastbdf **9.6 µs**、edfio **7.2 µs**、pyEDFlib **14.7 µs**。Python 首屏和全量数据取 9 次单次调用的中位数；C++ 全通道窗口包含结果分配，单通道扫描复用缓冲区，报告 7 轮平均耗时的中位数。[本轮方法、复算示例及原始数据](docs/benchmark-2026-12-02.md)
-
-需要 EDFlib 的 C ABI 时可直接使用 EDFlib；fastbdf 提供 C++ 对象和多通道窗口。fastbdf、edfio 和 pyEDFlib 均支持 Python 读写。MNE 适合需要 Raw、通道类型和 SI 单位的分析流程。BioSig 的 C 接口也能用于跨格式读取，其混合采样率输出需注意共同采样网格。[功能与互操作对照](docs/library-comparison.md) · [EDFlib 1.27 逐项对照](docs/edflib-1.27.md)
-
-历史实验覆盖[读取与翻页](docs/reader-performance.md)、[写入与 packed 批大小](docs/writer-performance.md)和[MNE 的 Python 读取性能](docs/python-benchmark.md)。历史 MNE 对照仅取 BioSemi 的 64 路 EEG，并统一转换为伏特；本轮三库表保留文件单位，包含第 65 路 Status。本轮对 MNE 只复验了互操作性。
-
-## 开发与验证
-
-原生测试使用 Pixi 和已 bootstrap 的 vcpkg（设置 `VCPKG_ROOT`）。Python 测试使用锁定的 `mne` 环境。可通过 `FASTBDF_INTEROP_FILE` 追加一个本地 EDF/BDF 文件做 EDFlib 逐点核对。
-
-```sh
-pixi run --locked test
-pixi run --locked -e mne test-binding
-pixi run --locked -e mne test-mne
-pre-commit run --all-files
-```
+| 主题 | 文档 |
+|---|---|
+| C++ API | [混合采样率窗口、游标、注释与写入](docs/cpp-usage.md) |
+| 互操作 | [库功能对比](docs/library-comparison.md) · [EDFlib 1.27 接口覆盖](docs/edflib-1.27.md) |
+| 性能 | [读取与翻页](docs/reader-performance.md) · [写入与批大小](docs/writer-performance.md) · [Python 与 MNE](docs/python-benchmark.md) |
+| 参与开发 | [构建、测试与提交检查（英文）](CONTRIBUTING.md) |
