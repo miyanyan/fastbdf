@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <span>
 
 #include <fastbdf/detail/edflib_limits.hpp>
 #include <fastbdf/detail/header_layout.hpp>
@@ -185,29 +186,37 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     put(fixed_header::record_count, "-1");
     put(fixed_header::record_duration, format_seconds(info.record_duration, false));
     put(fixed_header::signal_count, std::to_string(ns));
-    std::vector<SignalSpec> specs = info.signals;
-    for (std::size_t i = 0; i < options.annotation_signals; ++i) {
-        SignalSpec s{};
-        s.label = format.annotation_label;
-        s.physical_range.min = -1;
-        s.physical_range.max = 1;
-        s.digital_range = format.digital_range;
-        s.samples_per_record = static_cast<std::uint32_t>(options.annotation_bytes_per_signal / layout.sample_bytes);
-        specs.insert(specs.begin() + static_cast<std::ptrdiff_t>(layout.annotation_index + i), std::move(s));
-    }
-    auto fields = [&](HeaderField spec, auto get) {
-        for (std::size_t i = 0; i < specs.size(); ++i)
-            h.replace(fixed_header::size + spec.column_offset(ns, i), spec.width, field(get(specs[i]), spec.width));
+    std::size_t index = 0;
+    auto write_signal = [&](const SignalSpec& signal) {
+        auto put_field = [&](HeaderField spec, std::string value) {
+            h.replace(fixed_header::size + spec.column_offset(ns, index), spec.width,
+                      field(std::move(value), spec.width));
+        };
+        put_field(signal_header::label, signal.label);
+        put_field(signal_header::transducer, signal.transducer);
+        put_field(signal_header::unit, signal.unit);
+        put_field(signal_header::physical_min, decimal(signal.physical_range.min));
+        put_field(signal_header::physical_max, decimal(signal.physical_range.max));
+        put_field(signal_header::digital_min, std::to_string(signal.digital_range->min));
+        put_field(signal_header::digital_max, std::to_string(signal.digital_range->max));
+        put_field(signal_header::prefilter, signal.prefilter);
+        put_field(signal_header::samples_per_record, std::to_string(signal.samples_per_record));
+        ++index;
     };
-    fields(signal_header::label, [](const auto& s) { return s.label; });
-    fields(signal_header::transducer, [](const auto& s) { return s.transducer; });
-    fields(signal_header::unit, [](const auto& s) { return s.unit; });
-    fields(signal_header::physical_min, [](const auto& s) { return decimal(s.physical_range.min); });
-    fields(signal_header::physical_max, [](const auto& s) { return decimal(s.physical_range.max); });
-    fields(signal_header::digital_min, [](const auto& s) { return std::to_string(s.digital_range->min); });
-    fields(signal_header::digital_max, [](const auto& s) { return std::to_string(s.digital_range->max); });
-    fields(signal_header::prefilter, [](const auto& s) { return s.prefilter; });
-    fields(signal_header::samples_per_record, [](const auto& s) { return std::to_string(s.samples_per_record); });
+    const std::span signals{info.signals};
+    for (const auto& signal : signals.first(layout.annotation_index))
+        write_signal(signal);
+    if (options.annotation_signals) {
+        const SignalSpec annotation{.label = std::string(format.annotation_label),
+                                    .physical_range = {-1, 1},
+                                    .digital_range = format.digital_range,
+                                    .samples_per_record = static_cast<std::uint32_t>(
+                                        options.annotation_bytes_per_signal / layout.sample_bytes)};
+        for (std::size_t i = 0; i < options.annotation_signals; ++i)
+            write_signal(annotation);
+    }
+    for (const auto& signal : signals.subspan(layout.annotation_index))
+        write_signal(signal);
     return h;
 }
 
