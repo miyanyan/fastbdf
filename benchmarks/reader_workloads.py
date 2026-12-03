@@ -115,6 +115,11 @@ def measure(path, repeats, windows, concurrent):
         ("jump", visible, jumps),
         ("jump_spread", spread, jumps),
     ]
+    if len(visible) == 4:
+        traces.append(("jump_reverse", visible[::-1], jumps))
+    if len(ids) >= 8:
+        middle = len(ids) // 2
+        traces.append(("jump_two_pairs", ids[:2] + ids[middle : middle + 2], jumps))
     with fastbdf.Reader(path) as reader:
         for name, channels, starts in traces:
             requests = [(s * SECOND // 4, (s + 32) * SECOND // 4) for s in starts]

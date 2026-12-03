@@ -3,6 +3,7 @@
 #include <array>
 #include <concepts>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <ios>
 #include <limits>
@@ -179,6 +180,83 @@ class Reader
                 throw Error("Window output length differs from native sample count");
     }
 
+    template<class T>
+    static bool overlapping_rows(std::span<std::span<T>> rows)
+    {
+        std::vector<std::span<T>> sorted;
+        sorted.reserve(rows.size());
+        for (auto row : rows)
+            if (!row.empty()) sorted.push_back(row);
+        std::ranges::sort(sorted, std::less<>{}, &std::span<T>::data);
+        return std::ranges::adjacent_find(
+                   sorted, [](auto a, auto b) { return std::less<>{}(b.data(), a.data() + a.size()); }) != sorted.end();
+    }
+
+    template<class T>
+    void decode_window_record(const detail::Channel& ch, SampleBounds bounds, std::uint64_t record,
+                              const char* channel_data, std::span<T> out) const
+    {
+        const auto base = record * ch.spec.samples_per_record;
+        const auto begin = (std::max)(bounds.first, base);
+        const auto end = (std::min)(bounds.second, base + ch.spec.samples_per_record);
+        if (begin >= end) return;
+        auto ptr = reinterpret_cast<const unsigned char*>(channel_data + (begin - base) * header_.width);
+        detail::decode(
+            header_.width, ptr,
+            out.subspan(static_cast<std::size_t>(begin - bounds.first), static_cast<std::size_t>(end - begin)),
+            ch.spec);
+    }
+
+    template<class Rows>
+    void read_sparse_groups(std::span<const std::size_t> signals, const std::vector<SampleBounds>& bounds, Rows& result,
+                            std::uint64_t first_record, std::uint64_t end_record) const
+    {
+        using T = typename Rows::value_type::value_type;
+
+        struct Row
+        {
+            const detail::Channel* channel;
+            std::size_t index;
+        };
+
+        std::vector<Row> rows;
+        rows.reserve(signals.size());
+        for (std::size_t i = 0; i < signals.size(); ++i)
+            rows.push_back({&channel(signals[i]), i});
+        // Sort input locations only; each row still writes directly into its requested destination.
+        auto offset = [](const Row& row) { return row.channel->offset; };
+        std::ranges::sort(rows, {}, offset);
+        std::vector<char> buffer;
+        std::span<const Row> remaining = rows;
+        while (!remaining.empty()) {
+            const auto& first = remaining.front();
+            const auto start = offset(first);
+            std::uint64_t end;
+            std::size_t count = 0;
+            do {
+                const auto& ch = *remaining[count].channel;
+                end = ch.offset + detail::product(ch.spec.samples_per_record, header_.width);
+                ++count;
+            } while (count < remaining.size() && offset(remaining[count]) <= end);
+            if (count == 1) {
+                const auto i = first.index;
+                read_at(signals[i], bounds[i].first, std::span<T>(result[i]));
+            }
+            else {
+                buffer.resize(static_cast<std::size_t>(end - start));
+                for (auto r = first_record; r < end_record; ++r) {
+                    file_.read_at(header_.header_bytes + r * header_.record_bytes + start, buffer);
+                    for (const auto& row : remaining.first(count)) {
+                        const auto i = row.index;
+                        decode_window_record(*row.channel, bounds[i], r, buffer.data() + (offset(row) - start),
+                                             std::span<T>(result[i]));
+                    }
+                }
+            }
+            remaining = remaining.subspan(count);
+        }
+    }
+
     template<class Rows>
     void window_into(std::span<const std::size_t> signals, TimeRange range, Rows& result) const
     {
@@ -205,12 +283,26 @@ class Reader
         if (first_record >= end_record) return;
         const bool sparse = selected_bytes < header_.record_bytes / sparse_read_divisor;
         // Across several records, adjacent sparse channels can share one read per record.
-        const bool grouped =
-            sparse && signals.size() > 1 && end_record - first_record >= 3 && selected_bytes <= target_batch_bytes &&
-            std::adjacent_find(signals.begin(), signals.end(), [&](auto left, auto right) {
-                const auto& ch = channel(left);
-                return ch.offset + detail::product(ch.spec.samples_per_record, header_.width) != channel(right).offset;
-            }) == signals.end();
+        const bool can_group =
+            sparse && signals.size() > 1 && end_record - first_record >= 3 && selected_bytes <= target_batch_bytes;
+        auto end_offset = [&](std::size_t id) {
+            const auto& ch = channel(id);
+            return ch.offset + detail::product(ch.spec.samples_per_record, header_.width);
+        };
+        const bool grouped = can_group && std::ranges::adjacent_find(signals, [&](auto left, auto right) {
+                                              return end_offset(left) != channel(right).offset;
+                                          }) == signals.end();
+        if (can_group && !grouped && std::ranges::adjacent_find(signals, [&](auto left, auto right) {
+                                         // A reversal, repeat or touching pair may benefit from grouping in file order.
+                                         return end_offset(left) >= channel(right).offset;
+                                     }) != signals.end()) {
+            bool can_reorder = true;
+            if constexpr (std::is_same_v<Rows, std::span<std::span<T>>>) can_reorder = !overlapping_rows(result);
+            if (can_reorder) {
+                read_sparse_groups(signals, bounds, result, first_record, end_record);
+                return;
+            }
+        }
         if (signals.size() == 1 || (sparse && !grouped)) {
             for (std::size_t i = 0; i < signals.size(); ++i)
                 read_at(signals[i], bounds[i].first, std::span<T>(result[i]));
@@ -226,19 +318,9 @@ class Reader
             file_.read_at(header_.header_bytes + r * header_.record_bytes + block_offset, buffer);
             for (std::size_t i = 0; i < signals.size(); ++i) {
                 const auto& ch = channel(signals[i]);
-                const auto spr = ch.spec.samples_per_record;
-                const auto [lo, hi] = bounds[i];
                 for (auto rec = r; rec < r + n; ++rec) {
-                    const auto begin = (std::max)(lo, rec * spr);
-                    const auto end = (std::min)(hi, (rec + 1) * spr);
-                    if (end <= begin) continue;
-                    auto* ptr = reinterpret_cast<const unsigned char*>(buffer.data() + (rec - r) * block_bytes +
-                                                                       (ch.offset - block_offset) +
-                                                                       (begin - rec * spr) * header_.width);
-                    detail::decode(header_.width, ptr,
-                                   std::span<T>(result[i]).subspan(static_cast<std::size_t>(begin - lo),
-                                                                   static_cast<std::size_t>(end - begin)),
-                                   ch.spec);
+                    const auto* data = buffer.data() + (rec - r) * block_bytes + (ch.offset - block_offset);
+                    decode_window_record(ch, bounds[i], rec, data, std::span<T>(result[i]));
                 }
             }
             r += n;
@@ -361,7 +443,7 @@ private:
             if (std::none_of(header_.channels.begin(), header_.channels.end(),
                              [](const detail::Channel& c) { return c.annotation; }))
                 throw Error("EDF+ requires an annotation signal");
-      // EDFlib only honors the stop marker for a single annotation channel.
+            // EDFlib only honors the stop marker for a single annotation channel.
             if (mode == AnnotationMode::until_recording_ends &&
                 header_.channels.size() - header_.data_channels.size() > 1)
                 mode = AnnotationMode::all;
@@ -395,6 +477,7 @@ private:
 public:
     const RecordingInfo& header() const noexcept { return header_.info; }
 
+    /// Waveform channels in file order. The index is the channel ID. Annotations are listed separately.
     const std::vector<SignalSpec>& signals() const noexcept { return header_.info.signals; }
 
     const std::vector<Annotation>& annotations() const
@@ -444,7 +527,7 @@ public:
         return detail::product(header_.records, channel(id).spec.samples_per_record);
     }
 
-  // Elapsed from the first record, including any discontinuities.
+    // Elapsed from the first record, including any discontinuities.
     std::chrono::nanoseconds record_start(std::uint64_t record) const
     {
         if (record >= header_.records) throw Error("Record index out of range");
@@ -455,7 +538,7 @@ public:
         return std::chrono::nanoseconds{static_cast<std::int64_t>(record) * duration};
     }
 
-  // Time relative to the first record, retaining fractions of a nanosecond.
+    // Time relative to the first record, retaining fractions of a nanosecond.
     SampleTime sample_time(std::size_t id, std::uint64_t index) const
     {
         const auto samples = channel(id).spec.samples_per_record;
@@ -468,8 +551,8 @@ public:
         return offset;
     }
 
-  // A time inside a gap maps to the next sample. Beyond EOF returns
-  // sample_count(id).
+    // A time inside a gap maps to the next sample. Beyond EOF returns
+    // sample_count(id).
     std::uint64_t sample_index_at_or_after(std::size_t id, std::chrono::nanoseconds time) const
     {
         const auto spr = channel(id).spec.samples_per_record;
@@ -541,35 +624,44 @@ public:
         return read_at_impl(id, first, out);
     }
 
+    /// Read digital samples in the requested channel order. For sparse windows spanning several records,
+    /// requesting physically adjacent channels in signals() order can reduce I/O calls.
     std::vector<std::vector<std::int32_t>> read_digital(std::span<const std::size_t> ids, TimeRange range) const
     {
         return window<std::int32_t>(ids, range);
     }
 
+    /// Read physical samples in the requested channel order. For sparse windows spanning several records,
+    /// requesting physically adjacent channels in signals() order can reduce I/O calls.
     std::vector<std::vector<double>> read_physical(std::span<const std::size_t> ids, TimeRange range) const
     {
         return window<double>(ids, range);
     }
 
-  // Results follow the requested signal order. Mixed-rate signals have separate
-  // lengths; discontinuous gaps contribute no samples. The into variants reuse
-  // the capacity of each output channel across repeated windows.
+    /// Fill reusable rows in the requested channel order. Each row keeps its native sample count and skips gaps.
+    /// For sparse windows spanning several records, request physically adjacent channels in signals() order to reduce
+    /// I/O.
     void read_digital_into(std::span<const std::size_t> ids, TimeRange range,
                            std::vector<std::vector<std::int32_t>>& out) const
     {
         window_into(ids, range, out);
     }
 
+    /// Fill reusable rows in the requested channel order. Each row keeps its native sample count and skips gaps.
+    /// For sparse windows spanning several records, request physically adjacent channels in signals() order to reduce
+    /// I/O.
     void read_physical_into(std::span<const std::size_t> ids, TimeRange range,
                             std::vector<std::vector<double>>& out) const
     {
         window_into(ids, range, out);
     }
 
-  // Read directly into caller-owned rows. Validate all lengths before decoding.
+    /// Fill caller-owned rows in the requested channel order. All row lengths are checked before decoding.
+    /// For sparse windows spanning several records, request physically adjacent channels in signals() order to reduce
+    /// I/O.
     void read_physical_into(std::span<const std::size_t> ids, TimeRange range, std::span<std::span<double>> out) const
     {
         window_into(ids, range, out);
     }
 };
-} // namespace fastbdf
+}  // namespace fastbdf
