@@ -360,10 +360,35 @@ def check_writer(path):
     path.unlink()
 
 
+def check_long_annotation(path, file_format):
+    # The timekeeping TAL and event framing use five bytes each.
+    text = "开始" * 88 + "\n!"
+    encoded = text.encode("utf-8")
+    assert len(encoded) == 530
+    info = fastbdf.RecordingInfo([fastbdf.Signal("EEG", 1)], format=file_format)
+    record = np.zeros(1, dtype=np.int32)
+    with fastbdf.Writer(path, info, annotation_bytes_per_signal=540) as writer:
+        writer.write_record(record)
+        writer.add_annotation(0, text)
+    with fastbdf.Reader(path) as reader:
+        assert reader.annotations == [(0, None, encoded)]
+    with (
+        np.testing.assert_raises_regex(RuntimeError, "capacity"),
+        fastbdf.Writer(path, info, annotation_bytes_per_signal=540) as writer,
+    ):
+        writer.write_record(record)
+        writer.add_annotation(0, text + "!")
+
+
 def main():
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="fastbdf-python-") as directory:
         check_writer(Path(directory) / "python.edf")
+        for suffix, file_format in (
+            ("edf", fastbdf.Format.edf_plus),
+            ("bdf", fastbdf.Format.bdf_plus),
+        ):
+            check_long_annotation(Path(directory) / f"long.{suffix}", file_format)
         subprocess.run([str(executable), "generate", directory], check=True)
         for stem in ["edf", "bdf", "edf_plus", "bdf_plus"]:
             suffix = ".bdf" if stem.startswith("bdf") else ".edf"

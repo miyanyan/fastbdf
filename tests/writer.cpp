@@ -271,7 +271,7 @@ TEST_F(WriterTest, WritesExtendedAnnotationCapacity)
     w.write_record(data);
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(512, 'a')});
     w.finish();
-    EXPECT_NE(contents(path).find(std::string(40, 'a') + '\x14'), std::string::npos);
+    EXPECT_NE(contents(path).find(std::string(512, 'a') + '\x14'), std::string::npos);
 }
 
 TEST_F(WriterTest, FormatsAncientBirthdate)
