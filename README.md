@@ -145,6 +145,8 @@ with fastbdf.Reader("events.edf") as reader:
 
 `RecordingInfo` 用实际记录时长换算样本数，各通道结果须为正整数。比如 2.5 Hz 可以配 2 秒记录，每条恰好 5 点。`add_event()` 接受相对录制起点的秒数，写入时取最近的纳秒；省略 `duration_s` 表示时长未知，`duration_s=0` 表示零时长。`reader.events` 严格按 UTF-8 解码，遇到无效字节会抛出 `UnicodeDecodeError`。需要原始字节或精确整数纳秒时，使用原有的 `reader.annotations` 和 `writer.add_annotation()`。
 
+EDF+ 和 BDF+ 默认在每条记录中为每个注释通道预留 120 字节，包含事件正文、时间信息和分隔符。写长注释时可以调大容量，例如 `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`。事件放不下时，`finish()` 或正常退出 `with` 会报错。
+
 ## 格式和边界
 
 | 场景 | 行为 |

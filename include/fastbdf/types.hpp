@@ -35,7 +35,7 @@ enum class AnnotationPosition
 struct WriterOptions
 {
     std::size_t annotation_signals = 1;
-    std::size_t annotation_bytes_per_signal = 240;
+    std::size_t annotation_bytes_per_signal = 120;
     AnnotationPosition annotation_position = AnnotationPosition::end;
 };
 

@@ -70,8 +70,8 @@ TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
     EXPECT_THROW(w.write_record(digital), Error);
     auto bytes = contents(path);
     EXPECT_EQ(bytes.substr(236, 8), "1       ");
-    auto first = position == AnnotationPosition::start ? 1264u : 1024u;
-    auto second = position == AnnotationPosition::end ? 1030u : 1270u;
+    const auto first = 1024 + (position == AnnotationPosition::start ? options.annotation_bytes_per_signal : 0);
+    const auto second = 1030 + (position == AnnotationPosition::end ? 0 : options.annotation_bytes_per_signal);
     EXPECT_EQ(sample(bytes, first), -100);
     EXPECT_EQ(sample(bytes, first + 4), 100);
     EXPECT_EQ(sample(bytes, second), -100);
@@ -144,11 +144,12 @@ TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
         writer.add_annotation({std::chrono::seconds(1), {}, "late"});
         writer.finish();
         const auto bytes = contents(path);
-        const auto record_bytes = 240 + waveform_bytes;
+        const auto annotation_bytes = options.annotation_bytes_per_signal;
+        const auto record_bytes = annotation_bytes + waveform_bytes;
         ASSERT_EQ(bytes.size(), 768 + 2 * record_bytes);
-        EXPECT_NE(bytes.substr(768, 240).find("late"), std::string::npos);
-        EXPECT_EQ(bytes.substr(768 + 240, waveform_bytes), std::string(waveform_bytes, '\x11'));
-        EXPECT_EQ(bytes.substr(768 + record_bytes + 240), std::string(waveform_bytes, '\x22'));
+        EXPECT_NE(bytes.substr(768, annotation_bytes).find("late"), std::string::npos);
+        EXPECT_EQ(bytes.substr(768 + annotation_bytes, waveform_bytes), std::string(waveform_bytes, '\x11'));
+        EXPECT_EQ(bytes.substr(768 + record_bytes + annotation_bytes), std::string(waveform_bytes, '\x22'));
     }
 }
 
@@ -403,7 +404,7 @@ TEST_F(WriterTest, WritesPackedAndShortBdfRecords)
     w.finish();
     const auto b = contents(path);
     EXPECT_EQ(b.substr(1024, sizeof(packed)), std::string(reinterpret_cast<const char*>(packed), sizeof(packed)));
-    const auto second = 1024 + 18 + 240;
+    const auto second = 1024 + 18 + WriterOptions{}.annotation_bytes_per_signal;
     EXPECT_EQ(static_cast<unsigned char>(b.at(second)), 156);
     EXPECT_EQ(static_cast<unsigned char>(b.at(second + 1)), 255);
     EXPECT_EQ(static_cast<unsigned char>(b.at(second + 2)), 255);
