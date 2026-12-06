@@ -159,17 +159,19 @@ public:
         }
     }
 
+    /// Supply UTF-8 text. finish() must fit each complete TAL into one annotation channel of one record,
+    /// including any timekeeping already in that channel, or it throws Error.
+    /// For EDFlib 1.27 interoperability, callers must limit descriptions to 512 UTF-8 bytes for its reader
+    /// and to 40 UTF-8 bytes if the text will be written again with its writer.
     void add_annotation(Annotation annotation)
     {
         ensure_open();
         if (!layout_.plus) throw Error("annotations require EDF+ or BDF+");
         if (annotation.duration && annotation.duration->count() < 0) throw Error("negative annotation duration");
-    // Match EDFlib 1.27's byte-oriented description buffer.
         auto& text = annotation.text;
-        text.resize((std::min)(text.size(), detail::edflib_limits::written_description_bytes));
         if (auto end = text.find('\0'); end != text.npos) text.resize(end);
         for (char& c : text)
-            if (static_cast<unsigned char>(c) < 32 || c == '\x7f') c = '.';
+            if (!detail::valid_annotation_byte(c)) c = '.';
         annotations_.push_back(std::move(annotation));
     }
 
