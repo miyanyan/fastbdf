@@ -657,6 +657,13 @@ public:
     }
 
     /// Fill caller-owned rows in the requested channel order. All row lengths are checked before decoding.
+    void read_digital_into(std::span<const std::size_t> ids, TimeRange range,
+                           std::span<std::span<std::int32_t>> out) const
+    {
+        window_into(ids, range, out);
+    }
+
+    /// Fill caller-owned rows in the requested channel order. All row lengths are checked before decoding.
     /// For sparse windows spanning several records, request physically adjacent channels in signals() order to reduce
     /// I/O.
     void read_physical_into(std::span<const std::size_t> ids, TimeRange range, std::span<std::span<double>> out) const

@@ -71,6 +71,37 @@ def check_file(path):
             2 * bound / (maximum - minimum)
         ) - bound
         expected_physical.append(physical)
+        assert reader.sample_rate(signal.label) == rate
+        assert reader.sample_count(signal.label) == count
+        for read, expected in (
+            (reader.read_digital, digital),
+            (reader.read_physical, physical),
+        ):
+            for selector in (channel, signal.label):
+                for start, n in (
+                    (0, None),
+                    (per_record - 1, 3),
+                    (2, None),
+                    (count - 1, 100),
+                    (count, 0),
+                ):
+                    data = read(selector, start=start, count=n)
+                    assert data.dtype == expected.dtype and data.flags.writeable
+                    end = None if n is None else start + n
+                    np.testing.assert_allclose(
+                        data, expected[start:end], rtol=2e-12, atol=1e-13
+                    )
+            for args in (
+                (channel, -1),
+                (channel, 0, -1),
+                (channel, count + 1),
+                (2,),
+                ("missing",),
+            ):
+                rejects(read, *args)
+        out_codes = np.empty(per_record, dtype=np.int32)
+        assert reader.read_digital_into(signal.label, 0, out_codes) == per_record
+        np.testing.assert_array_equal(out_codes, digital[:per_record])
         for method, dtype, expected in (
             (reader.read_digital_into, np.int32, digital),
             (reader.read_physical_into, np.float64, physical),
@@ -114,6 +145,28 @@ def check_file(path):
             )
 
     ids = [1, 0, 1]
+    labels = ["channel1", "channel0", "channel1"]
+    codes = reader.read_digital_window(labels, start_s=0.5, stop_s=1.5)
+    for row, channel in zip(codes, ids, strict=True):
+        rate = int(reader.sample_rate(channel))
+        np.testing.assert_array_equal(
+            row, reader.read_digital(channel, rate // 2, rate)
+        )
+        assert row.dtype == np.int32
+    assert not np.shares_memory(codes[0], codes[2])
+    matrix = np.empty((2, 14), dtype=np.int32)
+    reader.read_digital_window_into([1, 1], 500_000_000, 1_500_000_000, matrix)
+    np.testing.assert_array_equal(matrix, [codes[0], codes[2]])
+    rejects(
+        reader.read_digital_window_into,
+        [1, 1],
+        0,
+        NS_PER_SECOND,
+        matrix.astype(np.float64),
+    )
+    matrix.flags.writeable = False
+    rejects(reader.read_digital_window_into, [1, 1], 0, NS_PER_SECOND, matrix)
+    assert reader.read_digital_window([], start_s=0, stop_s=1) == []
     for start, stop in [
         (0, 2000000000),
         (250000000, 1250000000),
@@ -248,10 +301,13 @@ def check_file(path):
     ]:
         rejects(reader.read_physical_window_into, channels, start, stop, output)
     retained = reader.read_physical_window(ids, 0, 2000000000)
+    retained_signal = reader.read_physical("channel1")
     reader.close()
     reader.close()  # Closing twice is harmless.
     rejects(reader.sample_count, 0)
     rejects(reader.sample_rate, 0)
+    rejects(reader.read_digital, "channel0")
+    rejects(reader.read_physical, 0)
     rejects(getattr, reader, "signals")
     rejects(getattr, reader, "header")
     rejects(getattr, reader, "annotations")
@@ -262,6 +318,9 @@ def check_file(path):
     del method
     del reader
     gc.collect()
+    np.testing.assert_allclose(
+        retained_signal, expected_physical[1], rtol=2e-12, atol=1e-13
+    )
     assert [s.label for s in header.signals] == ["channel0", "channel1"]
     with np.testing.assert_raises(AttributeError):
         header.patient_name = "changed"
@@ -286,7 +345,14 @@ def check_writer(path):
     default = fastbdf.Signal("default", 2)
     assert default.digital_min is None and default.digital_max is None
     signals = [
-        fastbdf.Signal(name, 2, physical_range=(-100, 100), digital_range=(-100, 100))
+        fastbdf.Signal(
+            name,
+            2,
+            physical_range=(-100, 100),
+            digital_range=(-100, 100),
+            transducer="AgAgCl",
+            prefilter="HP:0.1Hz",
+        )
         for name in ("left", "right")
     ]
     start = datetime(2004, 3, 2, 12, 34, 56, 123456)
@@ -338,6 +404,10 @@ def check_writer(path):
     with fastbdf.Reader(path) as reader:
         header = reader.header
         assert header.start == start and header.subsecond_ns == 123456789
+        for signal in (header.signals[0], reader.signals[1]):
+            assert (signal.transducer, signal.prefilter) == ("AgAgCl", "HP:0.1Hz")
+            with np.testing.assert_raises(AttributeError):
+                signal.prefilter = "new value"
         assert all(getattr(header, field) == value for field, value in metadata.items())
         assert reader.annotations == [(0, 0, b"zero")]
         output = np.empty(8, dtype=np.int32)
@@ -358,6 +428,30 @@ def check_writer(path):
         raise KeyError("body error")
     rejects(interrupted.write_samples, matrix[1])
     path.unlink()
+
+
+def check_gap(path):
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal("EEG", 2)], format=fastbdf.Format.edf_plus
+    )
+    with fastbdf.Writer(path, info) as writer:
+        writer.write_record(np.array([1, 2], dtype=np.int32))
+        writer.write_record(np.array([3, 4], dtype=np.int32))
+    # Mark the file discontinuous and move its second record from 1 s to 3 s.
+    raw = path.read_bytes()
+    assert raw[192:197] == b"EDF+C" and raw.count(b"+1\x14\x14\x00") == 1
+    path.write_bytes(
+        raw[:192] + b"EDF+D" + raw[197:].replace(b"+1\x14\x14\x00", b"+3\x14\x14\x00")
+    )
+    with fastbdf.Reader(path) as reader:
+        assert [
+            reader.record_start_ns(i) for i in range(reader.header.record_count)
+        ] == [0, 3_000_000_000]
+        rejects(reader.record_start_ns, 2)
+        assert reader.read_digital_window(["EEG"], start_s=1, stop_s=3)[0].size == 0
+        np.testing.assert_array_equal(
+            reader.read_digital_window(["EEG"], start_s=0.5, stop_s=3.5)[0], [2, 3]
+        )
 
 
 def check_write_signals(path, file_format):
@@ -438,6 +532,7 @@ def main():
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="fastbdf-python-") as directory:
         check_writer(Path(directory) / "python.edf")
+        check_gap(Path(directory) / "gap.edf")
         for fmt in (
             fastbdf.Format.edf,
             fastbdf.Format.bdf,
@@ -462,6 +557,9 @@ def main():
             ]
         ).write(duplicate)
         with fastbdf.Reader(duplicate) as reader:
+            with np.testing.assert_raises_regex(RuntimeError, "ambiguous.*EEG.*index"):
+                reader.read_digital("EEG")
+            assert reader.read_physical(1)[1] > reader.read_physical(0)[1]
             with np.testing.assert_raises_regex(RuntimeError, "ambiguous.*EEG.*index"):
                 reader.read_physical_window(["EEG"], start_s=0, stop_s=1)
             rows = reader.read_physical_window([1, 0], 0, NS_PER_SECOND)

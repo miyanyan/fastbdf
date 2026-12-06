@@ -81,9 +81,9 @@ with fastbdf.Writer("python-example.bdf", info) as writer:
 
 with fastbdf.Reader("python-example.bdf") as reader:
     fp1, temp = reader.read_physical_window(["Fp1", "Temp"], start_s=0, stop_s=1)
-    codes = np.empty(4, dtype=np.int32)
-    n = reader.read_digital_into(0, 0, codes)
-    assert (len(fp1), len(temp), n) == (4, 1, 4)
+    codes = reader.read_digital("Fp1", count=4)
+    np.testing.assert_array_equal(codes, [-200, 0, 200, 400])
+    assert (len(fp1), len(temp)) == (4, 1)
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
 ```
 
@@ -102,9 +102,13 @@ with fastbdf.Writer("physical.edf", info) as writer:
     writer.write_record(samples_uv)
 
 with fastbdf.Reader("physical.edf") as reader:
-    (result_uv,) = reader.read_physical_window([0], start_s=0, stop_s=1)
+    result_uv = reader.read_physical("EEG")
     np.testing.assert_allclose(result_uv, samples_uv, rtol=0, atol=200 / 65535)
 ```
+
+`reader.read_physical("Fp1")` returns the whole channel as `float64` in file units. `reader.read_digital("Fp1", start=1, count=2)` returns two `int32` digital codes starting at sample index one. Both methods also accept a channel index. Omit `count` to read to the end. A request extending past the end returns the remaining samples. Starting at the end returns an empty array, and starting beyond it raises an error. The returned arrays remain usable after closing the reader.
+
+For a digital time window, use `reader.read_digital_window(["Fp1", "Temp"], start_s=0, stop_s=1)` to keep each channel on its native grid. Its `read_digital_window_into` counterpart fills a preallocated `int32` matrix. Both accept the same channel selectors and time bounds as physical windows. `reader.record_start_ns(i)` gives the elapsed nanoseconds from the first record, including acquisition gaps. Each signal exposes its transducer and prefilter descriptions as `signal.transducer` and `signal.prefilter`.
 
 Both `read_physical_window` and `read_physical_window_into` accept channel indices (`channels=[0]`) or unique names (`labels=["EEG"]`). With either selection, use `start_s` and `stop_s` for seconds rounded to the nearest nanosecond, or `start_ns` and `stop_ns` for integer nanoseconds. The start is inclusive and the stop is exclusive. Positional time bounds with channel indices still use nanoseconds.
 

@@ -150,10 +150,8 @@ def read_fastbdf(path, headers, codes, events):
                 h["sample_frequency"] // 2,
             )
             assert file.sample_count(i) == expected.size
-            digital = np.empty(expected.size, dtype=np.int32)
-            physical = np.empty(expected.size, dtype=np.float64)
-            assert file.read_digital_into(i, 0, digital) == expected.size
-            assert file.read_physical_into(i, 0, physical) == expected.size
+            digital = file.read_digital(signal.label)
+            physical = file.read_physical(i)
             check_samples(digital, physical, h, expected)
 
 
