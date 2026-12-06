@@ -6,6 +6,7 @@
 #include <cstring>
 #include <span>
 #include <type_traits>
+#include <utility>
 
 #include <fastbdf/types.hpp>
 
@@ -110,19 +111,24 @@ inline void encode(std::span<const T> samples, const SignalSpec& signal, char* d
 {
     const auto digital = *signal.digital_range;
     const auto physical = signal.physical_range;
-    const bool ascending = physical.min < physical.max;
-    const auto low = ascending ? physical.min : physical.max;
-    const auto high = ascending ? physical.max : physical.min;
-    const auto low_code = ascending ? digital.min : digital.max;
-    const auto high_code = ascending ? digital.max : digital.min;
+
+    struct Endpoint
+    {
+        double physical;
+        std::int32_t code;
+    };
+
+    Endpoint low{physical.min, digital.min};
+    Endpoint high{physical.max, digital.max};
+    if (low.physical > high.physical) std::swap(low, high);
     const double codes = double(digital.max) - digital.min;
     const double bitvalue = (physical.max - physical.min) / codes;
     const bool normal_gain = std::isnormal(bitvalue);
     const double offset = normal_gain ? physical.max / bitvalue - digital.max : 0;
     pack_samples<Width>(samples, dest, [&](double x) {
         if (!(std::isfinite)(x)) throw Error("non-finite physical sample");
-        if (x <= low) return low_code;
-        if (x >= high) return high_code;
+        if (x <= low.physical) return low.code;
+        if (x >= high.physical) return high.code;
         if (normal_gain) {
             // Keep division before subtraction: rounding at a code boundary affects truncation.
             const double value = x / bitvalue - offset;
