@@ -157,7 +157,13 @@ def check_file(path):
     matrix = np.empty((2, 14), dtype=np.int32)
     reader.read_digital_window_into([1, 1], 500_000_000, 1_500_000_000, matrix)
     np.testing.assert_array_equal(matrix, [codes[0], codes[2]])
-    rejects(reader.read_digital_window_into, [1, 1], 0, NS_PER_SECOND, matrix.astype(np.float64))
+    rejects(
+        reader.read_digital_window_into,
+        [1, 1],
+        0,
+        NS_PER_SECOND,
+        matrix.astype(np.float64),
+    )
     matrix.flags.writeable = False
     rejects(reader.read_digital_window_into, [1, 1], 0, NS_PER_SECOND, matrix)
     assert reader.read_digital_window([], start_s=0, stop_s=1) == []
