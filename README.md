@@ -65,7 +65,7 @@ int main()
 
 ## Python / NumPy
 
-在源码目录运行 `python -m pip install .`，需要 Python 3.10+ 和 C++20 编译器。下面用 Python 写入一条混合采样率记录，再回读样本和事件。物理值保留文件头标明的单位，事件时间以纳秒表示。
+在源码目录运行 `python -m pip install .`，需要 Python 3.10+ 和 C++20 编译器。下面用 Python 一次写入两个通道各自的整段数组，再回读样本和事件。物理值保留文件头标明的单位，事件时间以纳秒表示。
 
 ```python
 import fastbdf
@@ -73,8 +73,10 @@ import numpy as np
 
 signals = [fastbdf.Signal("Fp1", 4, unit="uV"), fastbdf.Signal("Temp", 1, unit="C")]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
+fp1_codes = np.array([-200, 0, 200, 400, 300, 100, 0, -100], dtype=np.int32)
+temp_codes = np.array([20, 21], dtype=np.int16)
 with fastbdf.Writer("python-example.bdf", info) as writer:
-    writer.write_record(np.array([-200, 0, 200, 400, 20], dtype=np.int32))
+    writer.write_signals([fp1_codes, temp_codes])
     writer.add_annotation(250_000_000, "stimulus")
 
 with fastbdf.Reader("python-example.bdf") as reader:
@@ -84,6 +86,8 @@ with fastbdf.Reader("python-example.bdf") as reader:
     assert (len(fp1), len(temp)) == (4, 1)
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
 ```
+
+`write_signals([fp1_codes, temp_codes])` 按文件通道顺序接收一维、C 连续且对齐的 NumPy 数组。示例中每条记录需要 4 个 Fp1 样本和 1 个 Temp 样本，因此 8 点和 2 点正好组成两条记录。每个通道可以独立使用 `int16`、`int32` 数字码或 `float32`、`float64` 物理值。写入前会检查所有通道；存在残缺记录或各通道记录数不一致时，本批次不会写入。可在完整记录边界重复调用。
 
 **写入浮点物理值。** 假设设备量程为 ±100 µV，传入的浮点数组也以 µV 为单位。请显式设置 `physical_range`，默认范围为 `(-1, 1)`，范围外的值会被截到端点。下面按一个 EDF 数字码对应的物理步长校验回读值。
 
