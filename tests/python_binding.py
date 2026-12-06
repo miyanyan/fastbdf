@@ -510,11 +510,35 @@ def check_write_signals(path, file_format):
 
 def check_long_annotation(path, file_format):
     # The timekeeping TAL and event framing use five bytes each.
+    info = fastbdf.RecordingInfo([fastbdf.Signal("EEG", 1)], format=file_format)
+    record = np.zeros(1, dtype=np.int32)
+    text = "开始" * 18 + "\n!"
+    assert len(text.encode()) == 110
+    with fastbdf.Writer(path, info) as writer:
+        writer.write_record(record)
+        writer.add_event(0, text)
+    with fastbdf.Reader(path) as reader:
+        assert reader.events == [(0, None, text)]
+
+    # One extra byte exhausts the record. A larger event exceeds the channel on its own.
+    for extra in ("!", "中文注释"):
+        with (
+            np.testing.assert_raises_regex(
+                RuntimeError, "increase annotation_bytes_per_signal.*120 bytes"
+            ),
+            fastbdf.Writer(path, info) as writer,
+        ):
+            writer.write_record(record)
+            writer.add_event(0, text + extra)
+    with fastbdf.Writer(path, info, annotation_bytes_per_signal=240) as writer:
+        writer.write_record(record)
+        writer.add_event(0, text + "中文注释")
+    with fastbdf.Reader(path) as reader:
+        assert reader.events == [(0, None, text + "中文注释")]
+
     text = "开始" * 88 + "\n!"
     encoded = text.encode("utf-8")
     assert len(encoded) == 530
-    info = fastbdf.RecordingInfo([fastbdf.Signal("EEG", 1)], format=file_format)
-    record = np.zeros(1, dtype=np.int32)
     with fastbdf.Writer(path, info, annotation_bytes_per_signal=540) as writer:
         writer.write_record(record)
         writer.add_annotation(0, text)
@@ -543,7 +567,7 @@ def check_rates_and_events(path, file_format):
             record_duration_ns=duration * NS_PER_SECOND,
         )
         text = "刺激开始" * 6
-        with fastbdf.Writer(path, info) as writer:
+        with fastbdf.Writer(path, info, annotation_bytes_per_signal=240) as writer:
             writer.write_record(np.arange(expected_samples + 2, dtype=np.int32))
             for invalid in (float("inf"), float("-inf"), float("nan"), 1e10, -1e10):
                 rejects(writer.add_event, invalid, "bad onset")

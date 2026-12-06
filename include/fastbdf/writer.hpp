@@ -10,6 +10,7 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -245,16 +246,21 @@ private:
     {
         std::vector<std::string> blocks;
         const auto block_bytes = options_.annotation_bytes_per_signal;
+        const auto capacity_error = [&](std::string reason) {
+            return Error(std::move(reason) + "; increase annotation_bytes_per_signal when creating the writer " +
+                         "(currently " + std::to_string(block_bytes) + " bytes, use a multiple of " +
+                         std::to_string(layout_.sample_bytes) + ")");
+        };
         for (const auto& annotation : annotations_) {
             auto tal = detail::annotation_tal(info_, annotation);
-            if (tal.size() > block_bytes) throw Error("annotation exceeds channel capacity");
+            if (tal.size() > block_bytes)
+                throw capacity_error("annotation requires " + std::to_string(tal.size()) +
+                                     " bytes and exceeds channel capacity");
             while (blocks.empty() || blocks.back().size() + tal.size() > block_bytes) {
                 const auto slot = blocks.size();
                 const auto record = slot / options_.annotation_signals;
                 if (!generate_records && record >= records_)
-                    throw Error(
-                        "annotation capacity exhausted; increase annotation channels or "
-                        "bytes before writing");
+                    throw capacity_error("annotation capacity exhausted across available records and channels");
                 if (record >= detail::max_decimal_count(detail::fixed_header::record_count))
                     throw Error("EDF record count exceeds eight digits");
                 auto& block = blocks.emplace_back();
@@ -262,7 +268,7 @@ private:
                     block = detail::timekeeping(info_, record);
                     if (generate_records && options_.annotation_signals == 1 && record > 0 &&
                         block.size() + tal.size() > block_bytes)
-                        throw Error("annotation exceeds timekeeping channel capacity");
+                        throw capacity_error("annotation exceeds timekeeping channel capacity");
                 }
             }
             blocks.back() += tal;

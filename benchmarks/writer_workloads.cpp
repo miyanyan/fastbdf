@@ -111,7 +111,8 @@ void run(const Workload& w, const std::filesystem::path& directory)
                               std::chrono::milliseconds(25), "stimulus-response marker " + std::to_string(e)});
 
     const auto begin = Clock::now();
-    auto writer = fastbdf::Writer::create(path, info, {.annotation_signals = w.slots});
+    auto writer =
+        fastbdf::Writer::create(path, info, {.annotation_signals = w.slots, .annotation_bytes_per_signal = 240});
     const auto created = Clock::now();
     for (unsigned r = 0; r < w.records; r += w.records_per_call) {
         const unsigned phase = r % 2;
