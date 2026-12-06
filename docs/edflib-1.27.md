@@ -43,8 +43,8 @@
 | `edfwrite_physical_samples`、`edf_blockwrite_physical_samples` | `Writer::write_samples/write_record` | **互验**。上游逐通道写与 fastbdf 整记录写后比较数字码，已有饱和、截断样例。EDF+、BDF+ 的逐通道与 block 入口已分别对照，覆盖负增益量化边界。**有意差异**：在物理范围 19 → −7、数字范围 −100 → 200 时，输入 19，fastbdf 精确写入 −100，EDFlib 1.27 经浮点换算和截断写入 −99。两库均能读回对方实际写入的数字码。 |
 | `edfwrite_digital_short_samples`、`edf_blockwrite_digital_short_samples` | `Writer::write_samples/write_record` | **差异**。上游两个 short 入口只接受 EDF 系列；fastbdf 也可将 int16 输入写为 24 位 BDF。**原生**覆盖 BDF 整记录；**互验**共同支持的 EDF+ 逐通道和整记录路径，覆盖 int16 端点及窄标定范围的饱和。 |
 | `edf_blockwrite_digital_3byte_samples` | `Writer::write_packed_record`，传入一条记录普通通道的小端字节 | **互验**。EDFlib 能从 fastbdf 的 packed 文件读回有符号端点；同一小端缓冲区也已交给上游 3-byte 写入口，两套读取器逐点验证两份文件。 |
-| `edf_get_annotation` | `Reader::annotations()` 返回事件序列，元素包含 `onset/duration/text` | **互验**。包括空正文、零时长与缺失时长、亚秒起点、原始字节、超 512 字节正文后的下一条事件。见 `annotation_edges`、`verify_writer_formats`。 |
-| `edfwrite_annotation_utf8_hr`、`edfwrite_annotation_utf8` | `Writer::add_annotation`，以 `std::chrono::nanoseconds` 表示时间，正文为 `std::string` | **互验**高精度入口的共同时值及正文处理：取前 40 字节、NUL 终止、低位控制字符替换为句点。上游两个入口分别采用 µs、100 µs；**待验**旧入口的单位换算和负起点的接受行为。 |
+| `edf_get_annotation` | `Reader::annotations()` 返回事件序列，元素包含 `onset/duration/text` | **互验**。包括空正文、零时长与缺失时长、亚秒起点和原始字节。对于超过 512 字节的正文，fastbdf 返回全文，EDFlib 1.27 返回前 512 字节；两者均可读取下一条事件。见 `annotation_edges`、`verify_writer_formats`。 |
+| `edfwrite_annotation_utf8_hr`、`edfwrite_annotation_utf8` | `Writer::add_annotation`，以 `std::chrono::nanoseconds` 表示时间，正文为 `std::string` | **互验**高精度入口的共同时值和 NUL 终止行为。fastbdf 在注释通道容量内写入全文并保留 TAB、LF、CR，EDFlib 1.27 取前 40 字节并将这些控制字符替换为句点。上游两个入口分别采用 µs、100 µs；**待验**旧入口的单位换算和负起点的接受行为。 |
 | `edfwrite_annotation_latin1_hr`、`edfwrite_annotation_latin1` | 调用方先将 Latin-1 转为目标字节，再调用 `add_annotation` | **有意差异**。库内没有自动转换注释的入口。若要复现上游对超长 Latin-1 输入的结果，还要考虑上游转换缓冲区与截断顺序。 |
 
 ## 下一批互操作用例
