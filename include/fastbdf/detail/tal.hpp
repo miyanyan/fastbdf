@@ -4,7 +4,6 @@
 #include <limits>
 #include <span>
 
-#include <fastbdf/detail/edflib_limits.hpp>
 #include <fastbdf/detail/time.hpp>
 
 namespace fastbdf::detail
@@ -23,6 +22,11 @@ inline std::chrono::nanoseconds tal_time(std::string_view text, bool is_duration
         digits.find_first_not_of("0123456789.") != digits.npos)
         throw Error("Invalid TAL time");
     return parse_seconds(text, "TAL time");
+}
+
+inline bool valid_annotation_byte(unsigned char c)
+{
+    return (c >= 32 && c != 127) || c == '\t' || c == '\n' || c == '\r';
 }
 
 // TAL bytes are stored consecutively, including all bytes of 16/24 bit words.
@@ -69,11 +73,8 @@ inline bool parse_tals(std::span<const char> bytes, bool first_channel, Annotati
             auto e = tal.find('\x14', q + 1);
             if (e == tal.npos) throw Error("Unterminated annotation text");
             if (mode != AnnotationMode::none) {
-        // EDFlib exposes and checks the first 512 description bytes.
-                auto text = tal.substr(q + 1, (std::min)(e - q - 1, edflib_limits::read_description_bytes));
-                if (!std::all_of(text.begin(), text.end(), [](unsigned char c) {
-                        return (c >= 32 && c != 127) || c == '\t' || c == '\n' || c == '\r';
-                    }))
+                const auto text = tal.substr(q + 1, e - q - 1);
+                if (!std::all_of(text.begin(), text.end(), valid_annotation_byte))
                     throw Error("Invalid annotation text");
                 annotations.push_back({onset, duration, std::string(text)});
                 if (mode == AnnotationMode::until_recording_ends && text.starts_with("Recording ends")) return true;

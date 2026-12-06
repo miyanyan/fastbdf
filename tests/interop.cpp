@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <memory>
 #include <span>
 #include <string>
@@ -389,8 +388,10 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
                 create_fast(path, h, annotations);
             auto expected = annotations;
             if (expected.size() == 3) {
-                expected[0].text = "first.line.next.last";
-                expected[1].text = std::string(39, 'a') + "\xc3";
+                if (upstream) {
+                    expected[0].text = "first.line.next.last";
+                    expected[1].text = std::string(39, 'a') + "\xc3";
+                }
                 expected[2].text = "hi";
             }
             Reader reader(path);
@@ -616,7 +617,7 @@ static void verify_external(const std::filesystem::path& path)
             ASSERT_EQ(edf_get_annotation(handle, int(i), &a), 0);
             auto& b = annotations[i];
             {
-                ASSERT_EQ(b.text, a.annotation) << "external annotation mismatch";
+                ASSERT_EQ(b.text.substr(0, EDFLIB_MAX_ANNOTATION_LEN), a.annotation) << "external annotation mismatch";
                 ASSERT_EQ(b.onset.count(), a.onset * 100) << "external annotation mismatch";
             }
             ASSERT_TRUE(b.duration ? b.duration->count() == a.duration_l * 100 : a.duration_l < 0)
@@ -647,30 +648,16 @@ static void verify_writer_formats(const std::filesystem::path& dir, bool bdf)
     options.annotation_bytes_per_signal = 600;
     auto w = Writer::create(events, h, options);
     w.add_annotation({0ns, std::nullopt, ""});
-    w.add_annotation({100ns, 0ns, std::string(512, 'a')});
+    const auto long_text = std::string(EDFLIB_MAX_ANNOTATION_LEN, 'x') + "extra";
+    w.add_annotation({100ns, 0ns, long_text});
+    w.add_annotation({500ms, std::nullopt, "next"});
     w.finish();
-    verify_external(events);
-  // A third-party file can have descriptions larger than either writer emits.
-  // The reader must consume the entire TAL but return only its first 512 bytes.
-    {
-        std::fstream file(events, std::ios::binary | std::ios::in | std::ios::out);
-        std::string bytes((std::istreambuf_iterator<char>(file)), {});
-        auto offset = bytes.find(std::string(40, 'a'));
-        ASSERT_TRUE(offset != bytes.npos) << "find annotation bytes";
-        auto tail = std::string(512, 'x') + "extra\x14";
-        tail.push_back('\0');
-        tail += "+0.5\x14next\x14";
-        ASSERT_TRUE(offset + tail.size() < bytes.size()) << "annotation fixture capacity";
-        file.seekp(static_cast<std::streamoff>(offset));
-        file.write(tail.data(), tail.size());
-        ASSERT_TRUE(bool(file)) << "write long annotation fixture";
-    }
     verify_external(events);
     Reader long_reader(events);
     const auto& annotations = long_reader.annotations();
     {
         ASSERT_EQ(annotations.size(), 3) << "long description and following TAL";
-        ASSERT_EQ(annotations[1].text, std::string(512, 'x')) << "long description and following TAL";
+        ASSERT_EQ(annotations[1].text, long_text) << "long description and following TAL";
         ASSERT_EQ(annotations[2].text, "next") << "long description and following TAL";
     }
 }
