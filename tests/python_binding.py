@@ -25,6 +25,16 @@ def rejects(call, *args, **kwargs):
 
 def check_file(path):
     reader = fastbdf.Reader(str(path))
+    header = reader.header
+    assert header.format == getattr(fastbdf.Format, path.stem)
+    assert header.start == datetime(2000, 1, 1)
+    assert header.subsecond_ns == 0
+    assert (header.record_duration_ns, header.record_count) == (500_000_000, 4)
+    assert not header.discontinuous
+    with path.open("rb") as stream:
+        stream.seek(8)
+        assert header.patient == stream.read(80).decode("ascii").strip()
+        assert header.recording == stream.read(80).decode("ascii").strip()
     signals = reader.signals
     assert isinstance(signals, list)
     assert [s.label for s in signals] == ["channel0", "channel1"]
@@ -138,12 +148,17 @@ def check_file(path):
         (0.5, 0.5, 500000000, 500000000),
         (1.75, 3, 1750000000, 3000000000),
     ]:
-        actual = reader.read_physical_window(
-            ["channel1"], start_s=start_s, stop_s=stop_s
-        )
-        np.testing.assert_array_equal(
-            actual[0], reader.read_physical_window([1], start_ns, stop_ns)[0]
-        )
+        expected = reader.read_physical_window([1], start_ns, stop_ns)[0]
+        for selection in ({"channels": [1]}, {"labels": ["channel1"]}):
+            for bounds in (
+                {"start_ns": start_ns, "stop_ns": stop_ns},
+                {"start_s": start_s, "stop_s": stop_s},
+            ):
+                actual = reader.read_physical_window(**selection, **bounds)
+                np.testing.assert_array_equal(actual[0], expected)
+                out = np.empty((1, len(expected)))
+                reader.read_physical_window_into(**selection, **bounds, out=out)
+                np.testing.assert_array_equal(out[0], expected)
     assert reader.read_physical_window([], start_s=0, stop_s=1) == []
     for start, stop in [
         (-1, 0),
@@ -153,6 +168,9 @@ def check_file(path):
         (0, 1e10),
     ]:
         rejects(reader.read_physical_window, ["channel0"], start_s=start, stop_s=stop)
+        rejects(reader.read_physical_window, [0], start_s=start, stop_s=stop)
+    rejects(reader.read_physical_window, ["channel0"], start_s=0, stop_ns=1)
+    rejects(reader.read_physical_window, [0], start_ns=0, stop_s=1)
     rejects(reader.read_physical_window, ["channel1"], 0, 1)
     with np.testing.assert_raises_regex(RuntimeError, "not found.*no-such-channel"):
         reader.read_physical_window(
@@ -235,6 +253,7 @@ def check_file(path):
     rejects(reader.sample_count, 0)
     rejects(reader.sample_rate, 0)
     rejects(getattr, reader, "signals")
+    rejects(getattr, reader, "header")
     rejects(getattr, reader, "annotations")
     rejects(reader.read_physical_into, 0, 0, np.empty(1))
     rejects(reader.read_physical_window, [0], 0, 1)
@@ -243,6 +262,9 @@ def check_file(path):
     del method
     del reader
     gc.collect()
+    assert [s.label for s in header.signals] == ["channel0", "channel1"]
+    with np.testing.assert_raises(AttributeError):
+        header.patient_name = "changed"
     assert [s.label for s in signals] == ["channel0", "channel1"]
     assert signals[0].digital_min == minimum
     assert annotations == (
@@ -270,6 +292,20 @@ def check_writer(path):
     start = datetime(2004, 3, 2, 12, 34, 56, 123456)
     info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.edf_plus, start=start)
     assert info.subsecond_ns == 123456000
+    info.subsecond_ns += 789
+    metadata = {
+        "patient_code": "P1",
+        "patient_name": "Test Patient",
+        "sex": "F",
+        "birthdate": "1980-07-15",
+        "patient_additional": "test patient info",
+        "admin_code": "session",
+        "technician": "Test Operator",
+        "equipment": "EEG",
+        "recording_additional": "test recording info",
+    }
+    for field, value in metadata.items():
+        setattr(info, field, value)
     matrix = np.array([[-100, 10], [15, 100]], dtype=np.int16)
     matrix.flags.writeable = False
     with fastbdf.Writer(path, info) as writer:
@@ -300,6 +336,9 @@ def check_writer(path):
         stream.seek(168)
         assert stream.read(16) == b"02.03.0412.34.56"
     with fastbdf.Reader(path) as reader:
+        header = reader.header
+        assert header.start == start and header.subsecond_ns == 123456789
+        assert all(getattr(header, field) == value for field, value in metadata.items())
         assert reader.annotations == [(0, 0, b"zero")]
         output = np.empty(8, dtype=np.int32)
         for channel, values in enumerate(matrix):

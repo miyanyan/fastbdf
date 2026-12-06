@@ -85,6 +85,27 @@ with fastbdf.Reader("python-example.bdf") as reader:
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
 ```
 
+**Writing physical values.** For a device with a ±100 µV range, supply floating-point samples in µV and set `physical_range` explicitly. The default range is `(-1, 1)`. Values outside the range saturate at its endpoints. This example checks the round trip to within one EDF digital step.
+
+```python
+import fastbdf
+import numpy as np
+
+samples_uv = np.array([-50.0, -12.5, 0.0, 37.5], dtype=np.float64)
+signal = fastbdf.Signal("EEG", 4, unit="uV", physical_range=(-100, 100))
+info = fastbdf.RecordingInfo([signal], format=fastbdf.Format.edf_plus)
+with fastbdf.Writer("physical.edf", info) as writer:
+    writer.write_record(samples_uv)
+
+with fastbdf.Reader("physical.edf") as reader:
+    (result_uv,) = reader.read_physical_window([0], start_s=0, stop_s=1)
+    np.testing.assert_allclose(result_uv, samples_uv, rtol=0, atol=200 / 65535)
+```
+
+Both `read_physical_window` and `read_physical_window_into` accept channel indices (`channels=[0]`) or unique names (`labels=["EEG"]`). With either selection, use `start_s` and `stop_s` for seconds rounded to the nearest nanosecond, or `start_ns` and `stop_ns` for integer nanoseconds. The start is inclusive and the stop is exclusive. Positional time bounds with channel indices still use nanoseconds.
+
+`header = reader.header` takes a read-only snapshot that remains available after closing the reader. `header.start` is a naive local `datetime` truncated to microseconds. `header.subsecond_ns` preserves the full fractional second in nanoseconds. Inspect `format`, `record_duration_ns`, `record_count` and `discontinuous` for the recording layout. `patient` and `recording` contain the original identification text. Plus files also expose structured fields such as `patient_name` and `technician`.
+
 `Writer` creates or overwrites the given path. A successful `with` block calls `finish()` to write the record count and events. If the block raises an exception, the file is closed and may be incomplete. Pass `write_record` a flat array in channel order or, when every channel has the same sample count per record, a `(channels, samples_per_channel)` matrix. Inputs must be aligned and C-contiguous. Use `int16` or `int32` for digital codes and `float32` or `float64` for physical values in the file’s units. To write channel by channel, call `write_samples(samples)` in file order with one channel’s full record of samples each time.
 
 `read_digital_into` and `read_physical_into` fill writable, aligned, contiguous `int32` or `float64` arrays. For equal-length channels, `read_physical_window_into` fills a channels × samples matrix. A mixed-rate window returns one array per channel, in request order. Select by index if a label occurs more than once.
