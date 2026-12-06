@@ -85,6 +85,27 @@ with fastbdf.Reader("python-example.bdf") as reader:
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
 ```
 
+**写入浮点物理值。** 假设设备量程为 ±100 µV，传入的浮点数组也以 µV 为单位。请显式设置 `physical_range`，默认范围为 `(-1, 1)`，范围外的值会被截到端点。下面按一个 EDF 数字码对应的物理步长校验回读值。
+
+```python
+import fastbdf
+import numpy as np
+
+samples_uv = np.array([-50.0, -12.5, 0.0, 37.5], dtype=np.float64)
+signal = fastbdf.Signal("EEG", 4, unit="uV", physical_range=(-100, 100))
+info = fastbdf.RecordingInfo([signal], format=fastbdf.Format.edf_plus)
+with fastbdf.Writer("physical.edf", info) as writer:
+    writer.write_record(samples_uv)
+
+with fastbdf.Reader("physical.edf") as reader:
+    (result_uv,) = reader.read_physical_window([0], start_s=0, stop_s=1)
+    np.testing.assert_allclose(result_uv, samples_uv, rtol=0, atol=200 / 65535)
+```
+
+`read_physical_window` 和 `read_physical_window_into` 均可按索引（`channels=[0]`）或唯一名称（`labels=["EEG"]`）选择通道。两种选择都接受 `start_s`、`stop_s`（秒，四舍五入到纳秒）或 `start_ns`、`stop_ns`（整数纳秒），起点包含、终点排除。原有的索引位置参数仍以纳秒计。
+
+`header = reader.header` 返回只读文件头快照，关闭 Reader 后仍可使用。`header.start` 是无时区的本地 `datetime`，精确到微秒，`header.subsecond_ns` 保留起始时刻完整的秒内纳秒数。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
+
 `Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `finish()` 写回记录数和事件。若代码块抛出异常，文件会关闭，可能只包含部分数据。`write_record` 接受按通道依次拼接的一维数组；各通道每条记录的样本数相同时，也可传入形状为 `(通道数, 每通道样本数)` 的二维数组。输入须按 C 顺序连续且对齐。`int16`、`int32` 表示数字码，`float32`、`float64` 表示文件单位下的物理值。逐通道写入可按文件顺序调用 `write_samples(samples)`，每次提交该通道在当前记录中的全部样本。
 
 `read_digital_into` 和 `read_physical_into` 将结果写入可写、对齐且连续的 `int32` 或 `float64` 数组。等长通道可以用 `read_physical_window_into` 填充「通道 × 样本」矩阵；混合采样率窗口返回按请求顺序排列的一维数组。名称须唯一，重名时按索引读取。

@@ -1,9 +1,11 @@
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
@@ -26,13 +28,45 @@ namespace
 template<class T>
 using Array = nb::ndarray<nb::numpy, T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 
-std::int64_t nanoseconds_from_seconds(double seconds)
+using Matrix = nb::ndarray<nb::numpy, double, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+
+std::chrono::nanoseconds nanoseconds_from_seconds(double seconds)
 {
     const auto rounded = std::round(static_cast<long double>(seconds) * 1'000'000'000);
     if (!(seconds >= 0 && rounded < 0x1p63L))
         throw nb::value_error("Time in seconds must be finite, nonnegative and fit in signed 64-bit nanoseconds");
-    return static_cast<std::int64_t>(rounded);
+    return std::chrono::nanoseconds{static_cast<std::int64_t>(rounded)};
 }
+
+TimeRange window_range(double start_s, double stop_s)
+{
+    if (stop_s < start_s) throw nb::value_error("stop_s must be at or after start_s");
+    return {nanoseconds_from_seconds(start_s), nanoseconds_from_seconds(stop_s)};
+}
+
+TimeRange window_range(std::int64_t start_ns, std::int64_t stop_ns)
+{
+    if (start_ns < 0 || stop_ns < start_ns) throw Error("Invalid time range");
+    return {std::chrono::nanoseconds{start_ns}, std::chrono::nanoseconds{stop_ns}};
+}
+
+struct RecordingHeader : RecordingInfo
+{
+    std::uint64_t record_count;
+    bool discontinuous;
+
+    nb::object start_datetime() const
+    {
+        using namespace std::chrono;
+        const auto day = floor<days>(start);
+        const year_month_day date{day};
+        const hh_mm_ss time{start - day};
+        return nb::module_::import_("datetime")
+            .attr("datetime")(int(date.year()), unsigned(date.month()), unsigned(date.day()), time.hours().count(),
+                              time.minutes().count(), time.seconds().count(),
+                              duration_cast<microseconds>(subsecond).count());
+    }
+};
 
 class PythonReader
 {
@@ -64,8 +98,7 @@ public:
         return reader->read_at(channel, start, buffer);
     }
 
-    void window_into(const std::vector<size_t>& channels, int64_t start_ns, int64_t stop_ns,
-                     nb::ndarray<nb::numpy, double, nb::ndim<2>, nb::c_contig, nb::device::cpu> out) const
+    void window_into(const std::vector<size_t>& channels, TimeRange range, Matrix out) const
     {
         auto reader = get();
         if (channels.size() != out.shape(0)) throw nb::value_error("Expected one output row per channel");
@@ -76,28 +109,24 @@ public:
         for (size_t i = 0; i < channels.size(); ++i)
             rows.emplace_back(out.shape(1) ? out.data() + i * out.shape(1) : out.data(), out.shape(1));
         nb::gil_scoped_release release;
-        reader->read_physical_into(channels, {std::chrono::nanoseconds{start_ns}, std::chrono::nanoseconds{stop_ns}},
-                                   rows);
+        reader->read_physical_into(channels, range, rows);
     }
 
-    nb::list named_window(const std::vector<std::string>& labels, double start_s, double stop_s) const
+    const std::vector<size_t>& channel_ids(const std::vector<size_t>& ids) const { return ids; }
+
+    std::vector<size_t> channel_ids(const std::vector<std::string>& labels) const
     {
-        const auto start_ns = nanoseconds_from_seconds(start_s);
-        const auto stop_ns = nanoseconds_from_seconds(stop_s);
-        if (stop_s < start_s) throw nb::value_error("stop_s must be at or after start_s");
         auto reader = get();
         std::vector<size_t> channels;
         channels.reserve(labels.size());
         for (const auto& label : labels)
             channels.push_back(reader->select_unique(label));
-        return window(channels, start_ns, stop_ns);
+        return channels;
     }
 
-    nb::list window(const std::vector<size_t>& channels, int64_t start_ns, int64_t stop_ns) const
+    nb::list window(const std::vector<size_t>& channels, TimeRange range) const
     {
         auto reader = get();
-        const TimeRange range{std::chrono::nanoseconds{start_ns}, std::chrono::nanoseconds{stop_ns}};
-        if (start_ns < 0 || stop_ns < start_ns) throw Error("Invalid time range");
         std::vector<std::unique_ptr<double[]>> storage;
         std::vector<std::span<double>> rows;
         rows.reserve(channels.size());
@@ -125,6 +154,28 @@ public:
         return result;
     }
 };
+
+template<class Channel, class Time, class... KeywordOnly>
+void bind_windows(nb::class_<PythonReader>& cls, nb::arg selection, nb::arg start, nb::arg stop, KeywordOnly... kw)
+{
+    using Channels = std::vector<Channel>;
+    cls.def(
+           "read_physical_window",
+           [](const PythonReader& self, const Channels& channels, Time begin, Time end) {
+               return self.window(self.channel_ids(channels), window_range(begin, end));
+           },
+           selection, kw..., start, stop,
+           "Read [start, stop) in file units. Return one array per selected channel in request order. "
+           "Second-based bounds are rounded to the nearest nanosecond.")
+        .def(
+            "read_physical_window_into",
+            [](const PythonReader& self, const Channels& channels, Time begin, Time end, Matrix out) {
+                self.window_into(self.channel_ids(channels), window_range(begin, end), out);
+            },
+            selection, kw..., start, stop, "out"_a.noconvert(),
+            "Fill a writable C-contiguous float64 matrix in request order. Each selected channel must have "
+            "out.shape[1] native samples in [start, stop).");
+}
 } // namespace
 
 NB_MODULE(fastbdf, m)
@@ -165,9 +216,30 @@ NB_MODULE(fastbdf, m)
             return std::nullopt;
         });
     bind_writer(m);
-    nb::class_<PythonReader>(m, "Reader")
-        .def(nb::init<const std::filesystem::path&, AnnotationMode>(), "path"_a,
-             "annotation_mode"_a = AnnotationMode::all)
+    nb::class_<RecordingHeader>(m, "RecordingHeader")
+        .def_ro("format", &RecordingHeader::format)
+        .def_prop_ro("start", &RecordingHeader::start_datetime, "Local wall-clock datetime, truncated to microseconds.")
+        .def_prop_ro(
+            "subsecond_ns", [](const RecordingHeader& h) { return h.subsecond.count(); },
+            "Full fractional part of the start time, in nanoseconds.")
+        .def_prop_ro("record_duration_ns", [](const RecordingHeader& h) { return h.record_duration.count(); })
+        .def_ro("record_count", &RecordingHeader::record_count)
+        .def_ro("discontinuous", &RecordingHeader::discontinuous)
+        .def_ro("patient", &RecordingHeader::patient)
+        .def_ro("recording", &RecordingHeader::recording)
+        .def_ro("patient_code", &RecordingHeader::patient_code)
+        .def_ro("patient_name", &RecordingHeader::patient_name)
+        .def_ro("sex", &RecordingHeader::sex)
+        .def_ro("birthdate", &RecordingHeader::birthdate)
+        .def_ro("patient_additional", &RecordingHeader::patient_additional)
+        .def_ro("admin_code", &RecordingHeader::admin_code)
+        .def_ro("technician", &RecordingHeader::technician)
+        .def_ro("equipment", &RecordingHeader::equipment)
+        .def_ro("recording_additional", &RecordingHeader::recording_additional)
+        .def_prop_ro("signals", [](const RecordingHeader& h) { return h.signals; });
+    nb::class_<PythonReader> cls(m, "Reader");
+    cls.def(nb::init<const std::filesystem::path&, AnnotationMode>(), "path"_a,
+            "annotation_mode"_a = AnnotationMode::all)
         .def("close", &PythonReader::close)
         .def(
             "__enter__",
@@ -177,6 +249,13 @@ NB_MODULE(fastbdf, m)
             },
             nb::rv_policy::reference)
         .def("__exit__", [](PythonReader& self, nb::args) { self.close(); })
+        .def_prop_ro(
+            "header",
+            [](const PythonReader& self) {
+                auto reader = self.get();
+                return RecordingHeader{reader->header(), reader->record_count(), reader->discontinuous()};
+            },
+            "Read-only snapshot of the file header, available after the reader closes.")
         .def_prop_ro(
             "signals", [](const PythonReader& self) { return self.get()->signals(); },
             "Waveform channels in file order. Use enumerate(reader.signals) to get (channel_id, signal) pairs. "
@@ -201,21 +280,9 @@ NB_MODULE(fastbdf, m)
             "sample_count", [](const PythonReader& self, size_t channel) { return self.get()->sample_count(channel); },
             "channel"_a)
         .def("read_physical_into", &PythonReader::read_into<double>, "channel"_a, "start"_a, "out"_a.noconvert())
-        .def("read_digital_into", &PythonReader::read_into<std::int32_t>, "channel"_a, "start"_a, "out"_a.noconvert())
-        .def("read_physical_window_into", &PythonReader::window_into, "channels"_a, "start_ns"_a, "stop_ns"_a,
-             "out"_a.noconvert(),
-             "Fill a writable C-contiguous float64 matrix. Each selected channel "
-             "must have exactly out.shape[1] native samples in the window. Rows follow the requested channel order. "
-             "When reading a few channels across several records, requesting physically adjacent channels "
-             "in reader.signals order can reduce I/O calls.")
-        .def("read_physical_window", &PythonReader::window, "channels"_a, "start_ns"_a, "stop_ns"_a,
-             "Return one NumPy array per channel, in file units, for "
-             "[start_ns, stop_ns). Times are integer nanoseconds. Arrays follow the requested channel order. "
-             "When reading a few channels across several records, requesting physically adjacent channels "
-             "in reader.signals order can reduce I/O calls.")
-        .def("read_physical_window", &PythonReader::named_window, "labels"_a, nb::kw_only(), "start_s"_a, "stop_s"_a,
-             "Read uniquely named channels in order on their native sample grids. "
-             "Times in seconds are rounded to the nearest nanosecond. The stop time is exclusive. "
-             "When reading a few channels across several records, passing physically adjacent channels' labels "
-             "in reader.signals order can reduce I/O calls.");
+        .def("read_digital_into", &PythonReader::read_into<std::int32_t>, "channel"_a, "start"_a, "out"_a.noconvert());
+    bind_windows<size_t, std::int64_t>(cls, "channels"_a, "start_ns"_a, "stop_ns"_a);
+    bind_windows<std::string, std::int64_t>(cls, "labels"_a, "start_ns"_a, "stop_ns"_a, nb::kw_only());
+    bind_windows<size_t, double>(cls, "channels"_a, "start_s"_a, "stop_s"_a, nb::kw_only());
+    bind_windows<std::string, double>(cls, "labels"_a, "start_s"_a, "stop_s"_a, nb::kw_only());
 }
