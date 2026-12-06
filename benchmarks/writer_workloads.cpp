@@ -44,6 +44,7 @@ struct Workload
 
 constexpr Workload workloads[]{
     {.name = "edf-digital", .format = Format::edf},
+    {.name = "edf-physical", .format = Format::edf, .input = Input::physical},
     {.name = "bdf-digital", .format = Format::bdf},
     {.name = "bdf-packed", .format = Format::bdf, .input = Input::packed},
     {.name = "bdf-physical", .format = Format::bdf, .input = Input::physical},

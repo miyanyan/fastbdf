@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -377,6 +378,23 @@ TEST_F(NativeTest, RejectsDigitalRangeOutsideFinalFormat)
     info.add_signal({.label = "wide", .digital_range = DigitalRange{-8388608, 8388607}});
     info.format = Format::edf;
     EXPECT_THROW(Writer::create(temp.path() / "range.edf", info), Error);
+}
+
+TEST_F(NativeTest, PreservesTruncationAtNonBinaryGainBoundary)
+{
+    const auto path = temp.path() / "boundary.edf";
+    RecordingInfo info{.format = Format::edf};
+    info.add_signal({.label = "EEG", .physical_range = {-250, 250}, .samples_per_record = 3});
+    auto writer = Writer::create(path, info);
+    // At this input, division yields code 1 but multiplying by the reciprocal yields 0.
+    constexpr double boundary = 1.5 * (500.0 / 65535.0);
+    writer.write_record(std::array{std::nextafter(boundary, 0.0), boundary, std::nextafter(boundary, 1.0)});
+    writer.finish();
+
+    Reader reader(path);
+    std::array<std::int32_t, 3> digital{};
+    ASSERT_EQ(reader.read_at(0, 0, digital), digital.size());
+    EXPECT_EQ(digital, (std::array<std::int32_t, 3>{0, 1, 1}));
 }
 
 TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
