@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -25,11 +27,43 @@ using namespace fastbdf;
 
 namespace
 {
-RecordingInfo recording_info(std::vector<SignalSpec> signals, Format format, std::int64_t duration_ns, nb::object start)
+struct RateSignal : SignalSpec
+{
+    double sample_rate_hz;
+
+    SignalSpec resolve(std::chrono::nanoseconds duration) const
+    {
+        const double samples = sample_rate_hz * std::chrono::duration<double>(duration).count();
+        const double count = std::round(samples);
+        // Allow binary floating-point error for decimal rates, e.g. 0.07 Hz over 100 seconds.
+        const double tolerance = 4 * std::numeric_limits<double>::epsilon() * count;
+        if (!(count >= 1 && count <= (std::numeric_limits<std::uint32_t>::max)() &&
+              std::abs(samples - count) <= tolerance)) {
+            const auto message = "sample_rate_hz for '" + label +
+                                 "' must give a positive whole number of samples "
+                                 "per record; choose a compatible record_duration_ns";
+            throw nb::value_error(message.c_str());
+        }
+        SignalSpec signal = *this;
+        signal.samples_per_record = static_cast<std::uint32_t>(count);
+        return signal;
+    }
+};
+
+using SignalInput = std::variant<RateSignal, SignalSpec>;
+
+RecordingInfo recording_info(std::vector<SignalInput> signals, Format format, std::int64_t duration_ns,
+                             nb::object start)
 {
     using namespace std::chrono;
-    RecordingInfo info{
-        .format = format, .start = {}, .record_duration = nanoseconds{duration_ns}, .signals = std::move(signals)};
+    RecordingInfo info{.format = format, .start = {}, .record_duration = nanoseconds{duration_ns}};
+    info.signals.reserve(signals.size());
+    for (auto& input : signals) {
+        if (auto rate = std::get_if<RateSignal>(&input))
+            info.signals.push_back(rate->resolve(info.record_duration));
+        else
+            info.signals.push_back(std::move(std::get<SignalSpec>(input)));
+    }
     if (start.is_none()) {
         info.start = detail::local_now();
     }
@@ -133,10 +167,29 @@ void bind_sample_writes(nb::class_<PythonWriter>& cls)
 using Packed = Input<std::uint8_t, nb::ndim<1>>;
 using SignalArray = std::variant<Input<std::int16_t, nb::ndim<1>>, Input<std::int32_t, nb::ndim<1>>,
                                  Input<float, nb::ndim<1>>, Input<double, nb::ndim<1>>>;
+
+std::chrono::nanoseconds event_time(double seconds)
+{
+    const auto ns = std::round(static_cast<long double>(seconds) * 1'000'000'000);
+    if (!(ns >= -0x1p63L && ns < 0x1p63L))
+        throw nb::value_error("Event time must be finite and fit in signed 64-bit nanoseconds");
+    return std::chrono::nanoseconds{static_cast<std::int64_t>(ns)};
+}
 } // namespace
+
+nb::object make_rate_signal(SignalSpec signal, double hz)
+{
+    if (!(std::isfinite)(hz) || hz <= 0) throw nb::value_error("sample_rate_hz must be finite and positive");
+    return nb::cast(RateSignal{std::move(signal), hz});
+}
 
 void bind_writer(nb::module_& m)
 {
+    nb::class_<RateSignal, SignalSpec>(m, "_RateSignal")
+        .def_ro("sample_rate_hz", &RateSignal::sample_rate_hz)
+        .def_prop_ro(
+            "samples_per_record", [](const RateSignal&) { return nb::none(); },
+            "Resolved when RecordingInfo supplies the record duration.");
     nb::enum_<Format>(m, "Format")
         .value("edf", Format::edf)
         .value("bdf", Format::bdf)
@@ -225,7 +278,21 @@ void bind_writer(nb::module_& m)
                 self.get().add_annotation(std::move(event));
             },
             "onset_ns"_a, "text"_a, nb::kw_only(), "duration_ns"_a = nb::none(),
-            "Add a Plus event. Times are nanoseconds relative to the recording start; str is encoded as UTF-8.");
+            "Add a Plus event. Times are nanoseconds relative to the recording start; str is encoded as UTF-8.")
+        .def(
+            "add_event",
+            [](PythonWriter& self, double onset_s, nb::str text, std::optional<double> duration_s) {
+                Annotation event{.onset = event_time(onset_s), .text = nb::cast<std::string>(text)};
+                if (!std::ranges::all_of(event.text, detail::valid_annotation_byte))
+                    throw nb::value_error("Event text contains a control character forbidden in EDF+ annotations");
+                if (duration_s) {
+                    if (*duration_s < 0) throw nb::value_error("duration_s must be nonnegative");
+                    event.duration = event_time(*duration_s);
+                }
+                self.get().add_annotation(std::move(event));
+            },
+            "onset_s"_a, "text"_a, nb::kw_only(), "duration_s"_a = nb::none(),
+            "Add a UTF-8 Plus event in seconds relative to recording start, rounded to the nearest nanosecond.");
     bind_sample_writes<std::int16_t>(cls);
     bind_sample_writes<std::int32_t>(cls);
     bind_sample_writes<float>(cls);
