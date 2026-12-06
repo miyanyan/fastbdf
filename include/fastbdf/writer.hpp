@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include <fastbdf/detail/sample_codec.hpp>
@@ -79,6 +81,49 @@ public:
         emit_record(record_buffer_.data());
     }
 
+    using SignalSamples = std::variant<std::span<const std::int16_t>, std::span<const std::int32_t>,
+                                       std::span<const float>, std::span<const double>>;
+
+    // Each channel contributes the same number of whole records on its native sample grid.
+    void write_signals(std::span<const SignalSamples> channels)
+    {
+        ensure_open();
+        if (next_signal_) throw Error("cannot write signals during a partially written record");
+        if (channels.size() != info_.signals.size()) throw Error("expected one sample array per waveform channel");
+
+        std::size_t records = 0;
+        for (std::size_t i = 0; i < channels.size(); ++i) {
+            const auto size = std::visit([](auto values) { return values.size(); }, channels[i]);
+            const auto per_record = info_.signals[i].samples_per_record;
+            if (size % per_record)
+                throw Error("channel " + std::to_string(i) + " has " + std::to_string(size) +
+                            " samples; expected a multiple of " + std::to_string(per_record));
+            const auto count = size / per_record;
+            if (i && count != records)
+                throw Error("channel " + std::to_string(i) + " has " + std::to_string(count) + " records; expected " +
+                            std::to_string(records));
+            records = count;
+        }
+        check_record_batch_size(records);
+        for (const auto& channel : channels) {
+            std::visit(
+                [](auto values) {
+                    using T = typename decltype(values)::value_type;
+                    if constexpr (PhysicalSample<T>) {
+                        if (!std::ranges::all_of(values, [](T x) { return (std::isfinite)(x); }))
+                            throw Error("non-finite physical sample");
+                    }
+                },
+                channel);
+        }
+        for (std::size_t record = 0; record < records; ++record) {
+            for (std::size_t i = 0; i < channels.size(); ++i) {
+                const auto n = info_.signals[i].samples_per_record;
+                std::visit([&](auto values) { write_channel(i, values.subspan(record * n, n)); }, channels[i]);
+            }
+        }
+    }
+
     void write_packed_record(std::span<const std::byte> bytes)
     {
         ensure_open();
@@ -96,8 +141,7 @@ public:
         if (!layout_.data_bytes || bytes.size() % layout_.data_bytes)
             throw Error("expected complete packed waveform records");
         const auto count = bytes.size() / layout_.data_bytes;
-        check_record_count(count);
-        if (layout_.plus && count > 1) detail::record_onset(info_, records_ + count - 1);
+        check_record_batch_size(count);
 
         // Classic records already have the on-disk layout. Plus records need
         // space for the timekeeping and annotation channels during this call.
@@ -249,6 +293,12 @@ private:
     {
         if (additional > detail::max_decimal_count(detail::fixed_header::record_count) - records_)
             throw Error("EDF record count exceeds eight digits");
+    }
+
+    void check_record_batch_size(std::size_t count) const
+    {
+        check_record_count(count);
+        if (layout_.plus && count) detail::record_onset(info_, records_ + count - 1);
     }
 
     void write_bytes(const char* data, std::size_t size) { output_.write(data, static_cast<std::streamsize>(size)); }

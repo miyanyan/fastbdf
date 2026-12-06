@@ -65,7 +65,7 @@ int main()
 
 ## Python / NumPy
 
-Run `python -m pip install .` from the source directory with Python 3.10+ and a C++20 compiler. This example writes a mixed-rate record and reads back its samples and event. Physical values use the units in the file header, and annotation times are in nanoseconds.
+Run `python -m pip install .` from the source directory with Python 3.10+ and a C++20 compiler. This example writes two complete channel arrays at different sampling rates and reads back samples and an event. Physical values use the units in the file header, and annotation times are in nanoseconds.
 
 ```python
 import fastbdf
@@ -73,8 +73,10 @@ import numpy as np
 
 signals = [fastbdf.Signal("Fp1", 4, unit="uV"), fastbdf.Signal("Temp", 1, unit="C")]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
+fp1_codes = np.array([-200, 0, 200, 400, 300, 100, 0, -100], dtype=np.int32)
+temp_codes = np.array([20, 21], dtype=np.int16)
 with fastbdf.Writer("python-example.bdf", info) as writer:
-    writer.write_record(np.array([-200, 0, 200, 400, 20], dtype=np.int32))
+    writer.write_signals([fp1_codes, temp_codes])
     writer.add_annotation(250_000_000, "stimulus")
 
 with fastbdf.Reader("python-example.bdf") as reader:
@@ -84,6 +86,8 @@ with fastbdf.Reader("python-example.bdf") as reader:
     assert (len(fp1), len(temp), n) == (4, 1, 4)
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
 ```
+
+`write_signals([fp1_codes, temp_codes])` takes one aligned, C-contiguous 1-D NumPy array per channel in file order. Each record here takes four Fp1 samples and one Temp sample, so arrays of length eight and two supply two records. Each channel can use `int16` or `int32` digital codes, or `float32` or `float64` physical values. It checks every channel before writing. A partial record or unequal record counts raise an error before any record in the batch is written. Call it again at a record boundary to append more data.
 
 **Writing physical values.** For a device with a ±100 µV range, supply floating-point samples in µV and set `physical_range` explicitly. The default range is `(-1, 1)`. Values outside the range saturate at its endpoints. This example checks the round trip to within one EDF digital step.
 
