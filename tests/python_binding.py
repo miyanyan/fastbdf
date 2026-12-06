@@ -528,6 +528,87 @@ def check_long_annotation(path, file_format):
         writer.add_annotation(0, text + "!")
 
 
+def check_rates_and_events(path, file_format):
+    rate = fastbdf.Signal(
+        "EEG", sample_rate_hz=2.5, unit="uV", physical_range=(-80, 80)
+    )
+    counted = fastbdf.Signal("Temp", samples_per_record=2)
+    assert isinstance(rate, fastbdf.Signal)
+    assert rate.sample_rate_hz == 2.5 and rate.samples_per_record is None
+    assert counted.samples_per_record == 2
+    for duration, expected_samples in ((2, 5), (4, 10)):
+        info = fastbdf.RecordingInfo(
+            [rate, counted],
+            format=file_format,
+            record_duration_ns=duration * NS_PER_SECOND,
+        )
+        text = "刺激开始" * 6
+        with fastbdf.Writer(path, info) as writer:
+            writer.write_record(np.arange(expected_samples + 2, dtype=np.int32))
+            for invalid in (float("inf"), float("-inf"), float("nan"), 1e10, -1e10):
+                rejects(writer.add_event, invalid, "bad onset")
+                rejects(writer.add_event, 0, "bad duration", duration_s=invalid)
+            rejects(writer.add_event, 0, "bad duration", duration_s=-0.1e-9)
+            rejects(writer.add_event, 0, b"bytes")
+            rejects(writer.add_event, 0, "invalid\x00text")
+            writer.add_event(-0.125, text, duration_s=0.25)
+            writer.add_event(onset_s=0.6e-9, text="instant", duration_s=0)
+            writer.add_annotation(500_000_000, b"legacy")
+        with fastbdf.Reader(path, fastbdf.AnnotationMode.lazy) as reader:
+            sig = reader.signals[0]
+            assert (
+                sig.samples_per_record,
+                sig.unit,
+                sig.physical_min,
+                sig.physical_max,
+            ) == (expected_samples, "uV", -80, 80)
+            assert (
+                reader.sample_rate(0) == 2.5 and reader.sample_rate(1) == 2 / duration
+            )
+            assert reader.annotations == [
+                (-125_000_000, 250_000_000, text.encode()),
+                (1, 0, b"instant"),
+                (500_000_000, None, b"legacy"),
+            ]
+            events = reader.events
+        assert isinstance(events[0], fastbdf.Event)
+        assert (events[0].onset_s, events[0].duration_s, events[0].text) == (
+            -0.125,
+            0.25,
+            text,
+        )
+        assert events[1:] == [(1e-9, 0.0, "instant"), (0.5, None, "legacy")]
+        rejects(getattr, reader, "events")
+    for hz in (0, -1, float("nan"), float("inf")):
+        rejects(fastbdf.Signal, "bad", sample_rate_hz=hz)
+    rejects(fastbdf.Signal, "missing")
+    rejects(fastbdf.Signal, "both", 2, sample_rate_hz=2)
+    for duration_ns in (0, -NS_PER_SECOND, NS_PER_SECOND):
+        rejects(
+            fastbdf.RecordingInfo,
+            [rate],
+            format=file_format,
+            record_duration_ns=duration_ns,
+        )
+    rejects(
+        fastbdf.RecordingInfo,
+        [fastbdf.Signal("huge", sample_rate_hz=1e80)],
+        format=file_format,
+    )
+    decimal = fastbdf.Signal("slow", sample_rate_hz=0.07)
+    info = fastbdf.RecordingInfo(
+        [decimal], format=file_format, record_duration_ns=100 * NS_PER_SECOND
+    )
+    with fastbdf.Writer(path, info) as writer:
+        writer.write_record(np.zeros(7, dtype=np.int32))
+        writer.add_annotation(0, b"\xff")
+    with fastbdf.Reader(path) as reader:
+        assert reader.signals[0].samples_per_record == 7
+        with np.testing.assert_raises(UnicodeDecodeError):
+            _ = reader.events
+        assert reader.annotations == [(0, None, b"\xff")]
+
+
 def main():
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="fastbdf-python-") as directory:
@@ -545,6 +626,7 @@ def main():
             ("bdf", fastbdf.Format.bdf_plus),
         ):
             check_long_annotation(Path(directory) / f"long.{suffix}", file_format)
+            check_rates_and_events(Path(directory) / f"rates.{suffix}", file_format)
         subprocess.run([str(executable), "generate", directory], check=True)
         for stem in ["edf", "bdf", "edf_plus", "bdf_plus"]:
             suffix = ".bdf" if stem.startswith("bdf") else ".edf"

@@ -120,6 +120,31 @@ with fastbdf.Reader("physical.edf") as reader:
 
 用 `enumerate(reader.signals)` 可以按文件顺序查看波形通道的 ID 和属性。跨多条记录读取少数通道时，按 ID 升序请求物理相邻的通道，可以减少 I/O 调用。返回的行始终按传入顺序排列。
 
+### 按 Hz 建通道，用秒和字符串读写事件
+
+当采样率已知时，可用关键字 `sample_rate_hz` 替代每记录样本数。这里每条记录长 0.5 秒，EEG 每条有 128 个样本，温度每条有 1 个。
+
+```python
+import fastbdf
+import numpy as np
+
+signals = [
+    fastbdf.Signal("EEG", sample_rate_hz=256, unit="uV"),
+    fastbdf.Signal("Temp", sample_rate_hz=2, unit="C"),
+]
+info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.edf_plus, record_duration_ns=500_000_000)
+with fastbdf.Writer("events.edf", info) as writer:
+    writer.write_samples(np.zeros(128, dtype=np.int32))
+    writer.write_samples(np.array([20], dtype=np.int16))
+    writer.add_event(0.125, "刺激开始", duration_s=0.25)
+
+with fastbdf.Reader("events.edf") as reader:
+    event, = reader.events
+    assert (event.onset_s, event.duration_s, event.text) == (0.125, 0.25, "刺激开始")
+```
+
+`RecordingInfo` 用实际记录时长换算样本数，各通道结果须为正整数。比如 2.5 Hz 可以配 2 秒记录，每条恰好 5 点。`add_event()` 接受相对录制起点的秒数，写入时取最近的纳秒；省略 `duration_s` 表示时长未知，`duration_s=0` 表示零时长。`reader.events` 严格按 UTF-8 解码，遇到无效字节会抛出 `UnicodeDecodeError`。需要原始字节或精确整数纳秒时，使用原有的 `reader.annotations` 和 `writer.add_annotation()`。
+
 ## 格式和边界
 
 | 场景 | 行为 |

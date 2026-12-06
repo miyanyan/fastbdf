@@ -120,6 +120,31 @@ Both `read_physical_window` and `read_physical_window_into` accept channel indic
 
 Use `enumerate(reader.signals)` to see waveform channel IDs and properties in file order. When reading a few channels across several records, requesting physically adjacent channels in ascending ID order can reduce I/O calls. Output rows always follow the requested order.
 
+### Specify rates in Hz and events in seconds
+
+Use the keyword `sample_rate_hz` when you know the sampling frequency. Each half-second record here contains 128 EEG samples and one temperature sample.
+
+```python
+import fastbdf
+import numpy as np
+
+signals = [
+    fastbdf.Signal("EEG", sample_rate_hz=256, unit="uV"),
+    fastbdf.Signal("Temp", sample_rate_hz=2, unit="C"),
+]
+info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.edf_plus, record_duration_ns=500_000_000)
+with fastbdf.Writer("events.edf", info) as writer:
+    writer.write_samples(np.zeros(128, dtype=np.int32))
+    writer.write_samples(np.array([20], dtype=np.int16))
+    writer.add_event(0.125, "刺激开始", duration_s=0.25)
+
+with fastbdf.Reader("events.edf") as reader:
+    event, = reader.events
+    assert (event.onset_s, event.duration_s, event.text) == (0.125, 0.25, "刺激开始")
+```
+
+`RecordingInfo` resolves Hz against its record duration. Each channel must yield a positive whole sample count. For example, 2.5 Hz works with two-second records of five samples. `add_event()` takes seconds relative to the recording start and rounds to the nearest nanosecond. Omit `duration_s` for an unknown duration or pass zero for an explicit zero duration. `reader.events` decodes UTF-8 strictly and raises `UnicodeDecodeError` on invalid bytes. Use the existing `reader.annotations` and `writer.add_annotation()` for raw bytes or exact integer nanoseconds.
+
 ## Formats and limits
 
 | Case | Behavior |

@@ -26,6 +26,7 @@ using namespace nb::literals;
 using namespace fastbdf;
 
 void bind_writer(nb::module_& m);
+nb::object make_rate_signal(SignalSpec signal, double hz);
 
 namespace
 {
@@ -245,21 +246,26 @@ NB_MODULE(fastbdf, m)
         .value("all", AnnotationMode::all)
         .value("until_recording_ends", AnnotationMode::until_recording_ends);
     nb::class_<SignalSpec>(m, "Signal")
-        .def(nb::new_([](std::string label, std::uint32_t samples_per_record, std::string unit,
+        .def(nb::new_([](std::string label, std::optional<std::uint32_t> samples_per_record,
+                         std::optional<double> sample_rate_hz, std::string unit,
                          std::pair<double, double> physical_range,
                          std::optional<std::pair<std::int32_t, std::int32_t>> digital_range, std::string transducer,
                          std::string prefilter) {
+                 if (samples_per_record.has_value() == sample_rate_hz.has_value())
+                     throw nb::value_error("Specify exactly one of samples_per_record and sample_rate_hz");
                  SignalSpec signal{.label = std::move(label),
                                    .unit = std::move(unit),
                                    .transducer = std::move(transducer),
                                    .prefilter = std::move(prefilter),
                                    .physical_range = {physical_range.first, physical_range.second},
-                                   .samples_per_record = samples_per_record};
+                                   .samples_per_record = samples_per_record.value_or(0)};
                  if (digital_range) signal.digital_range = DigitalRange{digital_range->first, digital_range->second};
-                 return signal;
+                 if (sample_rate_hz) return make_rate_signal(std::move(signal), *sample_rate_hz);
+                 return nb::cast(std::move(signal));
              }),
-             "label"_a, "samples_per_record"_a, nb::kw_only(), "unit"_a = "", "physical_range"_a = std::pair{-1., 1.},
-             "digital_range"_a = nb::none(), "transducer"_a = "", "prefilter"_a = "")
+             "label"_a, "samples_per_record"_a = nb::none(), nb::kw_only(), "sample_rate_hz"_a = nb::none(),
+             "unit"_a = "", "physical_range"_a = std::pair{-1., 1.}, "digital_range"_a = nb::none(),
+             "transducer"_a = "", "prefilter"_a = "")
         .def_ro("label", &SignalSpec::label)
         .def_ro("unit", &SignalSpec::unit)
         .def_ro("transducer", &SignalSpec::transducer)
@@ -277,6 +283,9 @@ NB_MODULE(fastbdf, m)
             return std::nullopt;
         });
     bind_writer(m);
+    auto event_type = nb::module_::import_("collections")
+                          .attr("namedtuple")("Event", "onset_s duration_s text", "module"_a = "fastbdf");
+    m.attr("Event") = event_type;
     nb::class_<RecordingHeader>(m, "RecordingHeader")
         .def_ro("format", &RecordingHeader::format)
         .def_prop_ro("start", &RecordingHeader::start_datetime, "Local wall-clock datetime, truncated to microseconds.")
@@ -334,6 +343,21 @@ NB_MODULE(fastbdf, m)
                 return events;
             },
             "List of (onset_ns, duration_ns_or_None, text_bytes).")
+        .def_prop_ro(
+            "events",
+            [event_type](const PythonReader& self) {
+                auto reader = self.get();
+                nb::list events;
+                for (const auto& event : reader->annotations()) {
+                    const auto onset = std::chrono::duration<double>(event.onset).count();
+                    auto duration =
+                        event.duration ? nb::cast(std::chrono::duration<double>(*event.duration).count()) : nb::none();
+                    auto text = nb::bytes(event.text.data(), event.text.size()).attr("decode")("utf-8");
+                    events.append(event_type(onset, duration, text));
+                }
+                return events;
+            },
+            "List of Event(onset_s, duration_s, text) with UTF-8 decoded strictly. Use annotations for raw bytes.")
         .def(
             "sample_rate",
             [](const PythonReader& self, const Channel& channel) {

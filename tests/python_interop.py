@@ -131,6 +131,7 @@ def read_fastbdf(path, headers, codes, events):
     else:
         assert not marker.startswith((b"BDF+", b"EDF+"))
     with fastbdf.Reader(path) as file:
+        assert file.events == events
         assert file.annotations == [
             (round(t * 1e9), None if d is None else round(d * 1e9), s.encode())
             for t, d, s in events
@@ -159,7 +160,7 @@ def write_fastbdf(path, kind, headers, codes, events):
     signals = [
         fastbdf.Signal(
             h["label"],
-            h["sample_frequency"] // 2,
+            sample_rate_hz=h["sample_frequency"],
             unit=h["dimension"],
             physical_range=(h["physical_min"], h["physical_max"]),
         )
@@ -182,11 +183,7 @@ def write_fastbdf(path, kind, headers, codes, events):
         )
         writer.write_packed_records(packed)
         for onset, duration, text in events:
-            writer.add_annotation(
-                round(onset * 1e9),
-                text,
-                duration_ns=None if duration is None else round(duration * 1e9),
-            )
+            writer.add_event(onset, text, duration_s=duration)
         assert writer.records_written == 4
     assert writer.finished
 
