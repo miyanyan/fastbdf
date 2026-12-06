@@ -79,6 +79,15 @@ pixi run --locked -e mne bench-libraries --file SC4001E0-PSG.edf --file sub-001_
 
 其中 `labels = ["channel1", "channel0"]`。fastbdf 和 edfio 都要求文件中的目标标签唯一。文件有重名时，fastbdf 的索引接口可以单独选中其中任意一个通道。
 
+## 读取单个通道
+
+读取已打开文件的整路原始数字码时，三者均直接返回 NumPy 数组。以该文件的首个通道 `channel0` 为例：
+
+| 任务 | fastbdf | edfio | pyEDFlib |
+|---|---|---|---|
+| 读完整数字码 | `reader.read_digital("channel0")` | `edf.get_signal("channel0").digital` | `reader.readSignal(0, digital=True)` |
+| 从样本 16 开始读 32 个物理值 | `reader.read_physical("channel0", start=16, count=32)` | `edf.get_signal("channel0").get_data_slice(0.5, 1.5)`（该通道为 32 Hz） | `reader.readSignal(0, start=16, n=32)` |
+
 ## 如何解读覆盖范围
 
 - edfio 提供独立的 Python/NumPy 实现，其文档注明会将不连续记录视为连续。本表只覆盖连续文件。fastbdf 的间断时间窗由单独的原生测试验证。[edfio 格式支持与限制](https://edfio.readthedocs.io/en/stable/)

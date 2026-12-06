@@ -1,10 +1,13 @@
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <nanobind/nanobind.h>
@@ -13,6 +16,7 @@
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
 #include <fastbdf/reader.hpp>
@@ -28,7 +32,33 @@ namespace
 template<class T>
 using Array = nb::ndarray<nb::numpy, T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 
-using Matrix = nb::ndarray<nb::numpy, double, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+template<class T>
+using Matrix = nb::ndarray<nb::numpy, T, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+
+using Channel = std::variant<std::size_t, std::string>;
+
+std::size_t channel_id(const Reader& reader, const Channel& channel)
+{
+    if (auto id = std::get_if<std::size_t>(&channel)) return *id;
+    return reader.select_unique(std::get<std::string>(channel));
+}
+
+template<class T>
+Array<T> owned_array(std::unique_ptr<T[]> data, std::size_t size)
+{
+    nb::capsule owner(data.get(), [](void* p) noexcept { delete[] static_cast<T*>(p); });
+    return Array<T>(data.release(), {size}, owner);
+}
+
+template<class T>
+void fill_window(const Reader& reader, const std::vector<std::size_t>& ids, TimeRange range,
+                 std::vector<std::span<T>>& rows)
+{
+    if constexpr (std::is_same_v<T, double>)
+        reader.read_physical_into(ids, range, rows);
+    else
+        reader.read_digital_into(ids, range, rows);
+}
 
 std::chrono::nanoseconds nanoseconds_from_seconds(double seconds)
 {
@@ -88,28 +118,46 @@ public:
     void close() { reader_.reset(); }
 
     template<class T>
-    size_t read_into(size_t channel, uint64_t start, Array<T> out) const
+    size_t read_into(const Channel& channel, uint64_t start, Array<T> out) const
     {
     // Keep the file alive if another Python thread calls close() during I/O.
         auto reader = get();
         if (reinterpret_cast<uintptr_t>(out.data()) % alignof(T)) throw nb::value_error("Output array must be aligned");
         auto buffer = std::span<T>(out.data(), out.size());
         nb::gil_scoped_release release;
-        return reader->read_at(channel, start, buffer);
+        return reader->read_at(channel_id(*reader, channel), start, buffer);
     }
 
-    void window_into(const std::vector<size_t>& channels, TimeRange range, Matrix out) const
+    template<class T>
+    Array<T> read_samples(const Channel& channel, std::uint64_t start, std::optional<std::uint64_t> count) const
+    {
+        auto reader = get();
+        const auto id = channel_id(*reader, channel);
+        const auto total = reader->sample_count(id);
+        if (start > total) throw Error("Sample offset out of range");
+        const auto length = (std::min)(count.value_or(total - start), total - start);
+        if (length > std::vector<T>{}.max_size()) throw Error("Requested sample array too large");
+        const auto size = static_cast<std::size_t>(length);
+        auto data = std::make_unique_for_overwrite<T[]>(size ? size : 1);
+        {
+            nb::gil_scoped_release release;
+            reader->read_at(id, start, std::span<T>(data.get(), size));
+        }
+        return owned_array(std::move(data), size);
+    }
+
+    template<class T>
+    void window_into(const std::vector<size_t>& channels, TimeRange range, Matrix<T> out) const
     {
         auto reader = get();
         if (channels.size() != out.shape(0)) throw nb::value_error("Expected one output row per channel");
-        if (reinterpret_cast<uintptr_t>(out.data()) % alignof(double))
-            throw nb::value_error("Output array must be aligned");
-        std::vector<std::span<double>> rows;
+        if (reinterpret_cast<uintptr_t>(out.data()) % alignof(T)) throw nb::value_error("Output array must be aligned");
+        std::vector<std::span<T>> rows;
         rows.reserve(channels.size());
         for (size_t i = 0; i < channels.size(); ++i)
             rows.emplace_back(out.shape(1) ? out.data() + i * out.shape(1) : out.data(), out.shape(1));
         nb::gil_scoped_release release;
-        reader->read_physical_into(channels, range, rows);
+        fill_window(*reader, channels, range, rows);
     }
 
     const std::vector<size_t>& channel_ids(const std::vector<size_t>& ids) const { return ids; }
@@ -124,11 +172,12 @@ public:
         return channels;
     }
 
+    template<class T>
     nb::list window(const std::vector<size_t>& channels, TimeRange range) const
     {
         auto reader = get();
-        std::vector<std::unique_ptr<double[]>> storage;
-        std::vector<std::span<double>> rows;
+        std::vector<std::unique_ptr<T[]>> storage;
+        std::vector<std::span<T>> rows;
         rows.reserve(channels.size());
         storage.reserve(channels.size());
         {
@@ -137,44 +186,54 @@ public:
                 const auto first = reader->sample_index_at_or_after(channel, range.begin);
                 const auto last = reader->sample_index_at_or_after(channel, range.end);
                 const auto count = last - first;
-                if (count > std::vector<double>{}.max_size()) throw Error("Requested window too large");
+                if (count > std::vector<T>{}.max_size()) throw Error("Requested window too large");
                 // Give empty arrays a valid address too. Each row has its own lifetime in Python.
-                auto data = std::make_unique_for_overwrite<double[]>(count ? count : 1);
+                auto data = std::make_unique_for_overwrite<T[]>(count ? count : 1);
                 rows.emplace_back(data.get(), static_cast<size_t>(count));
                 storage.push_back(std::move(data));
             }
-            reader->read_physical_into(channels, range, rows);
+            fill_window(*reader, channels, range, rows);
         }
         nb::list result;
-        for (size_t i = 0; i < rows.size(); ++i) {
-            nb::capsule owner(storage[i].get(), [](void* p) noexcept { delete[] static_cast<double*>(p); });
-            storage[i].release();
-            result.append(Array<double>(rows[i].data(), {rows[i].size()}, owner).cast());
-        }
+        for (size_t i = 0; i < rows.size(); ++i)
+            result.append(owned_array(std::move(storage[i]), rows[i].size()).cast());
         return result;
     }
 };
 
-template<class Channel, class Time, class... KeywordOnly>
+template<class Sample, class Selector, class Time, class... KeywordOnly>
 void bind_windows(nb::class_<PythonReader>& cls, nb::arg selection, nb::arg start, nb::arg stop, KeywordOnly... kw)
 {
-    using Channels = std::vector<Channel>;
+    using Channels = std::vector<Selector>;
+    constexpr bool physical = std::is_same_v<Sample, double>;
     cls.def(
-           "read_physical_window",
+           physical ? "read_physical_window" : "read_digital_window",
            [](const PythonReader& self, const Channels& channels, Time begin, Time end) {
-               return self.window(self.channel_ids(channels), window_range(begin, end));
+               return self.window<Sample>(self.channel_ids(channels), window_range(begin, end));
            },
            selection, kw..., start, stop,
-           "Read [start, stop) in file units. Return one array per selected channel in request order. "
+           "Read [start, stop) on native sample grids. Return one array per selected channel in request order. "
            "Second-based bounds are rounded to the nearest nanosecond.")
         .def(
-            "read_physical_window_into",
-            [](const PythonReader& self, const Channels& channels, Time begin, Time end, Matrix out) {
+            physical ? "read_physical_window_into" : "read_digital_window_into",
+            [](const PythonReader& self, const Channels& channels, Time begin, Time end, Matrix<Sample> out) {
                 self.window_into(self.channel_ids(channels), window_range(begin, end), out);
             },
             selection, kw..., start, stop, "out"_a.noconvert(),
-            "Fill a writable C-contiguous float64 matrix in request order. Each selected channel must have "
+            "Fill a writable C-contiguous matrix in request order. Each selected channel must have "
             "out.shape[1] native samples in [start, stop).");
+}
+
+template<class Sample>
+void bind_sample_reads(nb::class_<PythonReader>& cls, const char* name)
+{
+    cls.def(name, &PythonReader::read_samples<Sample>, "channel"_a, "start"_a = 0, "count"_a = nb::none(),
+            "Read a channel by index or unique label. start and count are native samples. "
+            "Omit count to read through EOF. The returned array remains usable after close().");
+    bind_windows<Sample, size_t, std::int64_t>(cls, "channels"_a, "start_ns"_a, "stop_ns"_a);
+    bind_windows<Sample, std::string, std::int64_t>(cls, "labels"_a, "start_ns"_a, "stop_ns"_a, nb::kw_only());
+    bind_windows<Sample, size_t, double>(cls, "channels"_a, "start_s"_a, "stop_s"_a, nb::kw_only());
+    bind_windows<Sample, std::string, double>(cls, "labels"_a, "start_s"_a, "stop_s"_a, nb::kw_only());
 }
 } // namespace
 
@@ -203,6 +262,8 @@ NB_MODULE(fastbdf, m)
              "digital_range"_a = nb::none(), "transducer"_a = "", "prefilter"_a = "")
         .def_ro("label", &SignalSpec::label)
         .def_ro("unit", &SignalSpec::unit)
+        .def_ro("transducer", &SignalSpec::transducer)
+        .def_ro("prefilter", &SignalSpec::prefilter)
         .def_ro("samples_per_record", &SignalSpec::samples_per_record)
         .def_prop_ro("physical_min", [](const SignalSpec& s) { return s.physical_range.min; })
         .def_prop_ro("physical_max", [](const SignalSpec& s) { return s.physical_range.max; })
@@ -274,15 +335,25 @@ NB_MODULE(fastbdf, m)
             },
             "List of (onset_ns, duration_ns_or_None, text_bytes).")
         .def(
-            "sample_rate", [](const PythonReader& self, size_t channel) { return self.get()->sample_rate(channel); },
+            "sample_rate",
+            [](const PythonReader& self, const Channel& channel) {
+                auto r = self.get();
+                return r->sample_rate(channel_id(*r, channel));
+            },
             "channel"_a)
         .def(
-            "sample_count", [](const PythonReader& self, size_t channel) { return self.get()->sample_count(channel); },
+            "sample_count",
+            [](const PythonReader& self, const Channel& channel) {
+                auto r = self.get();
+                return r->sample_count(channel_id(*r, channel));
+            },
             "channel"_a)
+        .def(
+            "record_start_ns",
+            [](const PythonReader& self, std::uint64_t record) { return self.get()->record_start(record).count(); },
+            "record"_a, "Elapsed nanoseconds from the first record, including recording gaps.")
         .def("read_physical_into", &PythonReader::read_into<double>, "channel"_a, "start"_a, "out"_a.noconvert())
         .def("read_digital_into", &PythonReader::read_into<std::int32_t>, "channel"_a, "start"_a, "out"_a.noconvert());
-    bind_windows<size_t, std::int64_t>(cls, "channels"_a, "start_ns"_a, "stop_ns"_a);
-    bind_windows<std::string, std::int64_t>(cls, "labels"_a, "start_ns"_a, "stop_ns"_a, nb::kw_only());
-    bind_windows<size_t, double>(cls, "channels"_a, "start_s"_a, "stop_s"_a, nb::kw_only());
-    bind_windows<std::string, double>(cls, "labels"_a, "start_s"_a, "stop_s"_a, nb::kw_only());
+    bind_sample_reads<double>(cls, "read_physical");
+    bind_sample_reads<std::int32_t>(cls, "read_digital");
 }

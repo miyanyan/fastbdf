@@ -79,9 +79,9 @@ with fastbdf.Writer("python-example.bdf", info) as writer:
 
 with fastbdf.Reader("python-example.bdf") as reader:
     fp1, temp = reader.read_physical_window(["Fp1", "Temp"], start_s=0, stop_s=1)
-    codes = np.empty(4, dtype=np.int32)
-    n = reader.read_digital_into(0, 0, codes)
-    assert (len(fp1), len(temp), n) == (4, 1, 4)
+    codes = reader.read_digital("Fp1", count=4)
+    np.testing.assert_array_equal(codes, [-200, 0, 200, 400])
+    assert (len(fp1), len(temp)) == (4, 1)
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
 ```
 
@@ -98,9 +98,13 @@ with fastbdf.Writer("physical.edf", info) as writer:
     writer.write_record(samples_uv)
 
 with fastbdf.Reader("physical.edf") as reader:
-    (result_uv,) = reader.read_physical_window([0], start_s=0, stop_s=1)
+    result_uv = reader.read_physical("EEG")
     np.testing.assert_allclose(result_uv, samples_uv, rtol=0, atol=200 / 65535)
 ```
+
+`reader.read_physical("Fp1")` 直接返回整路波形（文件单位，`float64`）。`reader.read_digital("Fp1", start=1, count=2)` 返回从样本下标 1 开始的两个原始数字码（`int32`）。通道也可以用索引指定。省略 `count` 会读到通道末尾；跨过末尾的请求只返回剩余样本，起点恰在末尾返回空数组，超出末尾则报错。关闭 Reader 后仍可使用返回的数组。
+
+按时间选多路数字码可用 `reader.read_digital_window(["Fp1", "Temp"], start_s=0, stop_s=1)`，每路保留原生采样点。预分配的 `int32` 矩阵可传给 `read_digital_window_into`，通道选择和时间参数与物理值窗口相同。`reader.record_start_ns(i)` 给出第 `i` 条记录相对首条记录的纳秒起点，包含采集中断的时间。通道的传感器和预滤波描述分别见 `signal.transducer` 和 `signal.prefilter`。
 
 `read_physical_window` 和 `read_physical_window_into` 均可按索引（`channels=[0]`）或唯一名称（`labels=["EEG"]`）选择通道。两种选择都接受 `start_s`、`stop_s`（秒，四舍五入到纳秒）或 `start_ns`、`stop_ns`（整数纳秒），起点包含、终点排除。原有的索引位置参数仍以纳秒计。
 
