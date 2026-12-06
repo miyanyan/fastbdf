@@ -360,6 +360,60 @@ def check_writer(path):
     path.unlink()
 
 
+def check_write_signals(path, file_format):
+    # Each half-second record has three fast samples and two slow samples.
+    info = fastbdf.RecordingInfo(
+        [
+            fastbdf.Signal("fast", 3),
+            fastbdf.Signal("slow", 2, physical_range=(0, 1), digital_range=(0, 100)),
+        ],
+        format=file_format,
+        record_duration_ns=500_000_000,
+    )
+    fast = np.arange(9, dtype=np.int16)
+    fast.flags.writeable = False
+    slow = np.array([0, 1, 1, 0, 1, 1], dtype=np.float64)
+    with fastbdf.Writer(path, info) as writer:
+        writer.write_signals(signals=[fast, slow])
+        assert writer.records_written == 3
+        invalid_batches = (
+            [fast],
+            [fast, slow, slow],
+            [fast, slow[:-1]],  # Incomplete last record.
+            [fast, slow[:-2]],  # Complete records, different counts.
+            [fast, slow.reshape(2, 3)],
+            [fast, slow.astype(np.int64)],
+            [fast, slow.astype(">f8")],
+            [fast, np.zeros(12)[::2]],
+            [fast, np.ndarray((6,), dtype=np.float64, buffer=bytearray(49), offset=1)],
+            [fast, np.array([0, 1, 0, 1, 0, np.nan])],
+            [fast[:0], slow],
+        )
+        for batch in invalid_batches:
+            rejects(writer.write_signals, batch)
+            assert writer.records_written == 3
+        writer.write_signals([fast[:0], slow[:0]])
+        assert writer.records_written == 3
+        writer.write_samples(fast[:3])
+        rejects(writer.write_signals, [fast, slow])
+        rejects(writer.write_signals, [fast[:0], slow[:0]])
+        writer.write_samples(slow[:2])
+        writer.write_signals((fast.astype(np.int32), slow.astype(np.float32)))
+        assert writer.records_written == 7
+    rejects(writer.write_signals, [fast[:0], slow[:0]])
+
+    with fastbdf.Reader(path) as reader:
+        for i, expected in enumerate(
+            (
+                np.concatenate((fast, fast[:3], fast)),
+                100 * np.concatenate((slow, slow[:2], slow)),
+            )
+        ):
+            actual = np.empty(reader.sample_count(i), dtype=np.int32)
+            assert reader.read_digital_into(i, 0, actual) == len(expected)
+            np.testing.assert_array_equal(actual, expected)
+
+
 def check_long_annotation(path, file_format):
     # The timekeeping TAL and event framing use five bytes each.
     text = "开始" * 88 + "\n!"
@@ -384,6 +438,13 @@ def main():
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="fastbdf-python-") as directory:
         check_writer(Path(directory) / "python.edf")
+        for fmt in (
+            fastbdf.Format.edf,
+            fastbdf.Format.bdf,
+            fastbdf.Format.edf_plus,
+            fastbdf.Format.bdf_plus,
+        ):
+            check_write_signals(Path(directory) / "signals", fmt)
         for suffix, file_format in (
             ("edf", fastbdf.Format.edf_plus),
             ("bdf", fastbdf.Format.bdf_plus),

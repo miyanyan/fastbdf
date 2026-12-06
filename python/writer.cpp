@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <nanobind/nanobind.h>
@@ -13,6 +14,7 @@
 #include <nanobind/stl/filesystem.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
 #include <fastbdf/writer.hpp>
@@ -129,6 +131,8 @@ void bind_sample_writes(nb::class_<PythonWriter>& cls)
 }
 
 using Packed = Input<std::uint8_t, nb::ndim<1>>;
+using SignalArray = std::variant<Input<std::int16_t, nb::ndim<1>>, Input<std::int32_t, nb::ndim<1>>,
+                                 Input<float, nb::ndim<1>>, Input<double, nb::ndim<1>>>;
 } // namespace
 
 void bind_writer(nb::module_& m)
@@ -182,6 +186,21 @@ void bind_writer(nb::module_& m)
         .def("flush", [](PythonWriter& self) { self.get().flush(); })
         .def_prop_ro("records_written", [](PythonWriter& self) { return self.get().records_written(); })
         .def_prop_ro("finished", [](PythonWriter& self) { return self.writer && self.writer->finished(); })
+        .def(
+            "write_signals",
+            [](PythonWriter& self, const std::vector<SignalArray>& signals) {
+                auto& writer = self.get();
+                std::vector<Writer::SignalSamples> channels;
+                channels.reserve(signals.size());
+                for (const auto& signal : signals)
+                    channels.push_back(
+                        std::visit([](const auto& array) -> Writer::SignalSamples { return samples(array); }, signal));
+                writer.write_signals(channels);
+            },
+            "signals"_a.noconvert(),
+            "Append one 1-D C-contiguous, aligned array per waveform channel in file order. Each array must "
+            "contain the same number of whole records at its native rate. Integers are digital codes and floats "
+            "are physical values in the channel's unit.")
         .def(
             "write_packed_record",
             [](PythonWriter& self, Packed data) { self.get().write_packed_record(std::as_bytes(samples(data))); },
