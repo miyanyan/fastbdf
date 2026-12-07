@@ -29,6 +29,7 @@ inline void unpack_samples(const unsigned char* ptr, std::span<T> out, Convert c
     if constexpr (Width == 3 && std::endian::native == std::endian::little) {
         if (out.empty()) return;
         out.front() = convert(load_signed_le<3>(ptr));
+
         // Use the preceding sample's last byte as padding for each unaligned word.
         // Every load ends exactly at the end of the sample being decoded.
         for (auto& sample : out.subspan(1)) {
@@ -57,6 +58,7 @@ inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec&
         const auto physical = s.physical_range;
         const double codes = static_cast<double>(digital.max) - digital.min;
         const double gain = (physical.max - physical.min) / codes;
+
         const auto calibrated = [&](auto scale) {
             unpack_samples<Width>(ptr, out, [&](std::int32_t raw) {
                 if (raw <= digital.min) return physical.min;
@@ -64,6 +66,7 @@ inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec&
                 return scale(static_cast<double>(raw) - digital.min);
             });
         };
+
         if (std::isnormal(gain)) {
             calibrated([&](double delta) { return physical.min + delta * gain; });
         }
@@ -121,20 +124,24 @@ inline void encode(std::span<const T> samples, const SignalSpec& signal, char* d
     Endpoint low{physical.min, digital.min};
     Endpoint high{physical.max, digital.max};
     if (low.physical > high.physical) std::swap(low, high);
+
     const double codes = double(digital.max) - digital.min;
     const double bitvalue = (physical.max - physical.min) / codes;
     const bool normal_gain = std::isnormal(bitvalue);
     const double offset = normal_gain ? physical.max / bitvalue - digital.max : 0;
+
     pack_samples<Width>(samples, dest, [&](double x) {
         if (!(std::isfinite)(x)) throw Error("non-finite physical sample");
         if (x <= low.physical) return low.code;
         if (x >= high.physical) return high.code;
+
         if (normal_gain) {
             // Keep division before subtraction: rounding at a code boundary affects truncation.
             const double value = x / bitvalue - offset;
             if ((std::isfinite)(value))
                 return static_cast<std::int32_t>(std::clamp(value, double(digital.min), double(digital.max)));
         }
+
         const double scale = (std::max)(std::abs(physical.min), std::abs(physical.max));
         const double fraction = (x / scale - physical.min / scale) / (physical.max / scale - physical.min / scale);
         const double value = fraction * codes + digital.min;

@@ -1,4 +1,5 @@
 #pragma once
+
 #include <chrono>
 #include <concepts>
 #include <cstddef>
@@ -25,6 +26,7 @@ enum class AnnotationMode
     all,
     until_recording_ends
 };
+
 enum class AnnotationPosition
 {
     start,
@@ -173,15 +175,18 @@ struct RecordingInfo
     std::chrono::nanoseconds record_duration = std::chrono::seconds{1};
     std::string patient;
     std::string recording;
+
     std::string patient_code;
     std::string patient_name;
     std::string sex;
     std::string birthdate;
     std::string patient_additional;
+
     std::string admin_code;
     std::string technician;
     std::string equipment;
     std::string recording_additional;
+
     std::vector<SignalSpec> signals;
 
     void add_signal(SignalSpec signal)

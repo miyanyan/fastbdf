@@ -29,6 +29,7 @@ inline std::chrono::nanoseconds parse_seconds(std::string_view s, const char* fi
     std::size_t p = 0;
     bool negative = false;
     if (p < t.size() && (t[p] == '+' || t[p] == '-')) negative = t[p++] == '-';
+
     std::uint64_t whole = 0;
     std::uint64_t fraction = 0;
     unsigned digits = 0;
@@ -41,6 +42,7 @@ inline std::chrono::nanoseconds parse_seconds(std::string_view s, const char* fi
         if (whole > (limit / nanoseconds_per_second - d) / 10) throw Error("Time value overflows");
         whole = whole * 10 + d;
     }
+
     if (p < t.size() && t[p] == '.') {
         ++p;
         while (p < t.size() && t[p] >= '0' && t[p] <= '9') {
@@ -52,6 +54,7 @@ inline std::chrono::nanoseconds parse_seconds(std::string_view s, const char* fi
             } // Truncate sub-nanosecond digits toward zero.
         }
     }
+
     if (!any || p != t.size()) throw Error(std::string("Invalid ") + field);
     while (digits++ < fractional_width)
         fraction *= 10;
@@ -70,6 +73,7 @@ inline std::string format_seconds(std::chrono::nanoseconds duration, bool sign)
     const auto n = negative ? std::uint64_t(-(ns + 1)) + 1 : std::uint64_t(ns);
     std::string out = negative ? "-" : (sign ? "+" : "");
     out += std::to_string(n / nanoseconds_per_second);
+
     auto frac = n % nanoseconds_per_second;
     if (frac) {
         auto s = std::to_string(frac + nanoseconds_per_second).substr(1);

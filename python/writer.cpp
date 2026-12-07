@@ -44,6 +44,7 @@ struct RateSignal : SignalSpec
                                  "per record; choose a compatible record_duration_ns";
             throw nb::value_error(message.c_str());
         }
+
         SignalSpec signal = *this;
         signal.samples_per_record = static_cast<std::uint32_t>(count);
         return signal;
@@ -64,6 +65,7 @@ RecordingInfo recording_info(std::vector<SignalInput> signals, Format format, st
         else
             info.signals.push_back(std::move(std::get<SignalSpec>(input)));
     }
+
     if (start.is_none()) {
         info.start = detail::local_now();
     }
@@ -158,6 +160,7 @@ void bind_sample_writes(nb::class_<PythonWriter>& cls)
                 }
                 else if (input.ndim() != 1)
                     throw nb::value_error("Expected a flat record or a channel-by-sample matrix");
+
                 writer.write_record(samples(input));
             },
             "samples"_a.noconvert(),
@@ -190,15 +193,18 @@ void bind_writer(nb::module_& m)
         .def_prop_ro(
             "samples_per_record", [](const RateSignal&) { return nb::none(); },
             "Resolved when RecordingInfo supplies the record duration.");
+
     nb::enum_<Format>(m, "Format")
         .value("edf", Format::edf)
         .value("bdf", Format::bdf)
         .value("edf_plus", Format::edf_plus)
         .value("bdf_plus", Format::bdf_plus);
+
     nb::enum_<AnnotationPosition>(m, "AnnotationPosition")
         .value("start", AnnotationPosition::start)
         .value("middle", AnnotationPosition::middle)
         .value("end", AnnotationPosition::end);
+
     nb::class_<RecordingInfo>(m, "RecordingInfo")
         .def(nb::new_(&recording_info), "signals"_a, nb::kw_only(), "format"_a, "record_duration_ns"_a = 1'000'000'000,
              "start"_a = nb::none(),
@@ -217,6 +223,7 @@ void bind_writer(nb::module_& m)
         .def_prop_rw(
             "subsecond_ns", [](const RecordingInfo& info) { return info.subsecond.count(); },
             [](RecordingInfo& info, std::int64_t ns) { info.subsecond = std::chrono::nanoseconds{ns}; });
+
     nb::class_<PythonWriter> cls(m, "Writer");
     cls.def(
            nb::init<const std::filesystem::path&, const RecordingInfo&, std::size_t, std::size_t, AnnotationPosition>(),
@@ -267,6 +274,7 @@ void bind_writer(nb::module_& m)
             [](PythonWriter& self, std::int64_t onset_ns, nb::object text, std::optional<std::int64_t> duration_ns) {
                 Annotation event{.onset = std::chrono::nanoseconds{onset_ns}};
                 if (duration_ns) event.duration = std::chrono::nanoseconds{*duration_ns};
+
                 if (nb::isinstance<nb::bytes>(text)) {
                     auto raw = nb::borrow<nb::bytes>(text);
                     event.text.assign(raw.c_str(), raw.size());
@@ -275,6 +283,7 @@ void bind_writer(nb::module_& m)
                     event.text = nb::cast<std::string>(text);
                 else
                     throw nb::type_error("Annotation text must be str or bytes");
+
                 self.get().add_annotation(std::move(event));
             },
             "onset_ns"_a, "text"_a, nb::kw_only(), "duration_ns"_a = nb::none(),
@@ -293,6 +302,7 @@ void bind_writer(nb::module_& m)
             },
             "onset_s"_a, "text"_a, nb::kw_only(), "duration_s"_a = nb::none(),
             "Add a UTF-8 Plus event in seconds relative to recording start, rounded to the nearest nanosecond.");
+
     bind_sample_writes<std::int16_t>(cls);
     bind_sample_writes<std::int32_t>(cls);
     bind_sample_writes<float>(cls);

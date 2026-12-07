@@ -82,6 +82,7 @@ struct Dataset
             signal.digital_range = fastbdf::DigitalRange{-8388608, 8388607};
             info.signals.push_back(signal);
         }
+
         for (unsigned i = 0; i < record.size(); ++i)
             record[i] = int(i) - 8192;
     }
@@ -194,6 +195,7 @@ void Read(benchmark::State& state)
             else
                 edf = std::make_unique<EdfReader>(data.path);
         }
+
         std::vector<std::int32_t> out;
         if constexpr (Kind == Work::Single || Kind == Work::All) out.resize(total);
         std::array<std::size_t, channels> ids{};
@@ -202,12 +204,14 @@ void Read(benchmark::State& state)
         std::array<double, windows> request_seconds{};
         std::vector<double> latencies;
         std::int64_t checksum = 0;
+
         auto read = [&](unsigned c, std::size_t offset, std::span<std::int32_t> samples) {
             if constexpr (Fast)
                 check(fast->read_at(c, offset, samples) == samples.size());
             else
                 edf->read(c, offset, samples);
         };
+
         for (auto _ : state) {
             checksum = 0;
             if constexpr (Kind == Work::FirstScreenP95) {
@@ -289,6 +293,7 @@ void Read(benchmark::State& state)
             }
             benchmark::DoNotOptimize(checksum);
         }
+
         if constexpr (Kind == Work::RequestP95 || Kind == Work::FirstScreenP95)
             if (!latencies.empty()) state.counters["request_p95_us"] = p95(std::move(latencies)) * 1e6;
         const auto bytes = Kind == Work::Random || Kind == Work::RequestP95 ? windows * 64LL * 3
@@ -331,6 +336,7 @@ void DecodeSamples(benchmark::State& state)
     // Keep input and calibration opaque, as they are when loaded from an actual file.
     benchmark::DoNotOptimize(packed.data());
     benchmark::DoNotOptimize(&signal);
+
     for (auto _ : state) {
         fastbdf::detail::decode<Width>(packed.data(), std::span(output), signal);
         benchmark::DoNotOptimize(output.data());

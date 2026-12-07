@@ -36,11 +36,13 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.records <= 4096:
         parser.error("--records must be in [1, 4096]")
+
     executable = str(args.executable.resolve(strict=True))
     print(
         f"Python {platform.python_version()} | MNE {mne.__version__} | NumPy {np.__version__} | {platform.platform()}"
     )
     print("Open + full float64 read + SI volts + close; warm-up + median of 5")
+
     with tempfile.TemporaryDirectory(prefix="fastbdf-mne-") as directory:
         for fmt in ("edf", "bdf"):
             fixture = Path(directory) / ("fixture." + fmt)

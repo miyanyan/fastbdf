@@ -41,6 +41,7 @@ def synthetic(path, events=()):
                 physical_range=(-200, 300),
             )
         )
+
     annotations = [edfio.EdfAnnotation(*event) for event in events] if events else None
     (edfio.Bdf if bdf else edfio.Edf)(
         signals, data_record_duration=4, annotations=annotations
@@ -134,6 +135,7 @@ def benchmark(path, repeats, windows, seed, expected_events=()):
             )
         stream.seek(0)
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
+
     bdf = fixed[:8] == b"\xffBIOSEMI"
     with fastbdf.Reader(path) as reader:
         ids = list(range(len(reader.signals)))
@@ -149,10 +151,12 @@ def benchmark(path, repeats, windows, seed, expected_events=()):
             }
             for s in reader.signals
         ]
+
     duration = Fraction(fixed[244:252].decode().strip())
     eligible = [i for i in ids if counts[i] >= 64]
     if not eligible:
         raise ValueError(f"{path}: need at least one channel with 64 samples")
+
     timings = {
         work: {e: [] for e in ENGINES} for work in ("first10s", "full", "digital64")
     }
@@ -214,6 +218,7 @@ def benchmark(path, repeats, windows, seed, expected_events=()):
         summary[work] = {
             e: float(np.percentile(samples[e], percentile)) for e in ENGINES
         }
+
     return {
         "file": path.name,
         "sha256": digest,
@@ -246,6 +251,7 @@ def main():
     args = parser.parse_args()
     if min(args.repeats, args.windows) < 1:
         parser.error("repeats and windows must be positive")
+
     report = {
         "versions": {e: version(e) for e in (*ENGINES, "numpy")},
         "python": platform.python_version(),

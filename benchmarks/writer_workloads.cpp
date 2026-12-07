@@ -81,6 +81,7 @@ void run(const Workload& w, const std::filesystem::path& directory)
                          .unit = "uV",
                          .physical_range = {-250, 250},
                          .samples_per_record = w.samples});
+
     const int limit = 1 << (8 * width - 1);
     const unsigned count = w.channels * w.samples;
     std::array<std::vector<std::int32_t>, 2> codes;
@@ -96,6 +97,7 @@ void run(const Workload& w, const std::filesystem::path& directory)
                     static_cast<std::byte>((static_cast<std::uint32_t>(value) >> (8 * byte)) & 255));
         }
     }
+
     std::vector<std::byte> packed_input;
     if (w.input == Input::packed || w.input == Input::packed_batch) {
         packed_input.reserve(w.records * packed.front().size());
@@ -104,6 +106,7 @@ void run(const Workload& w, const std::filesystem::path& directory)
             packed_input.insert(packed_input.end(), record.begin(), record.end());
         }
     }
+
     std::vector<fastbdf::Annotation> events;
     for (unsigned r = 0; r < w.records; r += w.event_stride)
         for (unsigned e = 0; e < w.events_per_record; ++e)
@@ -114,6 +117,7 @@ void run(const Workload& w, const std::filesystem::path& directory)
     auto writer =
         fastbdf::Writer::create(path, info, {.annotation_signals = w.slots, .annotation_bytes_per_signal = 240});
     const auto created = Clock::now();
+
     for (unsigned r = 0; r < w.records; r += w.records_per_call) {
         const unsigned phase = r % 2;
         if (!packed_input.empty()) {
@@ -131,9 +135,11 @@ void run(const Workload& w, const std::filesystem::path& directory)
             writer.write_record(codes[phase]);
     }
     const auto written = Clock::now();
+
     for (const auto& event : events)
         writer.add_annotation(event);
     const auto added = Clock::now();
+
     writer.flush();
     const auto flushed = Clock::now();
     writer.finish();
@@ -149,6 +155,7 @@ void run(const Workload& w, const std::filesystem::path& directory)
         if (actual.onset != events[i].onset || actual.duration != events[i].duration || actual.text != events[i].text)
             throw std::runtime_error("annotation mismatch");
     }
+
     std::vector<std::int32_t> samples(w.samples * w.records);
     for (unsigned c = 0; c < w.channels; ++c) {
         if (reader.read_at(c, 0, samples) != samples.size()) throw std::runtime_error("short read");
@@ -159,6 +166,7 @@ void run(const Workload& w, const std::filesystem::path& directory)
                 if (delta < -tolerance || delta > tolerance) throw std::runtime_error("waveform mismatch");
             }
     }
+
     std::cout
         << "case,records,events,file_bytes,create_ms,records_ms,add_ms,flush_ms,finish_ms,total_ms,records_per_call\n"
         << w.name << ',' << w.records << ',' << events.size() << ',' << std::filesystem::file_size(path) << ','
@@ -177,6 +185,7 @@ int main(int argc, char** argv)
                 std::cerr << w.name << '\n';
             return 2;
         }
+
         const auto* w = std::find_if(std::begin(workloads), std::end(workloads),
                                      [&](const auto& entry) { return entry.name == argv[1]; });
         if (w == std::end(workloads)) throw std::invalid_argument("unknown writer workload");
@@ -203,6 +212,7 @@ int main(int argc, char** argv)
             else
                 throw std::invalid_argument("unexpected writer benchmark argument");
         }
+
         if (!output.empty()) {
             if (!std::filesystem::create_directory(output))
                 throw std::invalid_argument("output directory already exists");

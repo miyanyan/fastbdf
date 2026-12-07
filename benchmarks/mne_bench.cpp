@@ -22,6 +22,7 @@ int main(int argc, char** argv)
         if (consumed != record_text.size() || parsed_records < 1 || parsed_records > 4096)
             throw std::runtime_error("records must be in [1, 4096]");
         const auto records = static_cast<unsigned>(parsed_records);
+
         fastbdf::RecordingInfo info;
         info.format = bdf ? fastbdf::Format::bdf_plus : fastbdf::Format::edf_plus;
         info.start = std::chrono::local_days{std::chrono::year{2024} / 1 / 1};
@@ -45,6 +46,7 @@ int main(int argc, char** argv)
             }
             writer.finish();
         }
+
         std::vector<std::size_t> ids(channels);
         std::iota(ids.begin(), ids.end(), 0);
         auto read_volts = [&] {
@@ -55,6 +57,7 @@ int main(int argc, char** argv)
                     value *= 1e-6;
             return samples;
         };
+
         auto output = read_volts(); // Warm the cache before the measured reads.
         auto measure = [&](benchmark::State& state) {
             output.clear();
@@ -68,6 +71,7 @@ int main(int argc, char** argv)
             ->Iterations(1)
             ->Repetitions(5)
             ->Unit(benchmark::kMillisecond);
+
         // Only forward Google Benchmark options after the four fixture arguments.
         std::vector<char*> options{argv[0]};
         options.insert(options.end(), argv + 5, argv + argc);

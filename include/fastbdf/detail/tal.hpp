@@ -16,6 +16,7 @@ inline std::chrono::nanoseconds tal_time(std::string_view text, bool is_duration
         if (digits.empty() || (digits.front() != '+' && digits.front() != '-')) throw Error("Invalid annotation onset");
         digits.remove_prefix(1);
     }
+
     const auto dot = digits.find('.');
     if (digits.empty() || digits.front() == '.' || digits.back() == '.' ||
         (dot != digits.npos && digits.find('.', dot + 1) != digits.npos) ||
@@ -41,12 +42,14 @@ inline bool parse_tals(std::span<const char> bytes, bool first_channel, Annotati
             ++p;
             continue;
         }
+
         const auto begin = p;
         while (p < bytes.size() && bytes[p] != '\0')
             ++p;
         if (p == bytes.size()) throw Error("Unterminated annotation TAL");
         std::string_view tal(bytes.data() + begin, p - begin);
         ++p;
+
         auto sep = tal.find_first_of("\x14\x15");
         if (sep == tal.npos) throw Error("Invalid annotation onset");
         auto onset = tal_time(tal.substr(0, sep), false);
@@ -58,16 +61,18 @@ inline bool parse_tals(std::span<const char> bytes, bool first_channel, Annotati
             duration = tal_time(tal.substr(q + 1, e - q - 1), true);
             q = e;
         }
+
         if (first && first_channel) {
             if (q + 1 >= tal.size() || tal[q + 1] != '\x14' || duration) throw Error("Missing record timekeeping TAL");
             record_onset = onset;
             if (mode == AnnotationMode::none) return false;
-      // Skip just the first empty description reserved for record
-      // timekeeping. Subsequent descriptions in the same TAL may themselves
-      // be events.
+            // Skip just the first empty description reserved for record
+            // timekeeping. Subsequent descriptions in the same TAL may themselves
+            // be events.
             ++q;
         }
         first = false;
+
         while (q + 1 < tal.size()) {
             if (tal[q] != '\x14') throw Error("Invalid annotation separator");
             auto e = tal.find('\x14', q + 1);
@@ -82,6 +87,7 @@ inline bool parse_tals(std::span<const char> bytes, bool first_channel, Annotati
             q = e;
         }
     }
+
     if (first && first_channel) throw Error("Missing record timekeeping TAL");
     return false;
 }
@@ -106,11 +112,13 @@ inline std::string annotation_tal(const RecordingInfo& info, const Annotation& a
 {
     if (a.onset.count() > (std::numeric_limits<std::int64_t>::max)() - info.subsecond.count())
         throw Error("annotation onset overflow");
+
     auto s = format_seconds(a.onset + info.subsecond, true);
     if (a.duration) {
         s += '\x15';
         s += format_seconds(*a.duration, false);
     }
+
     s += '\x14';
     s += a.text;
     s.append("\x14\0", 2);

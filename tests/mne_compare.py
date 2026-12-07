@@ -40,10 +40,12 @@ def compare(executable, path, external=False):
             f"PASS {path}: annotation-only, {len(native['annotations'])} events; 0 channels/0 samples"
         )
         return native
+
     with read(path, preload=False, verbose="ERROR") as raw:
         assert raw.ch_names == [c["name"] for c in native["channels"]]
         assert len(raw.ch_names) == len(native["channels"])
         compare_annotations(raw.annotations, native["annotations"])
+
     compared = samples = 0
     skipped = []
     scales = {"uV": 1e-6, "µV": 1e-6, "μV": 1e-6, "mV": 1e-3, "nV": 1e-9, "V": 1.0}
@@ -77,6 +79,7 @@ def compare(executable, path, external=False):
                 )
                 samples += len(values)
             compared += 1
+
     if external:
         print(
             f"PASS {path}: compared {compared} channels/{samples} window samples, "
@@ -101,6 +104,7 @@ def main():
             assert result["records"] == 4
             assert result["record_duration"] == 0.5
             assert [c["count"] for c in result["channels"]] == [64, 28]
+
             # Independent fixture oracle catches matching reader/writer mistakes.
             digital_min = -8388608 if stem.startswith("bdf") else -32768
             digital_max = -digital_min - 1
@@ -124,6 +128,7 @@ def main():
                 np.testing.assert_allclose(
                     channel["values"], expected, rtol=2e-12, atol=1e-13
                 )
+
             assert len(result["annotations"]) == (2 if "plus" in stem else 0)
             if "plus" in stem:
                 assert result["annotations"][0]["text"] == "event α"
@@ -134,6 +139,7 @@ def main():
                     [a["duration"] for a in result["annotations"]], [0.125, 0]
                 )
             print(f"PASS fastbdf -> MNE: {stem}")
+
         info = mne.create_info(["EEG 001", "EEG 002"], sfreq=32, ch_types="eeg")
         time = np.arange(64) / 32
         data = np.array(

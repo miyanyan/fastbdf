@@ -92,6 +92,7 @@ void classic_fixture(const fs::path& path, bool bdf)
         h += field(a, n) + field(b, n);
     std::ofstream f(path, std::ios::binary);
     f << h;
+
     for (int value : {-100, -10, 0, 20, 1, 9, 100, 21, -3, -2, -1, 22}) {
         auto bits = static_cast<unsigned>(value);
         for (unsigned byte = 0; byte < (bdf ? 3u : 2u); ++byte)
@@ -116,10 +117,12 @@ TEST_P(ClassicFormats, ReadsMetadataAndClippedPhysicalAndDigitalSamples)
     EXPECT_EQ(file.sample_rate(1), 2) << "mixed sample rates";
     EXPECT_EQ(file.header().patient, "patient-42") << "classic metadata";
     EXPECT_EQ(file.signals()[0].transducer, "AgCl") << "classic metadata";
+
     std::array<std::int32_t, 12> x{};
     EXPECT_EQ(file.read_at(0, 0, x), 9) << "digital clipping and EOF";
     EXPECT_EQ(x[0], -10) << "digital clipping and EOF";
     EXPECT_EQ(x[5], 10) << "digital clipping and EOF";
+
     std::array<double, 3> phys{};
     EXPECT_EQ(file.read_at(0, 1, phys), 3);
     EXPECT_EQ(phys, (std::array<double, 3>{10, 0, -1}));
@@ -158,10 +161,12 @@ TEST_P(ClassicFormats, MaintainsIndependentDigitalAndPhysicalCursors)
     EXPECT_EQ(one.tell(), 9) << "independent cursors";
     EXPECT_EQ(two.tell(), 0) << "independent cursors";
     EXPECT_EQ(one.read(x), 0) << "cursor EOF";
+
     std::array<double, 1> physical_sample{};
     EXPECT_EQ(two.read(physical_sample), 1) << "independent physical cursor";
     EXPECT_EQ(physical_sample[0], 10) << "independent physical cursor";
     EXPECT_EQ(two.tell(), 1) << "independent physical cursor";
+
     EXPECT_EQ(file.read_at(0, 0, physical_sample), 1);
     EXPECT_EQ(two.tell(), 1);
 }
@@ -220,6 +225,7 @@ TEST_F(NativeTest, ShortReadAcrossRecordsSkipsOtherSignalsAndAnnotations)
                      .physical_range = {-100, 100},
                      .digital_range = DigitalRange{-100, 100},
                      .samples_per_record = samples});
+
     auto writer = Writer::create(path, info, {.annotation_position = AnnotationPosition::middle});
     for (const std::int16_t value : {10, 20}) {
         writer.write_samples(std::array<std::int16_t, 1>{-1});
@@ -268,6 +274,7 @@ TEST_F(NativeTest, LongRecording)
     EXPECT_EQ(reader.read_digital(std::array<std::size_t, 1>{0}, {start, (std::chrono::nanoseconds::max)()}),
               std::vector<std::vector<std::int32_t>>{{static_cast<std::int32_t>(last_in_range)}})
         << "window at nanosecond limit";
+
     std::array<std::int32_t, 1> sample{};
     EXPECT_EQ(reader.read_at(0, last_in_range + 1, sample), 1) << "sample beyond nanosecond limit";
     EXPECT_EQ(sample[0], last_in_range + 1) << "sample beyond nanosecond limit";
@@ -301,6 +308,7 @@ TEST_F(NativeTest, SampleOffsetOverflow)
     info.record_duration = 90'000'000s;
     constexpr unsigned samples = 25'005;
     info.add_signal({.label = "x", .samples_per_record = samples});
+
     auto writer = Writer::create(path, info);
     writer.write_record(std::vector<std::int16_t>(samples));
     writer.finish();
@@ -329,6 +337,7 @@ TEST_F(NativeTest, WriteSamples)
     for (const char* label : {"A", "B"}) {
         info.add_signal({.label = label, .digital_range = DigitalRange{-100, 100}, .samples_per_record = 2});
     }
+
     auto w = Writer::create(path, info);
     const std::int16_t first[] = {-20, 30};
     EXPECT_THROW(w.write_samples(1, first), Error);
@@ -339,6 +348,7 @@ TEST_F(NativeTest, WriteSamples)
     const double second[] = {0.5, -0.5};
     w.write_samples(std::span{second});
     w.finish();
+
     Reader reader(path);
     EXPECT_EQ(reader.read_digital(reader.select_unique({"A", "B"}), {0s, 2s}),
               (std::vector<std::vector<std::int32_t>>{{-20, 30, -50, 50}, {-100, 100, 50, -50}}))
@@ -385,6 +395,7 @@ TEST_F(NativeTest, PreservesTruncationAtNonBinaryGainBoundary)
     const auto path = temp.path() / "boundary.edf";
     RecordingInfo info{.format = Format::edf};
     info.add_signal({.label = "EEG", .physical_range = {-250, 250}, .samples_per_record = 3});
+
     auto writer = Writer::create(path, info);
     // At this input, division yields code 1 but multiplying by the reciprocal yields 0.
     constexpr double boundary = 1.5 * (500.0 / 65535.0);
@@ -407,6 +418,7 @@ TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
                          .physical_range = {-bound, bound},
                          .digital_range = DigitalRange{-32766, 32766},
                          .samples_per_record = 2});
+
         auto writer = Writer::create(path, info);
         writer.write_record(std::array{0.0, bound / 2});
         writer.write_record(std::array<std::int32_t, 2>{0, 16383});
@@ -440,6 +452,7 @@ TEST(SampleCodec, UnpacksBdfRowsWithoutPadding)
             for (unsigned j = 0; j < 3; ++j)
                 bytes[3 * i + j] = static_cast<unsigned char>(raw >> (8 * j));
         }
+
         std::vector<std::int32_t> out(n);
         detail::decode<3>(bytes.data(), std::span(out), spec);
         EXPECT_TRUE(std::equal(out.begin(), out.end(), codes.begin()));
@@ -473,6 +486,7 @@ TEST_F(NativeTest, BdfEndpointsAndSanitizedAnnotationRoundTrip)
     std::array<std::int32_t, 2> data{};
     EXPECT_EQ(reader.read_at(0, 0, data), data.size()) << "BDF digital endpoint round-trip";
     EXPECT_EQ(data, endpoints) << "BDF digital endpoint round-trip";
+
     std::array<double, 2> physical{};
     EXPECT_EQ(reader.read_at(0, 0, physical), physical.size());
     EXPECT_EQ(physical, (std::array<double, 2>{-1e20, 1}));

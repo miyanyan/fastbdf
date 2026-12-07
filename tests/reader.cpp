@@ -52,11 +52,13 @@ void fixture(const fs::path& path, bool discontinuous = true, bool extreme = fal
         h += field(a, n) + field(b, n) + field(c, n);
     std::ofstream out(path, std::ios::binary);
     out << h;
+
     for (int r = 0; r < 2; ++r) {
         for (int value : (extreme ? std::array<int, 3>{r ? 10 : -10, 0, 0} : std::array<int, 3>{-10, 10, 0})) {
             out.put(static_cast<char>(value));
             out.put(static_cast<char>(static_cast<unsigned>(value) >> 8));
         }
+
         auto onset = r ? (discontinuous ? "+2.125" : "+1.125") : "+0.125";
         std::string tal = onset;
         tal += '\x14';
@@ -99,6 +101,7 @@ TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
     EXPECT_EQ(r.record_onsets().size(), 2) << "discontinuous metadata";
     EXPECT_EQ(r.header().birthdate, "2000-01-01") << "structured metadata";
     EXPECT_EQ(r.header().subsecond, 125ms) << "structured metadata";
+
     EXPECT_EQ(r.read_digital(ids, {500ms, 2500ms}), (std::vector<std::vector<std::int32_t>>{{10, -10}, {0}}))
         << "discontinuous window";
     const auto after_gap = r.sample_time(ids[0], 2);
@@ -162,6 +165,7 @@ TEST_F(ReaderTest, ReusesWindowOutputCapacity)
     r.read_digital_into(ids, {0s, 3s}, reuse);
     ASSERT_EQ(reuse.size(), 2);
     auto capacity = reuse[0].capacity();
+
     r.read_digital_into(ids, {0s, 500ms}, reuse);
     ASSERT_EQ(reuse.size(), 2);
     EXPECT_EQ(reuse[0], std::vector<std::int32_t>{-10}) << "reused window capacity";
@@ -179,6 +183,7 @@ TEST_F(ReaderTest, SeeksRelativeToCurrentPositionAndEnd)
     EXPECT_EQ(cursor.tell(), 1) << "relative seek";
     cursor.rewind();
     EXPECT_EQ(cursor.tell(), 0) << "rewind";
+
     EXPECT_ERROR_CODE(cursor.seek(std::numeric_limits<std::int64_t>::min(), std::ios_base::cur),
                       Errc::invalid_argument);
     EXPECT_ERROR_CODE(cursor.seek(1, std::ios_base::end), Errc::invalid_argument);
@@ -194,6 +199,7 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
     info.add_signal({.label = "C", .samples_per_record = 3});
     info.add_signal({.label = "D", .samples_per_record = 1});
     info.add_signal({.label = "suffix", .samples_per_record = 64});
+
     // The annotation channel separates B and C, which have consecutive waveform IDs.
     auto writer = Writer::create(path, info, {.annotation_position = AnnotationPosition::middle});
     for (int record = 0; record < 6; ++record) {
@@ -203,6 +209,7 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
         writer.write_record(samples);
     }
     writer.finish();
+
     Reader reader(path);
     const TimeRange window{1250ms, 4250ms};
     const std::vector<std::int32_t> a{1033, 1034, 1035, 2032, 2033, 2034, 2035, 3032, 3033, 3034, 3035, 4032};
@@ -211,6 +218,7 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
     EXPECT_EQ(reader.read_digital(reader.select_unique({"B", "A", "B"}), window), (std::vector{b, a, b}));
     const std::vector<std::int32_t> c{1039, 1040, 2038, 2039, 2040, 3038, 3039, 3040, 4038};
     const std::vector<std::int32_t> d{2041, 3041, 4041};
+
     const auto ids = reader.select_unique({"D", "B", "A", "C", "B"});
     EXPECT_EQ(reader.read_digital(ids, window), (std::vector{d, b, a, c, b}));
 
@@ -223,6 +231,7 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
         out.push_back(std::span(storage).first(count));
         reader.read_at(id, first, std::span(expected).first(count));
     }
+
     reader.read_physical_into(ids, window, out);
     EXPECT_EQ(storage, expected);
 }

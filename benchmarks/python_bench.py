@@ -52,6 +52,7 @@ def synthetic(path, records, rate=512, channels=64):
         ([""] * channels, 32),
     ):
         header += b"".join(field(v, width) for v in values)
+
     with path.open("wb") as output:
         output.write(header)
         channel = np.arange(channels, dtype=np.int64)[:, None]
@@ -90,6 +91,7 @@ def selection(path, requested):
         candidates = [c for c in candidates if c[1] in eeg]
         if not candidates:
             raise ValueError("no EEG channels with voltage units")
+
         rate = reader.sample_rate(candidates[0][0])
         count = reader.sample_count(candidates[0][0])
         candidates = [
@@ -105,6 +107,7 @@ def selection(path, requested):
         raise ValueError("need at least four equal-rate EEG channels")
     if len({c[1] for c in candidates}) != len(candidates):
         raise ValueError("duplicate channel labels are unsupported")
+
     with open_mne(path, [c[1] for c in candidates]) as raw:
         assert raw.ch_names == [c[1] for c in candidates]
         assert raw.n_times == count and raw.info["sfreq"] == rate
@@ -222,6 +225,7 @@ def benchmark(path, args, is_synthetic=False):
         case: {engine: [] for engine in ("fastbdf", "MNE")}
         for case in ("open+first10s", "random4ch4s", "open+full")
     }
+
     rng = np.random.default_rng(args.seed)
     length = round(4 * rate)
     windows = [
@@ -231,6 +235,7 @@ def benchmark(path, args, is_synthetic=False):
         )
         for _ in range(args.windows)
     ]
+
     # Alternate implementation order per repetition; first pair is warm-up.
     for case in ("open+first10s", "open+full"):
         stop = min(count, round(10 * rate)) if case == "open+first10s" else count
@@ -262,6 +267,7 @@ def benchmark(path, args, is_synthetic=False):
                     ) % 16777216
                     check(row, (code * (500.0 / 16777215) - 200) * 1e-6)
             del results, result
+
     with fastbdf.Reader(str(path)) as reader, open_mne(path, names) as raw:
         # Same requests and outputs, resident readers; warm one request each.
         for run, (picks, start) in enumerate([windows[0]] + windows):
@@ -283,6 +289,7 @@ def benchmark(path, args, is_synthetic=False):
                     times["random4ch4s"][engine].append(elapsed)
             check(results["fastbdf"], results["MNE"])
             del results, result
+
     for case, engines in times.items():
         values = {
             engine: statistics.median(samples) for engine, samples in engines.items()

@@ -125,6 +125,7 @@ public:
         auto reader = get();
         if (reinterpret_cast<uintptr_t>(out.data()) % alignof(T)) throw nb::value_error("Output array must be aligned");
         auto buffer = std::span<T>(out.data(), out.size());
+
         nb::gil_scoped_release release;
         return reader->read_at(channel_id(*reader, channel), start, buffer);
     }
@@ -138,6 +139,7 @@ public:
         if (start > total) throw Error("Sample offset out of range");
         const auto length = (std::min)(count.value_or(total - start), total - start);
         if (length > std::vector<T>{}.max_size()) throw Error("Requested sample array too large");
+
         const auto size = static_cast<std::size_t>(length);
         auto data = std::make_unique_for_overwrite<T[]>(size ? size : 1);
         {
@@ -153,10 +155,12 @@ public:
         auto reader = get();
         if (channels.size() != out.shape(0)) throw nb::value_error("Expected one output row per channel");
         if (reinterpret_cast<uintptr_t>(out.data()) % alignof(T)) throw nb::value_error("Output array must be aligned");
+
         std::vector<std::span<T>> rows;
         rows.reserve(channels.size());
         for (size_t i = 0; i < channels.size(); ++i)
             rows.emplace_back(out.shape(1) ? out.data() + i * out.shape(1) : out.data(), out.shape(1));
+
         nb::gil_scoped_release release;
         fill_window(*reader, channels, range, rows);
     }
@@ -181,6 +185,7 @@ public:
         std::vector<std::span<T>> rows;
         rows.reserve(channels.size());
         storage.reserve(channels.size());
+
         {
             nb::gil_scoped_release release;
             for (auto channel : channels) {
@@ -188,6 +193,7 @@ public:
                 const auto last = reader->sample_index_at_or_after(channel, range.end);
                 const auto count = last - first;
                 if (count > std::vector<T>{}.max_size()) throw Error("Requested window too large");
+
                 // Give empty arrays a valid address too. Each row has its own lifetime in Python.
                 auto data = std::make_unique_for_overwrite<T[]>(count ? count : 1);
                 rows.emplace_back(data.get(), static_cast<size_t>(count));
@@ -195,6 +201,7 @@ public:
             }
             fill_window(*reader, channels, range, rows);
         }
+
         nb::list result;
         for (size_t i = 0; i < rows.size(); ++i)
             result.append(owned_array(std::move(storage[i]), rows[i].size()).cast());
@@ -231,6 +238,7 @@ void bind_sample_reads(nb::class_<PythonReader>& cls, const char* name)
     cls.def(name, &PythonReader::read_samples<Sample>, "channel"_a, "start"_a = 0, "count"_a = nb::none(),
             "Read a channel by index or unique label. start and count are native samples. "
             "Omit count to read through EOF. The returned array remains usable after close().");
+
     bind_windows<Sample, size_t, std::int64_t>(cls, "channels"_a, "start_ns"_a, "stop_ns"_a);
     bind_windows<Sample, std::string, std::int64_t>(cls, "labels"_a, "start_ns"_a, "stop_ns"_a, nb::kw_only());
     bind_windows<Sample, size_t, double>(cls, "channels"_a, "start_s"_a, "stop_s"_a, nb::kw_only());
@@ -245,6 +253,7 @@ NB_MODULE(fastbdf, m)
         .value("lazy", AnnotationMode::lazy)
         .value("all", AnnotationMode::all)
         .value("until_recording_ends", AnnotationMode::until_recording_ends);
+
     nb::class_<SignalSpec>(m, "Signal")
         .def(nb::new_([](std::string label, std::optional<std::uint32_t> samples_per_record,
                          std::optional<double> sample_rate_hz, std::string unit,
@@ -253,6 +262,7 @@ NB_MODULE(fastbdf, m)
                          std::string prefilter) {
                  if (samples_per_record.has_value() == sample_rate_hz.has_value())
                      throw nb::value_error("Specify exactly one of samples_per_record and sample_rate_hz");
+
                  SignalSpec signal{.label = std::move(label),
                                    .unit = std::move(unit),
                                    .transducer = std::move(transducer),
@@ -282,10 +292,13 @@ NB_MODULE(fastbdf, m)
             if (s.digital_range) return s.digital_range->max;
             return std::nullopt;
         });
+
     bind_writer(m);
+
     auto event_type = nb::module_::import_("collections")
                           .attr("namedtuple")("Event", "onset_s duration_s text", "module"_a = "fastbdf");
     m.attr("Event") = event_type;
+
     nb::class_<RecordingHeader>(m, "RecordingHeader")
         .def_ro("format", &RecordingHeader::format)
         .def_prop_ro("start", &RecordingHeader::start_datetime, "Local wall-clock datetime, truncated to microseconds.")
@@ -307,6 +320,7 @@ NB_MODULE(fastbdf, m)
         .def_ro("equipment", &RecordingHeader::equipment)
         .def_ro("recording_additional", &RecordingHeader::recording_additional)
         .def_prop_ro("signals", [](const RecordingHeader& h) { return h.signals; });
+
     nb::class_<PythonReader> cls(m, "Reader");
     cls.def(nb::init<const std::filesystem::path&, AnnotationMode>(), "path"_a,
             "annotation_mode"_a = AnnotationMode::all)
@@ -378,6 +392,7 @@ NB_MODULE(fastbdf, m)
             "record"_a, "Elapsed nanoseconds from the first record, including recording gaps.")
         .def("read_physical_into", &PythonReader::read_into<double>, "channel"_a, "start"_a, "out"_a.noconvert())
         .def("read_digital_into", &PythonReader::read_into<std::int32_t>, "channel"_a, "start"_a, "out"_a.noconvert());
+
     bind_sample_reads<double>(cls, "read_physical");
     bind_sample_reads<std::int32_t>(cls, "read_digital");
 }

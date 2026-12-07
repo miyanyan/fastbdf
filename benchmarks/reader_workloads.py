@@ -76,6 +76,7 @@ def measure(path, repeats, windows, concurrent):
         file_hash = hashlib.sha256(header)
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             file_hash.update(block)
+
     with fastbdf.Reader(path) as reader:
         ids = list(range(len(reader.signals)))
         if not ids:
@@ -109,6 +110,7 @@ def measure(path, repeats, windows, concurrent):
     rng = random.Random(2026)
     jumps = [rng.randrange(steps) for _ in forward]
     spread = [ids[i] for i in np.linspace(0, len(ids) - 1, len(visible), dtype=int)]
+
     traces = [
         ("scroll", visible, forward),
         ("backtrack", visible, revisit),
@@ -120,6 +122,7 @@ def measure(path, repeats, windows, concurrent):
     if len(ids) >= 8:
         middle = len(ids) // 2
         traces.append(("jump_two_pairs", ids[:2] + ids[middle : middle + 2], jumps))
+
     with fastbdf.Reader(path) as reader:
         for name, channels, starts in traces:
             requests = [(s * SECOND // 4, (s + 32) * SECOND // 4) for s in starts]
@@ -133,6 +136,7 @@ def measure(path, repeats, windows, concurrent):
                 samples.append(elapsed)
                 del rows
             timings[name] = samples
+
         overlap = (
             concurrent_reads(reader, ids, visible, jumps, repeats)
             if concurrent
@@ -165,6 +169,7 @@ def main():
     args = parser.parse_args()
     if min(args.repeats, args.windows) < 1:
         parser.error("repeats and windows must be positive")
+
     results = [
         measure(path, args.repeats, args.windows, args.concurrent)
         for path in args.files

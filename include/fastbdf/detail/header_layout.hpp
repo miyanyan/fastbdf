@@ -16,7 +16,7 @@ struct HeaderField
 
     constexpr std::string_view read(std::string_view header) const { return header.substr(offset, width); }
 
-  // Signal fields are stored column by column, with one entry per signal.
+    // Signal fields are stored column by column, with one entry per signal.
     constexpr std::size_t column_offset(std::size_t signals, std::size_t index) const
     {
         return offset * signals + width * index;

@@ -61,6 +61,7 @@ void check_codes(const std::filesystem::path& path, const RecordingInfo& info, c
             ASSERT_EQ(reader.record_count(), records.size()) << "record count";
             ASSERT_EQ(hdr->datarecords_in_file, static_cast<long long>(records.size())) << "record count";
         }
+
         for (size_t r = 0; r < records.size(); ++r) {
             size_t offset = 0;
             for (size_t c = 0; c < info.signals.size(); ++c) {
@@ -95,6 +96,7 @@ void compare_writers(const std::filesystem::path& dir, const char* name, const R
     auto prefix = std::string(name);
     auto fast = dir / (prefix + "-fast" + (bdf ? ".bdf" : ".edf"));
     auto ref = dir / (prefix + "-ref" + (bdf ? ".bdf" : ".edf"));
+
     auto writer = Writer::create(fast, info);
     int h = edfopen_file_writeonly(ref.string().c_str(), bdf ? EDFLIB_FILETYPE_BDFPLUS : EDFLIB_FILETYPE_EDFPLUS,
                                    static_cast<int>(info.signals.size()));
@@ -114,6 +116,7 @@ void compare_writers(const std::filesystem::path& dir, const char* name, const R
                 ASSERT_EQ(edf_set_physical_maximum(h, id, s.physical_range.max), 0) << "configure reference";
             }
         }
+
         ASSERT_NO_FATAL_FAILURE(write(writer, h));
         writer.finish();
     }
@@ -127,6 +130,7 @@ void short_edf(const std::filesystem::path& dir)
     RecordingInfo info;
     info.add_signal({.label = "full", .samples_per_record = 5});
     info.add_signal({.label = "limited", .digital_range = DigitalRange{-10, 10}, .samples_per_record = 4});
+
     std::vector<short> first{-32768, -32767, 0, 32766, 32767, -11, -10, 10, 11};
     std::vector<short> second{32767, 1, -1, 0, -32768, 9, -9, 32767, -32768};
     compare_writers(dir, "short", info,
@@ -156,6 +160,7 @@ void digital_bdf(const std::filesystem::path& dir)
     clipped.front() = lo;
     clipped[8] = hi;
     Codes packed_codes{hi, hi - 1, 1, 0, -1, lo + 1, lo, -65537, 65536, 255, -256};
+
     std::vector<std::byte> packed;
     for (int code : packed_codes)
         for (unsigned shift : {0u, 8u, 16u})
@@ -196,7 +201,7 @@ void negative_gain(const std::filesystem::path& dir, Format fmt)
                                 -8};
     Codes expected{-2, -2, -1, -1, 0, 0, 0, 1, 1, 2, 2, -100, -100, 50, 200, 200};
     Codes reference = expected;
-  // At physical_min = 19, EDFlib truncates -99.99999999999999 to -99.
+    // At physical_min = 19, EDFlib truncates -99.99999999999999 to -99.
     reference[12] = -99;
     compare_writers(dir, "negative", info, {expected, expected},
                     [&](Writer& w, int h) {
