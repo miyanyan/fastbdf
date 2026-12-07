@@ -38,18 +38,21 @@ void fixture(const fs::path& path, bool discontinuous = true, bool extreme = fal
     h += field("P M 01-JAN-2000 N", 80) + field("Startdate 01-JAN-2024 X X X", 80) + "01.01.24" + "00.00.00";
     h +=
         field("1024", 8) + field(discontinuous ? "EDF+D" : "EDF+C", 44) + field("2", 8) + field("1", 8) + field("3", 4);
-    for (auto [a, b, c, n] : std::initializer_list<std::tuple<std::string, std::string, std::string, unsigned>>{
-             {"A", "B", "EDF Annotations", 16},
-             {"", "", "", 80},
-             {"uV", "C", "", 8},
-             {extreme ? "-1e308" : "-1", "-1", "-1", 8},
-             {extreme ? "1e308" : "1", "1", "1", 8},
-             {"-10", "-10", "-32768", 8},
-             {"10", "10", "32767", 8},
-             {"", "", "", 80},
-             {"2", "1", "32", 8},
-             {"", "", "", 32}})
-        h += field(a, n) + field(b, n) + field(c, n);
+    const std::tuple<std::string, std::string, std::string, unsigned> fields[] = {
+        {"A", "B", "EDF Annotations", 16}, // label
+        {"", "", "", 80}, // transducer
+        {"uV", "C", "", 8}, // unit
+        {extreme ? "-1e308" : "-1", "-1", "-1", 8}, // physical minimum
+        {extreme ? "1e308" : "1", "1", "1", 8}, // physical maximum
+        {"-10", "-10", "-32768", 8}, // digital minimum
+        {"10", "10", "32767", 8}, // digital maximum
+        {"", "", "", 80}, // prefilter
+        {"2", "1", "32", 8}, // samples per record
+        {"", "", "", 32}, // reserved
+    };
+    for (const auto& [channel_a, channel_b, annotation, width] : fields)
+        h += field(channel_a, width) + field(channel_b, width) + field(annotation, width);
+
     std::ofstream out(path, std::ios::binary);
     out << h;
 

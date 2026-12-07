@@ -40,8 +40,8 @@ inline std::int64_t integer(std::string_view s, const char* field)
     auto t = trim_spaces(s);
     if (t.size() >= 2 && t[0] == '+' && t[1] >= '0' && t[1] <= '9') t.remove_prefix(1);
     std::int64_t n{};
-    auto [p, e] = std::from_chars(t.data(), t.data() + t.size(), n);
-    if (e != std::errc{} || p != t.data() + t.size() || t.empty()) throw Error(std::string("Invalid ") + field);
+    const auto [ptr, ec] = std::from_chars(t.data(), t.data() + t.size(), n);
+    if (ec != std::errc{} || ptr != t.data() + t.size() || t.empty()) throw Error(std::string("Invalid ") + field);
     return n;
 }
 
@@ -50,8 +50,8 @@ inline double number(std::string_view s, const char* field)
     auto t = trim_spaces(s);
     double n{};
     if (!t.empty() && t.front() == '+') t.remove_prefix(1);
-    auto [p, e] = std::from_chars(t.data(), t.data() + t.size(), n);
-    if (e != std::errc{} || p != t.data() + t.size() || t.empty() || !(std::isfinite)(n))
+    const auto [ptr, ec] = std::from_chars(t.data(), t.data() + t.size(), n);
+    if (ec != std::errc{} || ptr != t.data() + t.size() || t.empty() || !(std::isfinite)(n))
         throw Error(std::string("Invalid ") + field);
     return n;
 }
@@ -102,29 +102,29 @@ inline void parse_identification(RecordingInfo& info)
 
     std::string_view patient_tail = info.patient;
     std::string_view recording_tail = info.recording;
-    auto p = identification_fields<4>(patient_tail);
-    auto r = identification_fields<5>(recording_tail);
-    if (r[0] != "Startdate") throw Error("Invalid EDF+ identification fields");
+    const auto [patient_code, sex, birthdate, patient_name] = identification_fields<4>(patient_tail);
+    const auto [start_marker, start_date, admin_code, technician, equipment] = identification_fields<5>(recording_tail);
+    if (start_marker != "Startdate") throw Error("Invalid EDF+ identification fields");
 
-    info.patient_code = decoded(p[0]);
-    info.sex = decoded(p[1]);
+    info.patient_code = decoded(patient_code);
+    info.sex = decoded(sex);
     if (!info.sex.empty() && info.sex != "M" && info.sex != "F") throw Error("Invalid patient sex");
-    info.birthdate = decoded(p[2]);
-    info.patient_name = decoded(p[3]);
+    info.birthdate = decoded(birthdate);
+    info.patient_name = decoded(patient_name);
     if (!info.birthdate.empty()) {
         const auto date = parse_extended_date(info.birthdate, "patient birthdate");
         info.birthdate = std::format("{:%F}", date);
     }
     info.patient_additional = patient_tail;
 
-    info.admin_code = decoded(r[2]);
-    info.technician = decoded(r[3]);
-    info.equipment = decoded(r[4]);
+    info.admin_code = decoded(admin_code);
+    info.technician = decoded(technician);
+    info.equipment = decoded(equipment);
     info.recording_additional = recording_tail;
 
     // EDF+ uses the unambiguous four-digit date in the recording field.
-    if (r[1] != "X") {
-        const auto date = parse_extended_date(r[1], "EDF+ start date");
+    if (start_date != "X") {
+        const auto date = parse_extended_date(start_date, "EDF+ start date");
         auto original = std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(info.start)};
         if (original.month() != date.month() || original.day() != date.day() ||
             int(original.year()) % 100 != int(date.year()) % 100)
