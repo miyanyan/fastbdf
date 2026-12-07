@@ -25,7 +25,8 @@
 namespace fastbdf
 {
 template<class R>
-concept SampleOutput = std::convertible_to<R, std::span<std::int32_t>> || std::convertible_to<R, std::span<double>>;
+concept SampleOutput = std::convertible_to<R, std::span<std::int32_t>> || std::convertible_to<R, std::span<float>> ||
+                       std::convertible_to<R, std::span<double>>;
 
 // Position-independent reads and independent Cursor objects may run
 // concurrently. Each cursor tracks its own sample position.
@@ -261,6 +262,11 @@ public:
         return read_at_impl(id, first, out);
     }
 
+    std::size_t read_at(std::size_t id, std::uint64_t first, std::span<float> out) const
+    {
+        return read_at_impl(id, first, out);
+    }
+
     /// Read digital samples in the requested channel order. For sparse windows spanning several records,
     /// requesting physically adjacent channels in signals() order can reduce I/O calls.
     std::vector<std::vector<std::int32_t>> read_digital(std::span<const std::size_t> ids, TimeRange range) const
@@ -270,9 +276,10 @@ public:
 
     /// Read physical samples in the requested channel order. For sparse windows spanning several records,
     /// requesting physically adjacent channels in signals() order can reduce I/O calls.
-    std::vector<std::vector<double>> read_physical(std::span<const std::size_t> ids, TimeRange range) const
+    template<PhysicalSample T = double>
+    std::vector<std::vector<T>> read_physical(std::span<const std::size_t> ids, TimeRange range) const
     {
-        return window<double>(ids, range);
+        return window<T>(ids, range);
     }
 
     /// Fill reusable rows in the requested channel order. Each row keeps its native sample count and skips gaps.
@@ -287,8 +294,8 @@ public:
     /// Fill reusable rows in the requested channel order. Each row keeps its native sample count and skips gaps.
     /// For sparse windows spanning several records, request physically adjacent channels in signals() order to reduce
     /// I/O.
-    void read_physical_into(std::span<const std::size_t> ids, TimeRange range,
-                            std::vector<std::vector<double>>& out) const
+    template<PhysicalSample T>
+    void read_physical_into(std::span<const std::size_t> ids, TimeRange range, std::vector<std::vector<T>>& out) const
     {
         window_into(ids, range, out);
     }
@@ -304,6 +311,11 @@ public:
     /// For sparse windows spanning several records, request physically adjacent channels in signals() order to reduce
     /// I/O.
     void read_physical_into(std::span<const std::size_t> ids, TimeRange range, std::span<std::span<double>> out) const
+    {
+        window_into(ids, range, out);
+    }
+
+    void read_physical_into(std::span<const std::size_t> ids, TimeRange range, std::span<std::span<float>> out) const
     {
         window_into(ids, range, out);
     }

@@ -28,7 +28,7 @@ inline void unpack_samples(const unsigned char* ptr, std::span<T> out, Convert c
 {
     if constexpr (Width == 3 && std::endian::native == std::endian::little) {
         if (out.empty()) return;
-        out.front() = convert(load_signed_le<3>(ptr));
+        out.front() = static_cast<T>(convert(load_signed_le<3>(ptr)));
 
         // Use the preceding sample's last byte as padding for each unaligned word.
         // Every load ends exactly at the end of the sample being decoded.
@@ -36,12 +36,12 @@ inline void unpack_samples(const unsigned char* ptr, std::span<T> out, Convert c
             ptr += Width;
             std::int32_t word;
             std::memcpy(&word, ptr - 1, sizeof(word));
-            sample = convert(word >> 8);
+            sample = static_cast<T>(convert(word >> 8));
         }
     }
     else {
         for (auto& sample : out) {
-            sample = convert(load_signed_le<Width>(ptr));
+            sample = static_cast<T>(convert(load_signed_le<Width>(ptr)));
             ptr += Width;
         }
     }

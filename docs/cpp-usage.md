@@ -9,10 +9,13 @@ using namespace std::chrono_literals;
 fastbdf::Reader file("night.bdf");
 auto ids = file.select_unique({"Fp1", "Temp"});
 auto values = file.read_physical(ids, {30s, 40s});
+auto values32 = file.read_physical<float>(ids, {30s, 40s});
 auto first = file.sample_index_at_or_after(ids[0], 30s);
 ```
 
 `values[i]` 对应 `ids[i]`，各通道保留自己的样本数。时间相对于实际记录起点，窗口包含起点并排除终点。超出文件尾的部分返回空或短结果。通道 ID 从 0 开始，仅计入普通信号。标签有重名时可以遍历 `signals()` 选择 ID。反复翻页可用 `read_physical_into(ids, range, values)` 或 `read_digital_into` 复用结果容量。
+
+EDF 和 BDF 的物理量读取默认返回 `double`。`read_physical<float>` 在双精度标定后直接写出单精度样本，每个输出样本占 4 字节。`read_at`、游标的 `read` 和 `read_physical_into` 按目标缓冲区类型选择精度。
 
 `file.signals()` 按文件顺序列出波形通道，`file.signals()[id].label` 就是该 ID 的标签。跨多条记录读取少数通道时，优先按 ID 升序请求物理相邻的通道。例如，显示顺序为 `[3, 2, 1, 0]` 时，可以按 `[0, 1, 2, 3]` 读取，再反向遍历结果。EDF+/BDF+ 的注释通道不占波形 ID，所以相邻 ID 在文件中也可能隔着注释区。
 
