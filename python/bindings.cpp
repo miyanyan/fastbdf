@@ -263,13 +263,17 @@ NB_MODULE(fastbdf, m)
                  if (samples_per_record.has_value() == sample_rate_hz.has_value())
                      throw nb::value_error("Specify exactly one of samples_per_record and sample_rate_hz");
 
+                 const auto& [physical_min, physical_max] = physical_range;
                  SignalSpec signal{.label = std::move(label),
                                    .unit = std::move(unit),
                                    .transducer = std::move(transducer),
                                    .prefilter = std::move(prefilter),
-                                   .physical_range = {physical_range.first, physical_range.second},
+                                   .physical_range = {physical_min, physical_max},
                                    .samples_per_record = samples_per_record.value_or(0)};
-                 if (digital_range) signal.digital_range = DigitalRange{digital_range->first, digital_range->second};
+                 if (digital_range) {
+                     const auto& [digital_min, digital_max] = *digital_range;
+                     signal.digital_range = DigitalRange{digital_min, digital_max};
+                 }
                  if (sample_rate_hz) return make_rate_signal(std::move(signal), *sample_rate_hz);
                  return nb::cast(std::move(signal));
              }),

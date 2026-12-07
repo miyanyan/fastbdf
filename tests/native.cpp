@@ -79,17 +79,21 @@ void classic_fixture(const fs::path& path, bool bdf)
                         : "0       ";
     h += field("patient-42", 80) + field("night", 80) + "31.12.24" + "23.59.58";
     h += field("768", 8) + field("", 44) + field("3", 8) + field("0.5", 8) + field("2", 4);
-    for (auto [a, b, n] : std::initializer_list<std::tuple<std::string, std::string, unsigned>>{{"EEG", "Temp", 16},
-                                                                                                {"AgCl", "Therm", 80},
-                                                                                                {"uV", "C", 8},
-                                                                                                {"10", "-100", 8},
-                                                                                                {"-10", "100", 8},
-                                                                                                {"-10", "-100", 8},
-                                                                                                {"+10", "+100", 8},
-                                                                                                {"HP:0.1Hz", "", 80},
-                                                                                                {"3", "1", 8},
-                                                                                                {"", "", 32}})
-        h += field(a, n) + field(b, n);
+    const std::tuple<std::string, std::string, unsigned> fields[] = {
+        {"EEG", "Temp", 16}, // label
+        {"AgCl", "Therm", 80}, // transducer
+        {"uV", "C", 8}, // unit
+        {"10", "-100", 8}, // physical minimum
+        {"-10", "100", 8}, // physical maximum
+        {"-10", "-100", 8}, // digital minimum
+        {"+10", "+100", 8}, // digital maximum
+        {"HP:0.1Hz", "", 80}, // prefilter
+        {"3", "1", 8}, // samples per record
+        {"", "", 32}, // reserved
+    };
+    for (const auto& [eeg, temperature, width] : fields)
+        h += field(eeg, width) + field(temperature, width);
+
     std::ofstream f(path, std::ios::binary);
     f << h;
 

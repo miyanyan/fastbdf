@@ -451,17 +451,20 @@ private:
     static void prepare_window(std::vector<std::vector<T>>& out, const std::vector<SampleBounds>& bounds)
     {
         out.resize(bounds.size());
-        for (std::size_t i = 0; i < bounds.size(); ++i)
-            out[i].resize(static_cast<std::size_t>(bounds[i].second - bounds[i].first));
+        for (std::size_t i = 0; i < bounds.size(); ++i) {
+            const auto& [begin, end] = bounds[i];
+            out[i].resize(static_cast<std::size_t>(end - begin));
+        }
     }
 
     template<class T>
     static void prepare_window(std::span<std::span<T>> out, const std::vector<SampleBounds>& bounds)
     {
         if (out.size() != bounds.size()) throw Error("Window output must have one row per requested signal");
-        for (std::size_t i = 0; i < bounds.size(); ++i)
-            if (out[i].size() != bounds[i].second - bounds[i].first)
-                throw Error("Window output length differs from native sample count");
+        for (std::size_t i = 0; i < bounds.size(); ++i) {
+            const auto& [begin, end] = bounds[i];
+            if (out[i].size() != end - begin) throw Error("Window output length differs from native sample count");
+        }
     }
 
     template<class T>
@@ -481,15 +484,16 @@ private:
     void decode_window_record(const detail::Channel& ch, SampleBounds bounds, std::uint64_t record,
                               const char* channel_data, std::span<T> out) const
     {
+        const auto& [window_begin, window_end] = bounds;
         const auto base = record * ch.spec.samples_per_record;
-        const auto begin = (std::max)(bounds.first, base);
-        const auto end = (std::min)(bounds.second, base + ch.spec.samples_per_record);
+        const auto begin = (std::max)(window_begin, base);
+        const auto end = (std::min)(window_end, base + ch.spec.samples_per_record);
         if (begin >= end) return;
 
         auto ptr = reinterpret_cast<const unsigned char*>(channel_data + (begin - base) * header_.width);
         detail::decode(
             header_.width, ptr,
-            out.subspan(static_cast<std::size_t>(begin - bounds.first), static_cast<std::size_t>(end - begin)),
+            out.subspan(static_cast<std::size_t>(begin - window_begin), static_cast<std::size_t>(end - begin)),
             ch.spec);
     }
 

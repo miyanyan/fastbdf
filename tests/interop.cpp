@@ -716,26 +716,26 @@ protected:
 
 TEST_P(AnnotationModes, MatchesEdflib)
 {
-    const auto bdf = std::get<0>(GetParam());
-    const auto tracks = std::get<1>(GetParam());
-    const auto mode = std::get<2>(GetParam());
+    const auto& [bdf, tracks, mode] = GetParam();
     annotation_modes(directory.path(), bdf, tracks, mode);
+}
+
+static std::string annotation_case_name(const testing::TestParamInfo<AnnotationModes::ParamType>& parameter)
+{
+    const auto& [bdf, tracks, mode] = parameter.param;
+    const char* name = mode == AnnotationMode::none   ? "None"
+                       : mode == AnnotationMode::lazy ? "Lazy"
+                       : mode == AnnotationMode::all  ? "All"
+                                                      : "UntilRecordingEnds";
+    return std::string(bdf ? "BDF" : "EDF") + "Tracks" + std::to_string(tracks) + name;
 }
 
 INSTANTIATE_TEST_SUITE_P(FormatsAndTracks, AnnotationModes,
                          testing::Combine(testing::Bool(), testing::Values(std::size_t{1}, std::size_t{2}),
                                           testing::Values(AnnotationMode::none, AnnotationMode::lazy,
                                                           AnnotationMode::all, AnnotationMode::until_recording_ends)),
-                         [](const testing::TestParamInfo<AnnotationModes::ParamType>& parameter) {
-                             const auto bdf = std::get<0>(parameter.param);
-                             const auto tracks = std::get<1>(parameter.param);
-                             const auto mode = std::get<2>(parameter.param);
-                             const char* name = mode == AnnotationMode::none   ? "None"
-                                                : mode == AnnotationMode::lazy ? "Lazy"
-                                                : mode == AnnotationMode::all  ? "All"
-                                                                               : "UntilRecordingEnds";
-                             return std::string(bdf ? "BDF" : "EDF") + "Tracks" + std::to_string(tracks) + name;
-                         });
+                         annotation_case_name);
+
 static std::vector<std::filesystem::path> external_files;
 
 TEST(InteropExternal, MatchesEdflib)
