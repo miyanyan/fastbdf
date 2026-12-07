@@ -444,22 +444,88 @@ TEST(NativeLinkage, HeaderOnlyCrossTranslationUnit)
     EXPECT_EQ(nanoseconds_in_one_second(), 1'000'000'000);
 }
 
-TEST(SampleCodec, UnpacksBdfRowsWithoutPadding)
+TEST(SampleCodec, DecodesUnpaddedRowsAcrossBlockBoundaries)
 {
-    const SignalSpec spec{.digital_range = DigitalRange{-8388608, 8388607}};
-    const std::array<std::int32_t, 5> codes{-8388608, 8388607, -1, 0, -123456};
-    detail::decode<3>(nullptr, std::span<std::int32_t>{}, spec);
-    for (std::size_t n = 1; n <= codes.size(); ++n) {
-        std::vector<unsigned char> bytes(3 * n);
-        for (std::size_t i = 0; i < n; ++i) {
-            const auto raw = static_cast<std::uint32_t>(codes[i]);
-            for (unsigned j = 0; j < 3; ++j)
-                bytes[3 * i + j] = static_cast<unsigned char>(raw >> (8 * j));
+    for (unsigned width : {2u, 3u}) {
+        const auto limits = width == 2 ? detail::edf_spec.digital_range : detail::bdf_spec.digital_range;
+        const std::array<std::int32_t, 19> codes{limits.min,
+                                                 limits.max,
+                                                 -1,
+                                                 0,
+                                                 limits.min / 7,
+                                                 1,
+                                                 0x1234,
+                                                 -0x1234,
+                                                 limits.min + 1,
+                                                 limits.max / 3,
+                                                 -2,
+                                                 256,
+                                                 -256,
+                                                 0x81,
+                                                 -0x81,
+                                                 42,
+                                                 -42,
+                                                 755,
+                                                 -955};
+        for (const auto digital : {limits, DigitalRange{-768, 845}}) {
+            const SignalSpec spec{.physical_range = {42.0 - 2 * digital.min, 42.0 - 2 * digital.max},
+                                  .digital_range = digital};
+            for (std::size_t n = 0; n <= codes.size(); ++n) {
+                std::vector<unsigned char> bytes(1 + width * n);
+                for (std::size_t i = 0; i < n; ++i) {
+                    const auto raw = static_cast<std::uint32_t>(codes[i]);
+                    for (unsigned j = 0; j < width; ++j)
+                        bytes[1 + width * i + j] = static_cast<unsigned char>(raw >> (8 * j));
+                }
+                std::vector<std::int32_t> out(n);
+                std::vector<double> physical(n);
+                std::vector<float> single(n);
+                const auto* input = n == 0 ? nullptr : bytes.data() + 1;
+                detail::decode(width, input, std::span(out), spec);
+                detail::decode(width, input, std::span(physical), spec);
+                detail::decode(width, input, std::span(single), spec);
+                for (std::size_t i = 0; i < n; ++i) {
+                    const auto clipped = std::clamp(codes[i], digital.min, digital.max);
+                    EXPECT_EQ(out[i], clipped);
+                    EXPECT_EQ(physical[i], 42.0 - 2 * clipped);
+                    EXPECT_EQ(single[i], static_cast<float>(physical[i]));
+                }
+            }
         }
+    }
+}
 
-        std::vector<std::int32_t> out(n);
-        detail::decode<3>(bytes.data(), std::span(out), spec);
-        EXPECT_TRUE(std::equal(out.begin(), out.end(), codes.begin()));
+TEST(SampleCodec, PreservesEndpointsInBlocksAndTail)
+{
+    for (unsigned width : {2u, 3u}) {
+        const auto limits = width == 2 ? detail::edf_spec.digital_range : detail::bdf_spec.digital_range;
+        std::vector<unsigned char> bytes(10 * width);
+        for (unsigned i = 0; i < 10; ++i) {
+            const auto raw = static_cast<std::uint32_t>(i % 2 ? limits.max : limits.min);
+            for (unsigned j = 0; j < width; ++j)
+                bytes[i * width + j] = static_cast<unsigned char>(raw >> (8 * j));
+        }
+        for (const auto digital : {limits, DigitalRange{-50, 75}}) {
+            for (const auto physical :
+                 {PhysicalRange{-0.0, 1}, PhysicalRange{-1e20, 1}, PhysicalRange{100, -0.0}, PhysicalRange{-0.1, 0.5},
+                  PhysicalRange{-0.1, 0.3}, PhysicalRange{-1e308, 1e308}, PhysicalRange{0, 1e-310}}) {
+                const SignalSpec spec{.physical_range = physical, .digital_range = digital};
+                std::array<double, 10> values;
+                std::array<float, 10> single;
+                std::array<std::int32_t, 10> codes;
+                detail::decode(width, bytes.data(), std::span<double>(values), spec);
+                detail::decode(width, bytes.data(), std::span<float>(single), spec);
+                detail::decode(width, bytes.data(), std::span<std::int32_t>(codes), spec);
+                for (std::size_t i = 0; i < values.size(); ++i) {
+                    const auto expected = i % 2 ? physical.max : physical.min;
+                    EXPECT_EQ(values[i], expected);
+                    EXPECT_EQ(std::signbit(values[i]), std::signbit(expected));
+                    EXPECT_EQ(single[i], static_cast<float>(values[i]));
+                    EXPECT_EQ(std::signbit(single[i]), std::signbit(expected));
+                    EXPECT_EQ(codes[i], i % 2 ? digital.max : digital.min);
+                }
+            }
+        }
     }
 }
 

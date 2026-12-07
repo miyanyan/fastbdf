@@ -1,0 +1,174 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <type_traits>
+
+#if (!defined(FASTBDF_USE_SIMD) || FASTBDF_USE_SIMD) && !defined(_M_ARM64EC) && \
+    ((defined(__x86_64__) && defined(__SSE2__)) || (defined(_MSC_VER) && defined(_M_X64)))
+#    define FASTBDF_DETAIL_SSE2
+#    if defined(__SSSE3__) || (defined(_MSC_VER) && defined(__AVX__))
+#        define FASTBDF_DETAIL_BYTE_SHUFFLE 1
+#        include <immintrin.h>
+#    elif defined(_MSC_VER) && !defined(__clang__) && _MSC_VER >= 1940
+#        include <immintrin.h>
+#        include <isa_availability.h>
+#        ifdef __IA_SUPPORT_SSE42
+// MSVC /arch:SSE4.2 has no predefined SSE4.2 macro. This intrinsic queries
+// the compilation target and folds to a constant without inspecting the CPU.
+#            define FASTBDF_DETAIL_BYTE_SHUFFLE __check_arch_support(__IA_SUPPORT_SSE42, 0)
+#        endif
+#    else
+#        include <emmintrin.h>
+#    endif
+#endif
+
+#include <fastbdf/types.hpp>
+
+namespace fastbdf::detail
+{
+
+#ifdef FASTBDF_DETAIL_SSE2
+// Four consecutive 24-bit samples start at byte 0 or 4 of this load.
+template<int Start>
+inline __m128i unpack_four_bdf(__m128i bytes)
+{
+#    ifdef FASTBDF_DETAIL_BYTE_SHUFFLE
+    if (FASTBDF_DETAIL_BYTE_SHUFFLE) {
+        const auto order = _mm_setr_epi8(-1, Start, Start + 1, Start + 2, -1, Start + 3, Start + 4, Start + 5, -1,
+                                         Start + 6, Start + 7, Start + 8, -1, Start + 9, Start + 10, Start + 11);
+        return _mm_srai_epi32(_mm_shuffle_epi8(bytes, order), 8);
+    }
+#    endif
+    bytes = _mm_srli_si128(bytes, Start);
+    // Each 64-bit lane now starts with two samples. Place both sign bits at
+    // bit 31 of their respective 32-bit lanes before the arithmetic shift.
+    const auto pairs = _mm_unpacklo_epi64(bytes, _mm_srli_si128(bytes, 6));
+    const auto even_lanes = _mm_set_epi32(0, -1, 0, -1);
+    const auto even = _mm_and_si128(even_lanes, _mm_slli_epi32(pairs, 8));
+    const auto odd = _mm_andnot_si128(even_lanes, _mm_slli_epi64(pairs, 16));
+    return _mm_srai_epi32(_mm_or_si128(even, odd), 8);
+}
+
+struct SampleBlock
+{
+    __m128i first;
+    __m128i second;
+};
+
+template<std::size_t Width, bool FullRange>
+inline SampleBlock load_sample_block(const unsigned char* ptr, DigitalRange digital)
+{
+    auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr));
+    if constexpr (Width == edf_spec.sample_bytes) {
+        if constexpr (!FullRange) {
+            bytes = _mm_max_epi16(bytes, _mm_set1_epi16(static_cast<short>(digital.min)));
+            bytes = _mm_min_epi16(bytes, _mm_set1_epi16(static_cast<short>(digital.max)));
+        }
+        const auto sign = _mm_srai_epi16(bytes, 15);
+        return {_mm_unpacklo_epi16(bytes, sign), _mm_unpackhi_epi16(bytes, sign)};
+    }
+    else {
+        static_assert(Width == bdf_spec.sample_bytes);
+        // The two overlapping loads cover exactly eight 24-bit samples.
+        const auto last = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr + 8));
+        const auto clip = [&](const __m128i raw) {
+            if constexpr (FullRange) return raw;
+            const auto lo = _mm_set1_epi32(digital.min);
+            const auto hi = _mm_set1_epi32(digital.max);
+            const auto below = _mm_cmpgt_epi32(lo, raw);
+            const auto above = _mm_cmpgt_epi32(raw, hi);
+            const auto inside = _mm_andnot_si128(_mm_or_si128(below, above), raw);
+            return _mm_or_si128(inside, _mm_or_si128(_mm_and_si128(below, lo), _mm_and_si128(above, hi)));
+        };
+        return {clip(unpack_four_bdf<0>(bytes)), clip(unpack_four_bdf<4>(last))};
+    }
+}
+
+template<bool ExactEndpoints, class T>
+inline void store_physical_four(T* out, __m128i codes, DigitalRange digital, PhysicalRange physical, double gain)
+{
+#    ifdef __AVX2__
+    const auto raw = _mm256_cvtepi32_pd(codes);
+    const auto lo = _mm256_set1_pd(digital.min);
+    auto value =
+        _mm256_add_pd(_mm256_set1_pd(physical.min), _mm256_mul_pd(_mm256_sub_pd(raw, lo), _mm256_set1_pd(gain)));
+    if constexpr (!ExactEndpoints) {
+        const auto at_min = _mm256_cmp_pd(raw, lo, _CMP_EQ_OQ);
+        const auto at_max = _mm256_cmp_pd(raw, _mm256_set1_pd(digital.max), _CMP_EQ_OQ);
+        value = _mm256_blendv_pd(value, _mm256_set1_pd(physical.min), at_min);
+        value = _mm256_blendv_pd(value, _mm256_set1_pd(physical.max), at_max);
+    }
+    if constexpr (std::is_same_v<T, float>)
+        _mm_storeu_ps(out, _mm256_cvtpd_ps(value));
+    else
+        _mm256_storeu_pd(out, value);
+#    else
+    const auto scale_pair = [&](const __m128i pair) {
+        const auto raw = _mm_cvtepi32_pd(pair);
+        const auto lo = _mm_set1_pd(digital.min);
+        auto value = _mm_add_pd(_mm_set1_pd(physical.min), _mm_mul_pd(_mm_sub_pd(raw, lo), _mm_set1_pd(gain)));
+        if constexpr (!ExactEndpoints) {
+            const auto at_min = _mm_cmpeq_pd(raw, lo);
+            const auto at_max = _mm_cmpeq_pd(raw, _mm_set1_pd(digital.max));
+            value = _mm_or_pd(_mm_andnot_pd(at_min, value), _mm_and_pd(at_min, _mm_set1_pd(physical.min)));
+            value = _mm_or_pd(_mm_andnot_pd(at_max, value), _mm_and_pd(at_max, _mm_set1_pd(physical.max)));
+        }
+        return value;
+    };
+    const auto first = scale_pair(codes);
+    const auto second = scale_pair(_mm_srli_si128(codes, 8));
+    if constexpr (std::is_same_v<T, float>) {
+        _mm_storeu_ps(out, _mm_movelh_ps(_mm_cvtpd_ps(first), _mm_cvtpd_ps(second)));
+    }
+    else {
+        _mm_storeu_pd(out, first);
+        _mm_storeu_pd(out + 2, second);
+    }
+#    endif
+}
+#endif
+
+template<std::size_t Width, bool FullRange, bool ExactEndpoints, class T>
+inline std::size_t decode_sample_blocks(const unsigned char* ptr, std::span<T> out, const SignalSpec& signal,
+                                        double gain)
+{
+#ifdef FASTBDF_DETAIL_SSE2
+    if constexpr (PhysicalSample<T> || std::is_same_v<T, std::int32_t>) {
+        const auto digital = *signal.digital_range;
+        const auto count = out.size() - out.size() % 8;
+        for (std::size_t i = 0; i < count; i += 8, ptr += 8 * Width) {
+            const auto block = load_sample_block<Width, FullRange>(ptr, digital);
+            if constexpr (std::is_same_v<T, std::int32_t>) {
+#    ifdef __AVX2__
+                // Assemble the output in registers. MSVC may otherwise merge two
+                // adjacent stores by spilling both halves and reloading them.
+                _mm256_storeu_si256(reinterpret_cast<__m256i*>(out.data() + i),
+                                    _mm256_set_m128i(block.second, block.first));
+#    else
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(out.data() + i), block.first);
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(out.data() + i + 4), block.second);
+#    endif
+            }
+            else {
+                store_physical_four<ExactEndpoints>(out.data() + i, block.first, digital, signal.physical_range, gain);
+                store_physical_four<ExactEndpoints>(out.data() + i + 4, block.second, digital, signal.physical_range,
+                                                    gain);
+            }
+        }
+        return count;
+    }
+#else
+    (void)ptr;
+    (void)out;
+    (void)signal;
+    (void)gain;
+#endif
+    return 0;
+}
+
+} // namespace fastbdf::detail
+
+#undef FASTBDF_DETAIL_BYTE_SHUFFLE
+#undef FASTBDF_DETAIL_SSE2

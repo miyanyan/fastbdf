@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <utility>
 
+#include <fastbdf/detail/sample_simd.hpp>
 #include <fastbdf/types.hpp>
 
 namespace fastbdf::detail
@@ -17,6 +18,11 @@ template<std::size_t Width>
 constexpr std::int32_t load_signed_le(const unsigned char* ptr)
 {
     static_assert(Width == edf_spec.sample_bytes || Width == bdf_spec.sample_bytes);
+    if constexpr (Width == edf_spec.sample_bytes && std::endian::native == std::endian::little) {
+        std::int16_t word;
+        std::memcpy(&word, ptr, sizeof(word));
+        return word;
+    }
     std::uint32_t bits = std::uint32_t(ptr[0]) | (std::uint32_t(ptr[1]) << 8);
     if constexpr (Width == bdf_spec.sample_bytes) bits |= std::uint32_t(ptr[2]) << 16;
     constexpr std::int32_t sign_bit = 1 << (Width * 8 - 1);
@@ -47,31 +53,76 @@ inline void unpack_samples(const unsigned char* ptr, std::span<T> out, Convert c
     }
 }
 
-template<std::size_t Width, class T>
-inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec& s)
+inline bool scale_preserves_endpoints(PhysicalRange physical, double codes, double gain)
 {
-    const auto digital = *s.digital_range;
+    const auto bits = [](double value) { return std::bit_cast<std::uint64_t>(value); };
+    // A caller's compiler can contract the multiply-add. Both rounding paths
+    // must reproduce the declared endpoint, including its sign for zero.
+    const volatile double rounded_span = codes * gain;
+    return bits(physical.min + 0.0 * gain) == bits(physical.min) &&
+           bits(physical.min + rounded_span) == bits(physical.max) &&
+           bits(std::fma(codes, gain, physical.min)) == bits(physical.max);
+}
+
+template<std::size_t Width, bool FullRange, bool ExactEndpoints, class T>
+inline void decode_linear_samples(const unsigned char* ptr, std::span<T> out, const SignalSpec& signal, double gain)
+{
+    const auto n = decode_sample_blocks<Width, FullRange, ExactEndpoints>(ptr, out, signal, gain);
+    if (n == out.size()) return;
+    const auto digital = *signal.digital_range;
+    const auto physical = signal.physical_range;
+    unpack_samples<Width>(ptr + n * Width, out.subspan(n), [&](std::int32_t raw) {
+        if constexpr (!ExactEndpoints && !std::is_same_v<T, std::int32_t>) {
+            if (raw <= digital.min) return physical.min;
+            if (raw >= digital.max) return physical.max;
+        }
+        else if constexpr (!FullRange) {
+            raw = std::clamp(raw, digital.min, digital.max);
+        }
+        if constexpr (std::is_same_v<T, std::int32_t>) {
+            return raw;
+        }
+        else {
+            return physical.min + (static_cast<double>(raw) - digital.min) * gain;
+        }
+    });
+}
+
+template<std::size_t Width, bool ExactEndpoints, class T>
+inline void decode_linear(const unsigned char* ptr, std::span<T> out, const SignalSpec& signal, double gain)
+{
+    static_assert(Width == edf_spec.sample_bytes || Width == bdf_spec.sample_bytes);
+    constexpr auto limits = Width == edf_spec.sample_bytes ? edf_spec.digital_range : bdf_spec.digital_range;
+    const auto digital = *signal.digital_range;
+    if (digital.min == limits.min && digital.max == limits.max)
+        decode_linear_samples<Width, true, ExactEndpoints>(ptr, out, signal, gain);
+    else
+        decode_linear_samples<Width, false, ExactEndpoints>(ptr, out, signal, gain);
+}
+
+template<std::size_t Width, class T>
+inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec& signal)
+{
     if constexpr (std::is_same_v<T, std::int32_t>) {
-        unpack_samples<Width>(ptr, out, [&](std::int32_t raw) { return std::clamp(raw, digital.min, digital.max); });
+        decode_linear<Width, true>(ptr, out, signal, 1);
     }
     else {
-        const auto physical = s.physical_range;
+        const auto digital = *signal.digital_range;
+        const auto physical = signal.physical_range;
         const double codes = static_cast<double>(digital.max) - digital.min;
         const double gain = (physical.max - physical.min) / codes;
-
-        const auto calibrated = [&](auto scale) {
+        if (std::isnormal(gain)) {
+            if (out.size() >= 8 && scale_preserves_endpoints(physical, codes, gain))
+                decode_linear<Width, true>(ptr, out, signal, gain);
+            else
+                decode_linear<Width, false>(ptr, out, signal, gain);
+        }
+        else {
             unpack_samples<Width>(ptr, out, [&](std::int32_t raw) {
                 if (raw <= digital.min) return physical.min;
                 if (raw >= digital.max) return physical.max;
-                return scale(static_cast<double>(raw) - digital.min);
+                return std::lerp(physical.min, physical.max, (static_cast<double>(raw) - digital.min) / codes);
             });
-        };
-
-        if (std::isnormal(gain)) {
-            calibrated([&](double delta) { return physical.min + delta * gain; });
-        }
-        else {
-            calibrated([&](double delta) { return std::lerp(physical.min, physical.max, delta / codes); });
         }
     }
 }
