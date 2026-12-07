@@ -11,35 +11,8 @@
 #include <gtest/gtest.h>
 
 #include <fastbdf/fastbdf.hpp>
+#include <fastbdf_test/edflib_file.hpp>
 #include <fastbdf_test/temp_directory.hpp>
-
-namespace
-{
-class UpstreamFile
-{
-public:
-    explicit UpstreamFile(int handle)
-        : handle_(handle)
-    {
-    }
-
-    UpstreamFile(const UpstreamFile&) = delete;
-    UpstreamFile& operator=(const UpstreamFile&) = delete;
-
-    ~UpstreamFile() { close(); }
-
-    int close()
-    {
-        if (handle_ < 0) return 0;
-        const int handle = handle_;
-        handle_ = -1;
-        return edfclose_file(handle);
-    }
-
-private:
-    int handle_;
-};
-}  // namespace
 
 using namespace fastbdf;
 
@@ -55,37 +28,31 @@ void check_codes(const std::filesystem::path& path, const RecordingInfo& info, c
     Reader reader(path);
     auto hdr = std::make_unique<edflib_hdr_t>();
     ASSERT_EQ(edfopen_file_readonly(path.string().c_str(), hdr.get(), EDFLIB_READ_ALL_ANNOTATIONS), 0) << "open result";
-    UpstreamFile hdr_file(hdr->handle);
-    {
-        {
-            ASSERT_EQ(reader.record_count(), records.size()) << "record count";
-            ASSERT_EQ(hdr->datarecords_in_file, static_cast<long long>(records.size())) << "record count";
-        }
+    fastbdf_test::EdflibFile edflib_file(hdr->handle);
 
-        for (size_t r = 0; r < records.size(); ++r) {
-            size_t offset = 0;
-            for (size_t c = 0; c < info.signals.size(); ++c) {
-                int n = static_cast<int>(info.signals[c].samples_per_record);
-                std::vector<std::int32_t> fast(n);
-                Codes ref(n);
-                {
-                    ASSERT_EQ(reader.read_at(c, r * info.signals[c].samples_per_record, fast), fast.size())
-                        << "read count";
-                    ASSERT_EQ(edfread_digital_samples(hdr->handle, static_cast<int>(c), n, ref.data()), n)
-                        << "read count";
-                }
-                for (int i = 0; i < n; ++i) {
-                    int expected = records[r].at(offset++);
-                    SCOPED_TRACE(testing::Message()
-                                 << path.filename() << " record=" << r << " channel=" << c << " sample=" << i);
-                    EXPECT_EQ(fast[i], expected);
-                    EXPECT_EQ(ref[i], expected);
-                }
+    ASSERT_EQ(reader.record_count(), records.size()) << "record count";
+    ASSERT_EQ(hdr->datarecords_in_file, static_cast<long long>(records.size())) << "record count";
+
+    for (size_t r = 0; r < records.size(); ++r) {
+        size_t offset = 0;
+        for (size_t c = 0; c < info.signals.size(); ++c) {
+            int n = static_cast<int>(info.signals[c].samples_per_record);
+            std::vector<std::int32_t> fast(n);
+            Codes ref(n);
+            ASSERT_EQ(reader.read_at(c, r * info.signals[c].samples_per_record, fast), fast.size()) << "read count";
+            ASSERT_EQ(edfread_digital_samples(hdr->handle, static_cast<int>(c), n, ref.data()), n) << "read count";
+
+            for (int i = 0; i < n; ++i) {
+                int expected = records[r].at(offset++);
+                SCOPED_TRACE(testing::Message()
+                             << path.filename() << " record=" << r << " channel=" << c << " sample=" << i);
+                EXPECT_EQ(fast[i], expected);
+                EXPECT_EQ(ref[i], expected);
             }
-            ASSERT_EQ(offset, records[r].size()) << "fixture record size";
         }
+        ASSERT_EQ(offset, records[r].size()) << "fixture record size";
     }
-    ASSERT_EQ(hdr_file.close(), 0) << "close result";
+    ASSERT_EQ(edflib_file.close(), 0) << "close result";
 }
 
 template<class Write>
@@ -101,26 +68,23 @@ void compare_writers(const std::filesystem::path& dir, const char* name, const R
     int h = edfopen_file_writeonly(ref.string().c_str(), bdf ? EDFLIB_FILETYPE_BDFPLUS : EDFLIB_FILETYPE_EDFPLUS,
                                    static_cast<int>(info.signals.size()));
     ASSERT_GE(h, 0) << "create reference";
-    UpstreamFile h_file(h);
-    {
-        for (size_t c = 0; c < info.signals.size(); ++c) {
-            const auto& s = info.signals[c];
-            const auto range =
-                s.digital_range.value_or(bdf ? DigitalRange{-8388608, 8388607} : DigitalRange{-32768, 32767});
-            int id = static_cast<int>(c);
-            {
-                ASSERT_EQ(edf_set_samplefrequency(h, id, s.samples_per_record), 0) << "configure reference";
-                ASSERT_EQ(edf_set_digital_minimum(h, id, range.min), 0) << "configure reference";
-                ASSERT_EQ(edf_set_digital_maximum(h, id, range.max), 0) << "configure reference";
-                ASSERT_EQ(edf_set_physical_minimum(h, id, s.physical_range.min), 0) << "configure reference";
-                ASSERT_EQ(edf_set_physical_maximum(h, id, s.physical_range.max), 0) << "configure reference";
-            }
-        }
-
-        ASSERT_NO_FATAL_FAILURE(write(writer, h));
-        writer.finish();
+    fastbdf_test::EdflibFile edflib_file(h);
+    for (size_t c = 0; c < info.signals.size(); ++c) {
+        const auto& s = info.signals[c];
+        const auto range =
+            s.digital_range.value_or(bdf ? DigitalRange{-8388608, 8388607} : DigitalRange{-32768, 32767});
+        int id = static_cast<int>(c);
+        ASSERT_EQ(edf_set_samplefrequency(h, id, s.samples_per_record), 0) << "configure reference";
+        ASSERT_EQ(edf_set_digital_minimum(h, id, range.min), 0) << "configure reference";
+        ASSERT_EQ(edf_set_digital_maximum(h, id, range.max), 0) << "configure reference";
+        ASSERT_EQ(edf_set_physical_minimum(h, id, s.physical_range.min), 0) << "configure reference";
+        ASSERT_EQ(edf_set_physical_maximum(h, id, s.physical_range.max), 0) << "configure reference";
     }
-    ASSERT_EQ(h_file.close(), 0) << "finish reference";
+
+    ASSERT_NO_FATAL_FAILURE(write(writer, h));
+    writer.finish();
+    ASSERT_EQ(edflib_file.close(), 0) << "finish reference";
+
     check_codes(ref, info, reference_expected.empty() ? expected : reference_expected);
     check_codes(fast, info, expected);
 }

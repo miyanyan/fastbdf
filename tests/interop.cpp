@@ -17,35 +17,8 @@
 #include <gtest/gtest.h>
 
 #include <fastbdf/fastbdf.hpp>
+#include <fastbdf_test/edflib_file.hpp>
 #include <fastbdf_test/temp_directory.hpp>
-
-namespace
-{
-class UpstreamFile
-{
-public:
-    explicit UpstreamFile(int handle)
-        : handle_(handle)
-    {
-    }
-
-    UpstreamFile(const UpstreamFile&) = delete;
-    UpstreamFile& operator=(const UpstreamFile&) = delete;
-
-    ~UpstreamFile() { close(); }
-
-    int close()
-    {
-        if (handle_ < 0) return 0;
-        const int handle = handle_;
-        handle_ = -1;
-        return edfclose_file(handle);
-    }
-
-private:
-    int handle_;
-};
-}  // namespace
 
 using namespace fastbdf;
 using namespace std::chrono_literals;
@@ -106,41 +79,49 @@ static void create_upstream(const std::filesystem::path& p, const RecordingInfo&
 {
     int f = edfopen_file_writeonly(p.string().c_str(), bdf ? EDFLIB_FILETYPE_BDFPLUS : EDFLIB_FILETYPE_EDFPLUS, 2);
     ASSERT_GE(f, 0) << "upstream create";
-    UpstreamFile f_file(f);
-    {
-        ASSERT_EQ(edf_set_startdatetime(f, 2000, 1, 1, 0, 0, 0), 0);
-        ASSERT_EQ(edf_set_datarecord_duration(f, 50000), 0);
-        ASSERT_EQ(edf_set_subsecond_starttime(f, 1234500), 0);
-        ASSERT_EQ(edf_set_patientcode(f, "P123"), 0);
-        ASSERT_EQ(edf_set_patientname(f, "Test Person"), 0);
-        ASSERT_EQ(edf_set_sex(f, 0), 0);
-        ASSERT_EQ(edf_set_equipment(f, "fastbdf"), 0);
-        ASSERT_EQ(edf_set_patient_additional(f, h.patient_additional.c_str()), 0);
-        ASSERT_EQ(edf_set_recording_additional(f, h.recording_additional.c_str()), 0);
+    fastbdf_test::EdflibFile edflib_file(f);
+    ASSERT_EQ(edf_set_startdatetime(f, 2000, 1, 1, 0, 0, 0), 0);
+    ASSERT_EQ(edf_set_datarecord_duration(f, 50000), 0);
+    ASSERT_EQ(edf_set_subsecond_starttime(f, 1234500), 0);
+    ASSERT_EQ(edf_set_patientcode(f, "P123"), 0);
+    ASSERT_EQ(edf_set_patientname(f, "Test Person"), 0);
+    ASSERT_EQ(edf_set_sex(f, 0), 0);
+    ASSERT_EQ(edf_set_equipment(f, "fastbdf"), 0);
+    ASSERT_EQ(edf_set_patient_additional(f, h.patient_additional.c_str()), 0);
+    ASSERT_EQ(edf_set_recording_additional(f, h.recording_additional.c_str()), 0);
 
-        for (int i = 0; i < 2; ++i) {
-            auto& s = h.signals[i];
-            ASSERT_EQ(edf_set_samplefrequency(f, i, s.samples_per_record), 0);
-            ASSERT_EQ(edf_set_label(f, i, s.label.c_str()), 0);
-            ASSERT_EQ(edf_set_physical_dimension(f, i, s.unit.c_str()), 0);
-            ASSERT_EQ(edf_set_physical_minimum(f, i, s.physical_range.min), 0);
-            ASSERT_EQ(edf_set_physical_maximum(f, i, s.physical_range.max), 0);
-            ASSERT_EQ(edf_set_digital_minimum(f, i, s.digital_range->min), 0);
-            ASSERT_EQ(edf_set_digital_maximum(f, i, s.digital_range->max), 0);
-        }
-
-        for (const auto& a : annotations)
-            ASSERT_EQ(edfwrite_annotation_utf8_hr(f, a.onset.count() / 1000,
-                                                  a.duration ? a.duration->count() / 1000 : -1, a.text.c_str()),
-                      0);
-
-        for (unsigned r = 0; r < 4; ++r)
-            for (auto& s : h.signals) {
-                auto v = values(s, r);
-                ASSERT_EQ(edfwrite_digital_samples(f, v.data()), 0);
-            }
-        ASSERT_EQ(f_file.close(), 0);
+    for (int i = 0; i < 2; ++i) {
+        auto& s = h.signals[i];
+        ASSERT_EQ(edf_set_samplefrequency(f, i, s.samples_per_record), 0);
+        ASSERT_EQ(edf_set_label(f, i, s.label.c_str()), 0);
+        ASSERT_EQ(edf_set_physical_dimension(f, i, s.unit.c_str()), 0);
+        ASSERT_EQ(edf_set_physical_minimum(f, i, s.physical_range.min), 0);
+        ASSERT_EQ(edf_set_physical_maximum(f, i, s.physical_range.max), 0);
+        ASSERT_EQ(edf_set_digital_minimum(f, i, s.digital_range->min), 0);
+        ASSERT_EQ(edf_set_digital_maximum(f, i, s.digital_range->max), 0);
     }
+
+    for (const auto& a : annotations)
+        ASSERT_EQ(edfwrite_annotation_utf8_hr(f, a.onset.count() / 1000, a.duration ? a.duration->count() / 1000 : -1,
+                                              a.text.c_str()),
+                  0);
+
+    for (unsigned r = 0; r < 4; ++r)
+        for (auto& s : h.signals) {
+            auto v = values(s, r);
+            ASSERT_EQ(edfwrite_digital_samples(f, v.data()), 0);
+        }
+    ASSERT_EQ(edflib_file.close(), 0);
+}
+
+static std::vector<std::int32_t> expected_samples(const SignalSpec& signal)
+{
+    std::vector<std::int32_t> samples;
+    for (unsigned record = 0; record < 4; ++record) {
+        const auto block = values(signal, record);
+        samples.insert(samples.end(), block.begin(), block.end());
+    }
+    return samples;
 }
 
 static void verify(const std::filesystem::path& p, const RecordingInfo& h)
@@ -149,103 +130,90 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
     Reader reader(p);
     auto hdr = std::make_unique<edflib_hdr_t>();
     ASSERT_EQ(edfopen_file_readonly(p.string().c_str(), hdr.get(), EDFLIB_READ_ALL_ANNOTATIONS), 0);
-    UpstreamFile hdr_file(hdr->handle);
-    int f = hdr->handle;
-    UpstreamFile& f_file = hdr_file;
-    {
-        {
-            ASSERT_EQ(hdr->edfsignals, 2) << "signal count";
-            ASSERT_EQ(reader.signals().size(), 2) << "signal count";
-        }
-        {
-            ASSERT_EQ(reader.record_count(), 4) << "record count";
-            ASSERT_EQ(hdr->datarecords_in_file, 4) << "record count";
-        }
-        ASSERT_EQ(reader.header().subsecond.count(), hdr->starttime_subsecond * 100) << "subsecond";
-        ASSERT_EQ(reader.header().record_duration.count(), hdr->datarecord_duration * 100) << "record duration";
-        {
-            ASSERT_EQ(reader.header().patient_code, h.patient_code) << "structured patient metadata";
-            ASSERT_EQ(reader.header().patient_name, h.patient_name) << "structured patient metadata";
-            ASSERT_EQ(reader.header().equipment, h.equipment) << "structured patient metadata";
-        }
-        {
-            ASSERT_EQ(std::string(hdr->patientcode), h.patient_code) << "upstream structured metadata";
-            ASSERT_EQ(std::string(hdr->patient_name), h.patient_name) << "upstream structured metadata";
-            ASSERT_EQ(std::string(hdr->equipment), h.equipment) << "upstream structured metadata";
+    fastbdf_test::EdflibFile edflib_file(hdr->handle);
+    const int handle = hdr->handle;
+
+    ASSERT_EQ(hdr->edfsignals, 2) << "signal count";
+    ASSERT_EQ(reader.signals().size(), 2) << "signal count";
+    ASSERT_EQ(reader.record_count(), 4) << "record count";
+    ASSERT_EQ(hdr->datarecords_in_file, 4) << "record count";
+    ASSERT_EQ(reader.header().subsecond.count(), hdr->starttime_subsecond * 100) << "subsecond";
+    ASSERT_EQ(reader.header().record_duration.count(), hdr->datarecord_duration * 100) << "record duration";
+
+    ASSERT_EQ(reader.header().patient_code, h.patient_code) << "structured patient metadata";
+    ASSERT_EQ(reader.header().patient_name, h.patient_name) << "structured patient metadata";
+    ASSERT_EQ(reader.header().equipment, h.equipment) << "structured patient metadata";
+
+    ASSERT_EQ(std::string(hdr->patientcode), h.patient_code) << "upstream structured metadata";
+    ASSERT_EQ(std::string(hdr->patient_name), h.patient_name) << "upstream structured metadata";
+    ASSERT_EQ(std::string(hdr->equipment), h.equipment) << "upstream structured metadata";
+
+    for (unsigned id = 0; id < 2; ++id) {
+        SCOPED_TRACE(testing::Message() << "signal=" << id);
+        auto& spec = reader.signals()[id];
+        auto& ref = hdr->signalparam[id];
+        ASSERT_EQ(spec.label, h.signals[id].label) << "signal metadata";
+        ASSERT_EQ(spec.unit, h.signals[id].unit) << "signal metadata";
+
+        ASSERT_EQ(spec.samples_per_record, ref.smp_in_datarecord) << "signal scaling differential";
+        ASSERT_EQ(spec.digital_range->min, ref.dig_min) << "signal scaling differential";
+        ASSERT_EQ(spec.digital_range->max, ref.dig_max) << "signal scaling differential";
+        ASSERT_EQ(spec.physical_range.min, ref.phys_min) << "signal scaling differential";
+        ASSERT_EQ(spec.physical_range.max, ref.phys_max) << "signal scaling differential";
+
+        auto& s = h.signals[id];
+        const auto expected = expected_samples(s);
+
+        std::vector<std::int32_t> digital(expected.size());
+        std::vector<int> reference_digital(expected.size());
+        ASSERT_EQ(reader.read_at(id, 0, digital), digital.size()) << "fast read count";
+        ASSERT_EQ(edfread_digital_samples(handle, id, int(reference_digital.size()), reference_digital.data()),
+                  int(reference_digital.size()))
+            << "upstream read count";
+        ASSERT_EQ(digital, expected) << "digital differential";
+        ASSERT_TRUE(std::equal(digital.begin(), digital.end(), reference_digital.begin())) << "digital differential";
+
+        std::vector<double> physical(digital.size());
+        std::vector<double> reference_physical(digital.size());
+        reader.read_at(id, 0, physical);
+        ASSERT_EQ(edfseek(handle, id, 0, EDFSEEK_SET), 0) << "seek";
+        ASSERT_EQ(edfread_physical_samples(handle, id, int(reference_physical.size()), reference_physical.data()),
+                  int(reference_physical.size()))
+            << "physical count";
+        for (unsigned k = 0; k < physical.size(); ++k) {
+            ASSERT_NEAR(physical[k], reference_physical[k], 1e-10) << "sample=" << k;
         }
 
-        for (unsigned id = 0; id < 2; ++id) {
-            SCOPED_TRACE(testing::Message() << "signal=" << id);
-            auto& spec = reader.signals()[id];
-            auto& ref = hdr->signalparam[id];
-            {
-                ASSERT_EQ(spec.label, h.signals[id].label) << "signal metadata";
-                ASSERT_EQ(spec.unit, h.signals[id].unit) << "signal metadata";
-            }
-            {
-                ASSERT_EQ(spec.samples_per_record, ref.smp_in_datarecord) << "signal scaling differential";
-                ASSERT_EQ(spec.digital_range->min, ref.dig_min) << "signal scaling differential";
-                ASSERT_EQ(spec.digital_range->max, ref.dig_max) << "signal scaling differential";
-                ASSERT_EQ(spec.physical_range.min, ref.phys_min) << "signal scaling differential";
-                ASSERT_EQ(spec.physical_range.max, ref.phys_max) << "signal scaling differential";
-            }
-            auto& s = h.signals[id];
-            std::vector<std::int32_t> expected;
-            for (unsigned r = 0; r < 4; ++r) {
-                auto v = values(s, r);
-                expected.insert(expected.end(), v.begin(), v.end());
-            }
-            std::vector<std::int32_t> a(expected.size());
-            std::vector<int> b(expected.size());
-            ASSERT_EQ(reader.read_at(id, 0, a), a.size()) << "fast read count";
-            ASSERT_EQ(edfread_digital_samples(f, id, int(b.size()), b.data()), int(b.size())) << "upstream read count";
-            {
-                ASSERT_EQ(a, expected) << "digital differential";
-                ASSERT_TRUE(std::equal(a.begin(), a.end(), b.begin())) << "digital differential";
-            }
-            std::vector<double> pa(a.size());
-            std::vector<double> pb(a.size());
-            reader.read_at(id, 0, pa);
-            ASSERT_EQ(edfseek(f, id, 0, EDFSEEK_SET), 0) << "seek";
-            ASSERT_EQ(edfread_physical_samples(f, id, int(pb.size()), pb.data()), int(pb.size())) << "physical count";
-            for (unsigned k = 0; k < pa.size(); ++k) {
-                ASSERT_NEAR(pa[k], pb[k], 1e-10) << "sample=" << k;
-            }
-            std::array<std::int32_t, 5> slice{};
-            reader.read_at(id, s.samples_per_record - 1, slice);
-            ASSERT_TRUE(std::equal(slice.begin(), slice.end(), expected.begin() + s.samples_per_record - 1))
-                << "cross-record partial read";
-        }
-
-        std::array<std::size_t, 2> ids{1, 0};
-        auto window = reader.read_digital(ids, {125ms, 875ms});
-        for (unsigned i = 0; i < ids.size(); ++i) {
-            auto& s = h.signals[ids[i]];
-            std::vector<std::int32_t> expected;
-            for (unsigned r = 0; r < 4; ++r) {
-                auto v = values(s, r);
-                expected.insert(expected.end(), v.begin(), v.end());
-            }
-            auto lo = static_cast<std::size_t>(std::ceil(0.25 * s.samples_per_record));
-            auto hi = static_cast<std::size_t>(std::ceil(1.75 * s.samples_per_record));
-            ASSERT_EQ(window[i], std::vector<std::int32_t>(expected.begin() + lo, expected.begin() + hi))
-                << "mixed-rate half-open time window";
-        }
-        {
-            ASSERT_EQ(reader.annotations().size(), 2) << "annotation count";
-            ASSERT_EQ(hdr->annotations_in_file, 2) << "annotation count";
-        }
-        for (int i = 0; i < 2; ++i) {
-            edflib_annotation_t a{};
-            ASSERT_EQ(edf_get_annotation(f, i, &a), 0);
-            auto& b = reader.annotations()[i];
-            ASSERT_EQ(b.text, a.annotation) << "annotation text";
-            ASSERT_EQ(b.onset.count(), a.onset * 100) << "annotation onset";
-            ASSERT_TRUE((b.duration ? b.duration->count() == a.duration_l * 100 : a.duration_l < 0))
-                << "annotation duration";
-        }
-        ASSERT_EQ(f_file.close(), 0);
+        std::array<std::int32_t, 5> slice{};
+        reader.read_at(id, s.samples_per_record - 1, slice);
+        ASSERT_TRUE(std::equal(slice.begin(), slice.end(), expected.begin() + s.samples_per_record - 1))
+            << "cross-record partial read";
     }
+
+    std::array<std::size_t, 2> ids{1, 0};
+    auto window = reader.read_digital(ids, {125ms, 875ms});
+    for (unsigned i = 0; i < ids.size(); ++i) {
+        auto& s = h.signals[ids[i]];
+        const auto expected = expected_samples(s);
+        auto lo = static_cast<std::size_t>(std::ceil(0.25 * s.samples_per_record));
+        auto hi = static_cast<std::size_t>(std::ceil(1.75 * s.samples_per_record));
+        ASSERT_EQ(window[i], std::vector<std::int32_t>(expected.begin() + lo, expected.begin() + hi))
+            << "mixed-rate half-open time window";
+    }
+
+    ASSERT_EQ(reader.annotations().size(), 2) << "annotation count";
+    ASSERT_EQ(hdr->annotations_in_file, 2) << "annotation count";
+    for (int i = 0; i < 2; ++i) {
+        edflib_annotation_t reference{};
+        ASSERT_EQ(edf_get_annotation(handle, i, &reference), 0);
+        const auto& annotation = reader.annotations()[i];
+        ASSERT_EQ(annotation.text, reference.annotation) << "annotation text";
+        ASSERT_EQ(annotation.onset.count(), reference.onset * 100) << "annotation onset";
+        ASSERT_TRUE((annotation.duration ? annotation.duration->count() == reference.duration_l * 100
+                                         : reference.duration_l < 0))
+            << "annotation duration";
+    }
+    ASSERT_EQ(edflib_file.close(), 0);
 }
 
 static void conversion_tests(const std::filesystem::path& dir, bool bdf)
@@ -267,7 +235,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
     }
     int handle = edfopen_file_writeonly(u.string().c_str(), bdf ? EDFLIB_FILETYPE_BDFPLUS : EDFLIB_FILETYPE_EDFPLUS, 2);
     ASSERT_GE(handle, 0) << "physical upstream create";
-    UpstreamFile handle_file(handle);
+    fastbdf_test::EdflibFile reference_writer(handle);
     for (unsigned c = 0; c < 2; ++c) {
         auto& s = h.signals[c];
         ASSERT_EQ(edf_set_samplefrequency(handle, c, s.samples_per_record), 0);
@@ -279,7 +247,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
 
     ASSERT_EQ(edfwrite_physical_samples(handle, samples.data()), 0);
     ASSERT_EQ(edfwrite_physical_samples(handle, samples.data() + 7), 0);
-    ASSERT_EQ(handle_file.close(), 0);
+    ASSERT_EQ(reference_writer.close(), 0);
 
     Reader a(f);
     Reader b(u);
@@ -309,7 +277,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
 
     auto hdr = std::make_unique<edflib_hdr_t>();
     ASSERT_EQ(edfopen_file_readonly(packed.string().c_str(), hdr.get(), EDFLIB_READ_ALL_ANNOTATIONS), 0);
-    UpstreamFile hdr_file(hdr->handle);
+    fastbdf_test::EdflibFile packed_reader(hdr->handle);
     for (unsigned c = 0; c < 2; ++c) {
         auto expected = values(h.signals[c], 0);
         std::vector<int> got(expected.size());
@@ -317,7 +285,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
             << "packed upstream count";
         ASSERT_TRUE(std::equal(got.begin(), got.end(), expected.begin())) << "packed signed endpoints";
     }
-    ASSERT_EQ(hdr_file.close(), 0);
+    ASSERT_EQ(packed_reader.close(), 0);
 }
 
 static void annotation_modes(const std::filesystem::path& dir, bool bdf, std::size_t tracks, AnnotationMode mode)
@@ -342,7 +310,7 @@ static void annotation_modes(const std::filesystem::path& dir, bool bdf, std::si
                                                                        : EDFLIB_READ_ALL_ANNOTATIONS;
     auto hdr = std::make_unique<edflib_hdr_t>();
     ASSERT_EQ(edfopen_file_readonly(path.string().c_str(), hdr.get(), upstream_mode), 0);
-    UpstreamFile hdr_file(hdr->handle);
+    fastbdf_test::EdflibFile edflib_file(hdr->handle);
     auto& annotations = reader.annotations();
     auto count = mode == AnnotationMode::none ? 0 : mode == AnnotationMode::until_recording_ends && tracks == 1 ? 2 : 3;
     {
@@ -372,7 +340,7 @@ static void annotation_modes(const std::filesystem::path& dir, bool bdf, std::si
             ASSERT_EQ(annotations[2].duration->count(), 250000000) << "positive duration";
         }
     }
-    ASSERT_EQ(hdr_file.close(), 0);
+    ASSERT_EQ(edflib_file.close(), 0);
 }
 
 static std::string unpad(std::string s)
@@ -410,7 +378,7 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
             Reader reader(path);
             auto hdr = std::make_unique<edflib_hdr_t>();
             ASSERT_EQ(edfopen_file_readonly(path.string().c_str(), hdr.get(), EDFLIB_READ_ALL_ANNOTATIONS), 0);
-            UpstreamFile hdr_file(hdr->handle);
+            fastbdf_test::EdflibFile edflib_file(hdr->handle);
             {
                 {
                     ASSERT_EQ(reader.header().patient_additional, h.patient_additional)
@@ -464,7 +432,7 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
                     auto ref = std::make_unique<edflib_hdr_t>();
                     ASSERT_EQ(edfopen_file_readonly(chained.string().c_str(), ref.get(), EDFLIB_READ_ALL_ANNOTATIONS),
                               0);
-                    UpstreamFile ref_file(ref->handle);
+                    fastbdf_test::EdflibFile ref_file(ref->handle);
                     {
                         {
                             ASSERT_EQ(copy.header().patient_additional, reader.header().patient_additional)
@@ -512,7 +480,7 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
                         ASSERT_EQ(ref_file.close(), 0);
                     }
                 }
-                ASSERT_EQ(hdr_file.close(), 0);
+                ASSERT_EQ(edflib_file.close(), 0);
             }
         }
     }
@@ -549,12 +517,12 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
         Reader reader(fractional);
         auto hdr = std::make_unique<edflib_hdr_t>();
         ASSERT_EQ(edfopen_file_readonly(fractional.string().c_str(), hdr.get(), EDFLIB_READ_ALL_ANNOTATIONS), 0);
-        UpstreamFile hdr_file(hdr->handle);
+        fastbdf_test::EdflibFile edflib_file(hdr->handle);
         edflib_annotation_t a{};
         ASSERT_EQ(edf_get_annotation(hdr->handle, 0, &a), 0);
         edflib_annotation_t long_duration{};
         ASSERT_EQ(edf_get_annotation(hdr->handle, 1, &long_duration), 0);
-        ASSERT_EQ(hdr_file.close(), 0);
+        ASSERT_EQ(edflib_file.close(), 0);
         {
             ASSERT_EQ(reader.annotations().size(), 2) << "long fractional TAL count";
             ASSERT_EQ(hdr->annotations_in_file, 2) << "long fractional TAL count";
@@ -583,66 +551,61 @@ static void verify_external(const std::filesystem::path& path)
     Reader reader(path, AnnotationMode::all);
     auto hdr = std::make_unique<edflib_hdr_t>();
     ASSERT_EQ(edfopen_file_readonly(path.string().c_str(), hdr.get(), EDFLIB_READ_ALL_ANNOTATIONS), 0);
-    UpstreamFile hdr_file(hdr->handle);
+    fastbdf_test::EdflibFile edflib_file(hdr->handle);
     auto handle = hdr->handle;
-    UpstreamFile& handle_file = hdr_file;
-    {
-        ASSERT_EQ(reader.signals().size(), static_cast<std::size_t>(hdr->edfsignals)) << "external signal count";
-        ASSERT_EQ(reader.record_count(), static_cast<std::uint64_t>(hdr->datarecords_in_file))
-            << "external record count";
-        ASSERT_EQ(reader.header().record_duration.count(), hdr->datarecord_duration * 100) << "external duration";
-        ASSERT_EQ(reader.header().subsecond.count(), hdr->starttime_subsecond * 100) << "external subsecond";
-        std::uint64_t total = 0;
+    ASSERT_EQ(reader.signals().size(), static_cast<std::size_t>(hdr->edfsignals)) << "external signal count";
+    ASSERT_EQ(reader.record_count(), static_cast<std::uint64_t>(hdr->datarecords_in_file)) << "external record count";
+    ASSERT_EQ(reader.header().record_duration.count(), hdr->datarecord_duration * 100) << "external duration";
+    ASSERT_EQ(reader.header().subsecond.count(), hdr->starttime_subsecond * 100) << "external subsecond";
+    std::uint64_t total = 0;
 
-        std::vector<std::int32_t> fast(65536);
-        std::vector<int> up(fast.size());
-        std::vector<double> pf(fast.size());
-        std::vector<double> pu(fast.size());
-        for (std::size_t c = 0; c < reader.signals().size(); ++c) {
-            auto n = reader.sample_count(c);
-            ASSERT_EQ(n, static_cast<std::uint64_t>(hdr->signalparam[c].smp_in_file)) << "external sample count";
-            total += n;
-            for (std::uint64_t offset = 0; offset < n;) {
-                auto count = static_cast<std::size_t>(std::min<std::uint64_t>(fast.size(), n - offset));
-                ASSERT_EQ(reader.read_at(c, offset, std::span(fast).first(count)), count) << "external digital count";
-                ASSERT_EQ(edfread_digital_samples(handle, c, int(count), up.data()), int(count))
-                    << "external upstream count";
-                ASSERT_TRUE(std::equal(fast.begin(), fast.begin() + count, up.begin())) << "external digital mismatch";
-                offset += count;
-            }
-            ASSERT_EQ(edfseek(handle, c, 0, EDFSEEK_SET), 0) << "external seek";
-            for (std::uint64_t offset = 0; offset < n;) {
-                auto count = static_cast<std::size_t>(std::min<std::uint64_t>(pf.size(), n - offset));
-                ASSERT_EQ(reader.read_at(c, offset, std::span(pf).first(count)), count) << "external physical count";
-                ASSERT_EQ(edfread_physical_samples(handle, c, int(count), pu.data()), int(count))
-                    << "external upstream physical count";
-                for (std::size_t k = 0; k < count; ++k)
-                    ASSERT_TRUE(std::abs(pf[k] - pu[k]) <= 1e-10 * std::max(1.0, std::abs(pu[k])))
-                        << "external physical mismatch";
-                offset += count;
-            }
-            std::cout << "signal " << c << ": " << n << " samples, " << reader.sample_rate(c) << " Hz\n";
+    std::vector<std::int32_t> fast(65536);
+    std::vector<int> up(fast.size());
+    std::vector<double> pf(fast.size());
+    std::vector<double> pu(fast.size());
+    for (std::size_t c = 0; c < reader.signals().size(); ++c) {
+        auto n = reader.sample_count(c);
+        ASSERT_EQ(n, static_cast<std::uint64_t>(hdr->signalparam[c].smp_in_file)) << "external sample count";
+        total += n;
+        for (std::uint64_t offset = 0; offset < n;) {
+            auto count = static_cast<std::size_t>(std::min<std::uint64_t>(fast.size(), n - offset));
+            ASSERT_EQ(reader.read_at(c, offset, std::span(fast).first(count)), count) << "external digital count";
+            ASSERT_EQ(edfread_digital_samples(handle, c, int(count), up.data()), int(count))
+                << "external upstream count";
+            ASSERT_TRUE(std::equal(fast.begin(), fast.begin() + count, up.begin())) << "external digital mismatch";
+            offset += count;
         }
-        auto& annotations = reader.annotations();
-        ASSERT_EQ(annotations.size(), static_cast<std::size_t>(hdr->annotations_in_file))
-            << "external annotation count";
-        for (std::size_t i = 0; i < annotations.size(); ++i) {
-            edflib_annotation_t a{};
-            ASSERT_EQ(edf_get_annotation(handle, int(i), &a), 0);
-            auto& b = annotations[i];
-            {
-                ASSERT_EQ(b.text.substr(0, EDFLIB_MAX_ANNOTATION_LEN), a.annotation) << "external annotation mismatch";
-                ASSERT_EQ(b.onset.count(), a.onset * 100) << "external annotation mismatch";
-            }
-            ASSERT_TRUE(b.duration ? b.duration->count() == a.duration_l * 100 : a.duration_l < 0)
-                << "external annotation duration";
+        ASSERT_EQ(edfseek(handle, c, 0, EDFSEEK_SET), 0) << "external seek";
+        for (std::uint64_t offset = 0; offset < n;) {
+            auto count = static_cast<std::size_t>(std::min<std::uint64_t>(pf.size(), n - offset));
+            ASSERT_EQ(reader.read_at(c, offset, std::span(pf).first(count)), count) << "external physical count";
+            ASSERT_EQ(edfread_physical_samples(handle, c, int(count), pu.data()), int(count))
+                << "external upstream physical count";
+            for (std::size_t k = 0; k < count; ++k)
+                ASSERT_TRUE(std::abs(pf[k] - pu[k]) <= 1e-10 * std::max(1.0, std::abs(pu[k])))
+                    << "external physical mismatch";
+            offset += count;
         }
-        std::cout << "External differential passed: bytes=" << std::filesystem::file_size(path)
-                  << ", records=" << reader.record_count()
-                  << ", record_duration_ns=" << reader.header().record_duration.count() << ", total_samples=" << total
-                  << ", annotations=" << annotations.size() << "\n";
-        ASSERT_EQ(handle_file.close(), 0);
+        std::cout << "signal " << c << ": " << n << " samples, " << reader.sample_rate(c) << " Hz\n";
     }
+
+    auto& annotations = reader.annotations();
+    ASSERT_EQ(annotations.size(), static_cast<std::size_t>(hdr->annotations_in_file)) << "external annotation count";
+    for (std::size_t i = 0; i < annotations.size(); ++i) {
+        edflib_annotation_t a{};
+        ASSERT_EQ(edf_get_annotation(handle, int(i), &a), 0);
+        auto& b = annotations[i];
+        ASSERT_EQ(b.text.substr(0, EDFLIB_MAX_ANNOTATION_LEN), a.annotation) << "external annotation mismatch";
+        ASSERT_EQ(b.onset.count(), a.onset * 100) << "external annotation mismatch";
+        ASSERT_TRUE(b.duration ? b.duration->count() == a.duration_l * 100 : a.duration_l < 0)
+            << "external annotation duration";
+    }
+
+    std::cout << "External differential passed: bytes=" << std::filesystem::file_size(path)
+              << ", records=" << reader.record_count()
+              << ", record_duration_ns=" << reader.header().record_duration.count() << ", total_samples=" << total
+              << ", annotations=" << annotations.size() << "\n";
+    ASSERT_EQ(edflib_file.close(), 0);
 }
 
 static void verify_writer_formats(const std::filesystem::path& dir, bool bdf)
@@ -714,7 +677,7 @@ TEST_P(Interop, PreservesScientificCalibration)
     Reader reader(path);
     auto ref = std::make_unique<edflib_hdr_t>();
     ASSERT_EQ(edfopen_file_readonly(path.string().c_str(), ref.get(), EDFLIB_DO_NOT_READ_ANNOTATIONS), 0);
-    UpstreamFile file(ref->handle);
+    fastbdf_test::EdflibFile file(ref->handle);
     for (std::size_t id = 0; id < header.signals.size(); ++id) {
         const auto range = header.signals[id].physical_range;
         std::array<double, 2> endpoints{};
