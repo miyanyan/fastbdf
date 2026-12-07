@@ -29,6 +29,7 @@ void compare_samples(HDRTYPE* peer, const fastbdf::Reader& reader)
         biosig_set_flag(peer, BIOSIG_FLAG_UCAL);
     else
         biosig_reset_flag(peer, BIOSIG_FLAG_UCAL);
+
     const auto records = reader.record_count();
     ASSERT_EQ(sread(nullptr, 0, records, peer), records);
     ASSERT_EQ(biosig_check_error(peer), 0);
@@ -36,6 +37,7 @@ void compare_samples(HDRTYPE* peer, const fastbdf::Reader& reader)
     const auto rows = peer->data.size[0];
     ASSERT_EQ(rows, biosig_get_number_of_samples(peer));
     ASSERT_EQ(peer->data.size[1], reader.signals().size());
+
     for (std::size_t channel = 0; channel < reader.signals().size(); ++channel) {
         SCOPED_TRACE(channel);
         const auto count = reader.sample_count(channel);
@@ -44,6 +46,7 @@ void compare_samples(HDRTYPE* peer, const fastbdf::Reader& reader)
         ASSERT_EQ(rows % count, 0u);
         const auto stride = rows / count;
         ASSERT_DOUBLE_EQ(biosig_get_samplerate(peer) / stride, reader.sample_rate(channel));
+
         std::vector<Sample> expected(count);
         ASSERT_EQ(reader.read_at(channel, 0, expected), count);
         for (std::size_t i = 0; i < count; ++i) {
@@ -68,6 +71,7 @@ TEST_P(BioSigRead, MixedRateWaveformsAndEvents)
     const auto path =
         temporary.path() / (format == Format::bdf || format == Format::bdf_plus ? "test.bdf" : "test.edf");
     fastbdf_test::write_mixed_rate_file(path, format);
+
     fastbdf::Reader reader(path);
     std::unique_ptr<HDRTYPE, decltype(&close_biosig)> peer(sopen(path.string().c_str(), "r", nullptr), close_biosig);
     ASSERT_NE(peer, nullptr);
@@ -80,6 +84,7 @@ TEST_P(BioSigRead, MixedRateWaveformsAndEvents)
         EXPECT_STREQ(biosig_channel_get_label(channel), reader.signals()[i].label.c_str());
         EXPECT_DOUBLE_EQ(biosig_get_channel_samplerate(peer.get(), i), reader.sample_rate(i));
     }
+
     // Keep endpoint codes and request one column per channel on the BioSig time grid.
     biosig_reset_flag(peer.get(), BIOSIG_FLAG_OVERFLOWDETECTION | BIOSIG_FLAG_ROW_BASED_CHANNELS);
     compare_samples<std::int32_t>(peer.get(), reader);

@@ -60,6 +60,7 @@ static RecordingInfo info(bool bdf)
     h.patient_name = "Test Person";
     h.sex = "F";
     h.equipment = "fastbdf";
+
     for (unsigned n : {7u, 3u}) {
         SignalSpec s;
         s.label = "channel" + std::to_string(h.signals.size());
@@ -87,6 +88,7 @@ static void create_fast(const std::filesystem::path& p, const RecordingInfo& h,
     auto w = Writer::create(p, h);
     for (const auto& a : annotations)
         w.add_annotation(a);
+
     for (unsigned r = 0; r < 4; ++r) {
         std::vector<std::int32_t> all;
         for (auto& s : h.signals) {
@@ -115,6 +117,7 @@ static void create_upstream(const std::filesystem::path& p, const RecordingInfo&
         ASSERT_EQ(edf_set_equipment(f, "fastbdf"), 0);
         ASSERT_EQ(edf_set_patient_additional(f, h.patient_additional.c_str()), 0);
         ASSERT_EQ(edf_set_recording_additional(f, h.recording_additional.c_str()), 0);
+
         for (int i = 0; i < 2; ++i) {
             auto& s = h.signals[i];
             ASSERT_EQ(edf_set_samplefrequency(f, i, s.samples_per_record), 0);
@@ -125,10 +128,12 @@ static void create_upstream(const std::filesystem::path& p, const RecordingInfo&
             ASSERT_EQ(edf_set_digital_minimum(f, i, s.digital_range->min), 0);
             ASSERT_EQ(edf_set_digital_maximum(f, i, s.digital_range->max), 0);
         }
+
         for (const auto& a : annotations)
             ASSERT_EQ(edfwrite_annotation_utf8_hr(f, a.onset.count() / 1000,
                                                   a.duration ? a.duration->count() / 1000 : -1, a.text.c_str()),
                       0);
+
         for (unsigned r = 0; r < 4; ++r)
             for (auto& s : h.signals) {
                 auto v = values(s, r);
@@ -168,6 +173,7 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
             ASSERT_EQ(std::string(hdr->patient_name), h.patient_name) << "upstream structured metadata";
             ASSERT_EQ(std::string(hdr->equipment), h.equipment) << "upstream structured metadata";
         }
+
         for (unsigned id = 0; id < 2; ++id) {
             SCOPED_TRACE(testing::Message() << "signal=" << id);
             auto& spec = reader.signals()[id];
@@ -210,6 +216,7 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
             ASSERT_TRUE(std::equal(slice.begin(), slice.end(), expected.begin() + s.samples_per_record - 1))
                 << "cross-record partial read";
         }
+
         std::array<std::size_t, 2> ids{1, 0};
         auto window = reader.read_digital(ids, {125ms, 875ms});
         for (unsigned i = 0; i < ids.size(); ++i) {
@@ -249,6 +256,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
     for (auto& s : h.signals) {
         s.digital_range = DigitalRange{-100, 200};
     }
+
     auto f = dir / (bdf ? "physical-fast.bdf" : "physical-fast.edf");
     auto u = dir / (bdf ? "physical-upstream.bdf" : "physical-upstream.edf");
     std::vector<double> samples{-200, -100, -99.99, -1, 0, 1, 99.99, 100, 200, 0.0001};
@@ -268,9 +276,11 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
         ASSERT_EQ(edf_set_digital_minimum(handle, c, s.digital_range->min), 0);
         ASSERT_EQ(edf_set_digital_maximum(handle, c, s.digital_range->max), 0);
     }
+
     ASSERT_EQ(edfwrite_physical_samples(handle, samples.data()), 0);
     ASSERT_EQ(edfwrite_physical_samples(handle, samples.data() + 7), 0);
     ASSERT_EQ(handle_file.close(), 0);
+
     Reader a(f);
     Reader b(u);
     for (unsigned c = 0; c < 2; ++c) {
@@ -280,8 +290,8 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
         b.read_at(c, 0, y);
         ASSERT_EQ(x, y) << "physical write clipping/truncation differential";
     }
-  // Packed words preserve signed endpoints in their little-endian 16/24-bit
-  // representation.
+    // Packed words preserve signed endpoints in their little-endian 16/24-bit
+    // representation.
     h = info(bdf);
     auto packed = dir / (bdf ? "packed.bdf" : "packed.edf");
     std::vector<std::byte> bytes;
@@ -296,6 +306,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
             w.write_packed_record(bytes);
         w.finish();
     }
+
     auto hdr = std::make_unique<edflib_hdr_t>();
     ASSERT_EQ(edfopen_file_readonly(packed.string().c_str(), hdr.get(), EDFLIB_READ_ALL_ANNOTATIONS), 0);
     UpstreamFile hdr_file(hdr->handle);
@@ -324,6 +335,7 @@ static void annotation_modes(const std::filesystem::path& dir, bool bdf, std::si
             w.write_record(record);
         w.finish();
     }
+
     Reader reader(path, mode);
     int upstream_mode = mode == AnnotationMode::none                   ? EDFLIB_DO_NOT_READ_ANNOTATIONS
                         : mode == AnnotationMode::until_recording_ends ? EDFLIB_READ_ANNOTATIONS
@@ -348,6 +360,7 @@ static void annotation_modes(const std::filesystem::path& dir, bool bdf, std::si
         ASSERT_TRUE(b.duration ? b.duration->count() == a.duration_l * 100 : a.duration_l < 0)
             << "annotation mode duration";
     }
+
     if (count) {
         ASSERT_TRUE(!annotations[0].duration) << "absent duration";
         if (count > 1) {
@@ -503,10 +516,10 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
             }
         }
     }
-  // Keep a genuine upstream header/data layout and replace only the first TAL
-  // payload. EDFlib truncates fractional times to 100 ns and limits duration
-  // text to 15 characters; fastbdf retains nanosecond precision without that
-  // limit.
+    // Keep a genuine upstream header/data layout and replace only the first TAL
+    // payload. EDFlib truncates fractional times to 100 ns and limits duration
+    // text to 15 characters; fastbdf retains nanosecond precision without that
+    // limit.
     auto fractional = dir / (bdf ? "fractional.bdf" : "fractional.edf");
     create_upstream(fractional, h, bdf, {});
     {
@@ -580,6 +593,7 @@ static void verify_external(const std::filesystem::path& path)
         ASSERT_EQ(reader.header().record_duration.count(), hdr->datarecord_duration * 100) << "external duration";
         ASSERT_EQ(reader.header().subsecond.count(), hdr->starttime_subsecond * 100) << "external subsecond";
         std::uint64_t total = 0;
+
         std::vector<std::int32_t> fast(65536);
         std::vector<int> up(fast.size());
         std::vector<double> pf(fast.size());
@@ -653,6 +667,7 @@ static void verify_writer_formats(const std::filesystem::path& dir, bool bdf)
     w.add_annotation({500ms, std::nullopt, "next"});
     w.finish();
     verify_external(events);
+
     Reader long_reader(events);
     const auto& annotations = long_reader.annotations();
     {

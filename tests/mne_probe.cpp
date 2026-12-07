@@ -59,10 +59,12 @@ void inspect(const std::filesystem::path& path, bool bounded)
         const auto count = r.sample_count(id);
         std::vector<double> full(bounded ? 0 : count);
         if (!bounded && r.read_at(id, 0, full) != full.size()) throw std::runtime_error("short full read");
+
         std::cout << "{\"name\":" << json_string(s.label) << ",\"unit\":" << json_string(s.unit)
                   << ",\"rate\":" << s.samples_per_record * 1e9 / r.header().record_duration.count()
                   << ",\"count\":" << count << ",\"values\":";
         array(full);
+
         std::cout << ",\"windows\":[";
         const auto width = (std::min)(count, bounded ? std::uint64_t{256} : std::uint64_t{5});
         const std::uint64_t starts[] = {0, (count - width) / 2, count - width};
@@ -76,6 +78,7 @@ void inspect(const std::filesystem::path& path, bool bounded)
         }
         std::cout << "]}";
     }
+
     std::cout << "],\"annotations\":[";
     bool comma = false;
     for (const auto& a : r.annotations()) {

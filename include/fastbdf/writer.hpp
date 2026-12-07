@@ -72,6 +72,7 @@ public:
         ensure_open();
         if (next_signal_ || samples.size() != layout_.data_bytes / layout_.sample_bytes)
             throw Error("record sample count or channel order mismatch");
+
         record_buffer_.resize(layout_.data_bytes);
         std::size_t pos = 0;
         for (const auto& signal : info_.signals) {
@@ -99,6 +100,7 @@ public:
             if (size % per_record)
                 throw Error("channel " + std::to_string(i) + " has " + std::to_string(size) +
                             " samples; expected a multiple of " + std::to_string(per_record));
+
             const auto count = size / per_record;
             if (i && count != records)
                 throw Error("channel " + std::to_string(i) + " has " + std::to_string(count) + " records; expected " +
@@ -106,6 +108,7 @@ public:
             records = count;
         }
         check_record_batch_size(records);
+
         for (const auto& channel : channels) {
             std::visit(
                 [](auto values) {
@@ -117,6 +120,7 @@ public:
                 },
                 channel);
         }
+
         for (std::size_t record = 0; record < records; ++record) {
             for (std::size_t i = 0; i < channels.size(); ++i) {
                 const auto n = info_.signals[i].samples_per_record;
@@ -141,6 +145,7 @@ public:
         if (bytes.empty()) return;
         if (!layout_.data_bytes || bytes.size() % layout_.data_bytes)
             throw Error("expected complete packed waveform records");
+
         const auto count = bytes.size() / layout_.data_bytes;
         check_record_batch_size(count);
 
@@ -169,6 +174,7 @@ public:
         ensure_open();
         if (!layout_.plus) throw Error("annotations require EDF+ or BDF+");
         if (annotation.duration && annotation.duration->count() < 0) throw Error("negative annotation duration");
+
         auto& text = annotation.text;
         if (auto end = text.find('\0'); end != text.npos) text.resize(end);
         for (char& c : text)
@@ -190,12 +196,14 @@ public:
         if (next_signal_) throw Error("cannot finish a partially written data record");
         const bool generate_records = info_.signals.empty() && records_ == 0;
         if (!records_ && !generate_records) throw Error("cannot finish without at least one data record");
+
         auto blocks = plan_annotation_blocks(generate_records);
         if (generate_records) {
             const auto count = blocks.empty() ? 1 : (blocks.size() - 1) / options_.annotation_signals + 1;
             while (records_ < count)
                 emit_record(nullptr);
         }
+
         for (std::size_t slot = 0; slot < blocks.size(); ++slot) {
             const auto record = slot / options_.annotation_signals;
             const auto channel = slot % options_.annotation_signals;
@@ -206,10 +214,12 @@ public:
             block.resize(options_.annotation_bytes_per_signal, '\0');
             output_.write(block.data(), static_cast<std::streamsize>(block.size()));
         }
+
         constexpr auto record_count = detail::fixed_header::record_count;
         output_.seekp(record_count.offset);
         const auto count = detail::field(std::to_string(records_), record_count.width);
         output_.write(count.data(), static_cast<std::streamsize>(count.size()));
+
         output_.flush();
         check_io();
         output_.close();
@@ -240,8 +250,8 @@ private:
         if (!output_) throw Error("Recording write failed", Errc::io);
     }
 
-  // Slots are filled in file order. Plan them before emitting or patching
-  // records.
+    // Slots are filled in file order. Plan them before emitting or patching
+    // records.
     std::vector<std::string> plan_annotation_blocks(bool generate_records) const
     {
         std::vector<std::string> blocks;
@@ -251,11 +261,13 @@ private:
                          "(currently " + std::to_string(block_bytes) + " bytes, use a multiple of " +
                          std::to_string(layout_.sample_bytes) + ")");
         };
+
         for (const auto& annotation : annotations_) {
             auto tal = detail::annotation_tal(info_, annotation);
             if (tal.size() > block_bytes)
                 throw capacity_error("annotation requires " + std::to_string(tal.size()) +
                                      " bytes and exceeds channel capacity");
+
             while (blocks.empty() || blocks.back().size() + tal.size() > block_bytes) {
                 const auto slot = blocks.size();
                 const auto record = slot / options_.annotation_signals;
@@ -263,6 +275,7 @@ private:
                     throw capacity_error("annotation capacity exhausted across available records and channels");
                 if (record >= detail::max_decimal_count(detail::fixed_header::record_count))
                     throw Error("EDF record count exceeds eight digits");
+
                 auto& block = blocks.emplace_back();
                 if (slot % options_.annotation_signals == 0) {
                     block = detail::timekeeping(info_, record);
@@ -284,8 +297,10 @@ private:
             throw Error("signals must be written in header order");
         const auto& s = info_.signals[channel];
         if (samples.size() != s.samples_per_record) throw Error("channel sample count mismatch");
+
         record_buffer_.resize(layout_.data_bytes);
         detail::encode_channel(layout_.sample_bytes, samples, s, record_buffer_.data() + channel_offset_);
+
         if (channel + 1 == info_.signals.size()) {
             emit_record(record_buffer_.data());
             next_signal_ = 0;
@@ -316,6 +331,7 @@ private:
     {
         auto block = layout_.plus ? detail::timekeeping(info_, record) : std::string{};
         if (layout_.plus) block.resize(options_.annotation_bytes_per_signal * options_.annotation_signals, '\0');
+
         if (layout_.annotation_offset) append(data, layout_.annotation_offset);
         if (layout_.plus) append(block.data(), block.size());
         if (layout_.data_bytes > layout_.annotation_offset)
@@ -342,6 +358,7 @@ private:
                                    });
             data = record_buffer_.data();
         }
+
         write_bytes(data, count * layout_.record_bytes);
         check_io();
         records_ += count;

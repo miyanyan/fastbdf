@@ -30,6 +30,7 @@ def signal_headers_and_codes(bdf):
                 "digital_max": maximum,
             }
         )
+
         record, offset = np.divmod(np.arange(4 * samples), samples)
         codes.append(
             np.select(
@@ -93,6 +94,7 @@ def read_pyedflib(path, headers, codes, events):
             for onset, duration, text in zip(*file.readAnnotations(), strict=True)
         ]
         assert actual == events
+
         for i, (h, expected) in enumerate(zip(headers, codes, strict=True)):
             assert (
                 file.getLabel(i),
@@ -130,12 +132,14 @@ def read_fastbdf(path, headers, codes, events):
         assert marker == (b"BDF+C" if bdf else b"EDF+C")
     else:
         assert not marker.startswith((b"BDF+", b"EDF+"))
+
     with fastbdf.Reader(path) as file:
         assert file.events == events
         assert file.annotations == [
             (round(t * 1e9), None if d is None else round(d * 1e9), s.encode())
             for t, d, s in events
         ]
+
         for i, (signal, h, expected) in enumerate(
             zip(file.signals, headers, codes, strict=True)
         ):
@@ -174,6 +178,7 @@ def write_fastbdf(path, kind, headers, codes, events):
         for channel, values in enumerate(records):
             writer.write_samples(values[0], channel=channel)
         writer.write_record(np.concatenate([values[1] for values in records]))
+
         width = 3 if path.suffix == ".bdf" else 2
         packed = b"".join(
             int(value).to_bytes(width, "little", signed=True)
@@ -204,6 +209,7 @@ def main():
                 events,
             )
             read_fastbdf(python_file, headers, codes, events)
+
             for name, read, write in [
                 ("edfio", read_edfio, write_edfio),
                 ("pyedflib", read_pyedflib, write_pyedflib),

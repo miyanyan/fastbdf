@@ -40,6 +40,7 @@ public:
         handle_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                               nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
         if (handle_ == INVALID_HANDLE_VALUE) fail("open", GetLastError());
+
         LARGE_INTEGER length;
         if (!GetFileSizeEx(handle_, &length)) {
             auto error = GetLastError();
@@ -50,6 +51,7 @@ public:
 #else
         handle_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
         if (handle_ == -1) fail("open", errno);
+
         struct stat status{};
         if (::fstat(handle_, &status) < 0) {
             auto error = errno;
@@ -87,11 +89,12 @@ public:
     {
         if (offset > size_ || output.size() > size_ - offset)
             throw Error("Read exceeds file length at byte " + std::to_string(offset), Errc::invalid_file);
+
         while (!output.empty()) {
             const auto count = (std::min)(output.size(), std::size_t{1} << 30);
 #ifdef _WIN32
-      // A separate event is required for each simultaneous OVERLAPPED
-      // request. Reuse it across reads on this thread.
+            // A separate event is required for each simultaneous OVERLAPPED
+            // request. Reuse it across reads on this thread.
             struct Event
             {
                 HANDLE value = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -104,6 +107,7 @@ public:
 
             thread_local Event event;
             if (!event.value) fail("create read event", GetLastError());
+
             OVERLAPPED request{};
             request.Offset = static_cast<DWORD>(offset);
             request.OffsetHigh = static_cast<DWORD>(offset >> 32);

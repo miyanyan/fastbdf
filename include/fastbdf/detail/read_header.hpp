@@ -99,11 +99,13 @@ inline std::chrono::year_month_day parse_extended_date(std::string_view text, co
 inline void parse_identification(RecordingInfo& info)
 {
     if (info.format != Format::edf_plus && info.format != Format::bdf_plus) return;
+
     std::string_view patient_tail = info.patient;
     std::string_view recording_tail = info.recording;
     auto p = identification_fields<4>(patient_tail);
     auto r = identification_fields<5>(recording_tail);
     if (r[0] != "Startdate") throw Error("Invalid EDF+ identification fields");
+
     info.patient_code = decoded(p[0]);
     info.sex = decoded(p[1]);
     if (!info.sex.empty() && info.sex != "M" && info.sex != "F") throw Error("Invalid patient sex");
@@ -114,11 +116,13 @@ inline void parse_identification(RecordingInfo& info)
         info.birthdate = std::format("{:%F}", date);
     }
     info.patient_additional = patient_tail;
+
     info.admin_code = decoded(r[2]);
     info.technician = decoded(r[3]);
     info.equipment = decoded(r[4]);
     info.recording_additional = recording_tail;
-  // EDF+ uses the unambiguous four-digit date in the recording field.
+
+    // EDF+ uses the unambiguous four-digit date in the recording field.
     if (r[1] != "X") {
         const auto date = parse_extended_date(r[1], "EDF+ start date");
         auto original = std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(info.start)};
@@ -130,17 +134,36 @@ inline void parse_identification(RecordingInfo& info)
     }
 }
 
+inline std::chrono::local_seconds parse_start_time(std::string_view date, std::string_view time)
+{
+    if (date[2] != '.' || date[5] != '.' || time[2] != '.' || time[5] != '.') throw Error("Invalid start date/time");
+
+    auto y = parse_date_time_digits(date.substr(6, 2), "year");
+    y += y >= 85 ? 1900 : 2000;
+    auto d = std::chrono::year{static_cast<int>(y)} /
+             std::chrono::month{parse_date_time_digits(date.substr(3, 2), "month")} /
+             std::chrono::day{parse_date_time_digits(date.substr(0, 2), "day")};
+
+    const auto hh = parse_date_time_digits(time.substr(0, 2), "hour");
+    const auto mm = parse_date_time_digits(time.substr(3, 2), "minute");
+    const auto ss = parse_date_time_digits(time.substr(6, 2), "second");
+    if (!d.ok() || hh > 23 || mm > 59 || ss > 59) throw Error("Invalid start date/time");
+    return std::chrono::local_days{d} + std::chrono::hours{hh} + std::chrono::minutes{mm} + std::chrono::seconds{ss};
+}
+
 inline ReadHeader read_header(const FileSource& file)
 {
     ReadHeader header;
     std::array<char, fixed_header::size> fixed{};
     file.read_at(0, fixed);
     std::string_view f(fixed.data(), fixed.size());
+
     const bool bdf = fixed_header::version.read(f) == bdf_version;
     if (!bdf && fixed_header::version.read(f) != edf_version) throw Error("Unsupported EDF/BDF version");
     for (std::size_t i = fixed_header::version.end(); i < f.size(); ++i)
         if (static_cast<unsigned char>(f[i]) < 32 || static_cast<unsigned char>(f[i]) > 126)
             throw Error("Non-ASCII EDF/BDF header");
+
     header.info.patient = trim_spaces(fixed_header::patient.read(f));
     header.info.recording = trim_spaces(fixed_header::recording.read(f));
     const auto reserved = trim_spaces(fixed_header::reserved.read(f));
@@ -151,20 +174,9 @@ inline ReadHeader read_header(const FileSource& file)
     header.info.format = bdf ? (plus ? Format::bdf_plus : Format::bdf) : (plus ? Format::edf_plus : Format::edf);
     const auto& format = format_spec(header.info.format);
     header.width = format.sample_bytes;
-    auto date = fixed_header::start_date.read(f);
-    auto time = fixed_header::start_time.read(f);
-    if (date[2] != '.' || date[5] != '.' || time[2] != '.' || time[5] != '.') throw Error("Invalid start date/time");
-    auto y = parse_date_time_digits(date.substr(6, 2), "year");
-    y += y >= 85 ? 1900 : 2000;
-    auto d = std::chrono::year{static_cast<int>(y)} /
-             std::chrono::month{parse_date_time_digits(date.substr(3, 2), "month")} /
-             std::chrono::day{parse_date_time_digits(date.substr(0, 2), "day")};
-    const auto hh = parse_date_time_digits(time.substr(0, 2), "hour");
-    const auto mm = parse_date_time_digits(time.substr(3, 2), "minute");
-    const auto ss = parse_date_time_digits(time.substr(6, 2), "second");
-    if (!d.ok() || hh > 23 || mm > 59 || ss > 59) throw Error("Invalid start date/time");
-    header.info.start =
-        std::chrono::local_days{d} + std::chrono::hours{hh} + std::chrono::minutes{mm} + std::chrono::seconds{ss};
+
+    header.info.start = parse_start_time(fixed_header::start_date.read(f), fixed_header::start_time.read(f));
+
     auto ns = integer(fixed_header::signal_count.read(f), "signal count");
     if (ns <= 0 || ns > 4096) throw Error("Invalid signal count");
     auto hb = integer(fixed_header::header_bytes.read(f), "header length");
@@ -175,11 +187,13 @@ inline ReadHeader read_header(const FileSource& file)
     if (declared < -1) throw Error("Invalid record count");
     header.info.record_duration = parse_seconds(fixed_header::record_duration.read(f), "record duration");
     if (header.info.record_duration.count() < 0) throw Error("Record duration must be nonnegative");
+
     std::vector<char> raw(static_cast<std::size_t>(ns) * signal_header::size);
     file.read_at(fixed_header::size, raw);
     for (char c : raw)
         if (static_cast<unsigned char>(c) < 32 || static_cast<unsigned char>(c) > 126)
             throw Error("Non-ASCII signal header");
+
     auto field = [&](HeaderField spec, std::size_t i) {
         return std::string_view(raw.data() + spec.column_offset(static_cast<std::size_t>(ns), i), spec.width);
     };
@@ -189,6 +203,7 @@ inline ReadHeader read_header(const FileSource& file)
         s.label = trim_spaces(field(signal_header::label, i));
         s.transducer = trim_spaces(field(signal_header::transducer, i));
         s.unit = trim_spaces(field(signal_header::unit, i));
+
         s.physical_range.min = number(field(signal_header::physical_min, i), "physical minimum");
         s.physical_range.max = number(field(signal_header::physical_max, i), "physical maximum");
         auto mn = integer(field(signal_header::digital_min, i), "digital minimum");
@@ -197,10 +212,12 @@ inline ReadHeader read_header(const FileSource& file)
         s.digital_range = DigitalRange{static_cast<std::int32_t>(mn), static_cast<std::int32_t>(mx)};
         if (s.physical_range.min == s.physical_range.max) throw Error("Invalid physical range");
         s.prefilter = trim_spaces(field(signal_header::prefilter, i));
+
         auto samples = integer(field(signal_header::samples_per_record, i), "samples per record");
         if (samples <= 0 || samples > (std::numeric_limits<std::uint32_t>::max)())
             throw Error("Invalid samples per record");
         s.samples_per_record = static_cast<std::uint32_t>(samples);
+
         c.offset = header.record_bytes;
         header.record_bytes += product(static_cast<std::uint64_t>(samples), header.width);
         c.annotation = plus && s.label == format.annotation_label;
@@ -210,16 +227,19 @@ inline ReadHeader read_header(const FileSource& file)
         }
         header.channels.push_back(std::move(c));
     }
+
     if (header.info.record_duration.count() == 0 && (!plus || !header.data_channels.empty()))
         throw Error("Zero duration requires annotation-only EDF+");
     if (header.record_bytes > header.width * edflib_limits::samples_per_record_limit)
         throw Error("Data record exceeds the EDFlib size limit");
+
     const auto size = file.size();
     if (size < header.header_bytes || (size - header.header_bytes) % header.record_bytes)
         throw Error("Incomplete data record");
     header.records = (size - header.header_bytes) / header.record_bytes;
     if (declared >= 0 && static_cast<std::uint64_t>(declared) != header.records)
         throw Error("Record count does not match file size");
+
     parse_identification(header.info);
     return header;
 }

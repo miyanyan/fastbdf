@@ -23,29 +23,7 @@ def rejects(call, *args, **kwargs):
     raise AssertionError("invalid argument was accepted")
 
 
-def check_file(path):
-    reader = fastbdf.Reader(str(path))
-    header = reader.header
-    assert header.format == getattr(fastbdf.Format, path.stem)
-    assert header.start == datetime(2000, 1, 1)
-    assert header.subsecond_ns == 0
-    assert (header.record_duration_ns, header.record_count) == (500_000_000, 4)
-    assert not header.discontinuous
-    with path.open("rb") as stream:
-        stream.seek(8)
-        assert header.patient == stream.read(80).decode("ascii").strip()
-        assert header.recording == stream.read(80).decode("ascii").strip()
-    signals = reader.signals
-    assert isinstance(signals, list)
-    assert [s.label for s in signals] == ["channel0", "channel1"]
-    assert [s.unit for s in signals] == ["uV", "V"]
-    annotations = reader.annotations
-    assert annotations == (
-        [(250000000, 125000000, "event α".encode()), (1250000000, None, b"end")]
-        if "plus" in path.stem
-        else []
-    )
-    minimum = -8388608 if path.suffix == ".bdf" else -32768
+def check_channel_samples(reader, path, signals, minimum):
     maximum = -minimum - 1
     expected_physical = []
     for channel, (per_record, bound, rate) in enumerate([(16, 100, 32), (7, 0.1, 14)]):
@@ -55,6 +33,7 @@ def check_file(path):
         count = 4 * per_record
         assert reader.sample_count(channel) == count
         assert reader.sample_rate(channel) == rate
+
         digital = np.array(
             [
                 minimum
@@ -99,6 +78,7 @@ def check_file(path):
                 ("missing",),
             ):
                 rejects(read, *args)
+
         out_codes = np.empty(per_record, dtype=np.int32)
         assert reader.read_digital_into(signal.label, 0, out_codes) == per_record
         np.testing.assert_array_equal(out_codes, digital[:per_record])
@@ -109,6 +89,7 @@ def check_file(path):
             output = np.full(count, 123, dtype=dtype)
             assert method(channel, 0, output) == count
             np.testing.assert_allclose(output, expected, rtol=2e-12, atol=1e-13)
+
             # Cross a record boundary and preserve the unwritten EOF tail.
             output = np.full(9, 123, dtype=dtype)
             assert method(channel, per_record - 2, output) == 9
@@ -118,6 +99,7 @@ def check_file(path):
                 rtol=2e-12,
                 atol=1e-13,
             )
+
             output.fill(123)
             assert method(channel, count - 2, output) == 2
             np.testing.assert_allclose(
@@ -127,6 +109,7 @@ def check_file(path):
             assert method(channel, count, output) == 0
             np.testing.assert_array_equal(output[2:], 123)
             assert method(channel, 0, np.empty(0, dtype=dtype)) == 0
+
             rejects(method, channel, -1, output)
             rejects(method, 2, 0, output)
             rejects(method, channel, 0, np.empty(8, dtype=np.float32))
@@ -135,6 +118,7 @@ def check_file(path):
             readonly = np.empty(8, dtype=dtype)
             readonly.flags.writeable = False
             rejects(method, channel, 0, readonly)
+
         read = mne.io.read_raw_bdf if path.suffix == ".bdf" else mne.io.read_raw_edf
         with read(path, include=[signal.label], preload=False, verbose="ERROR") as raw:
             assert raw.info["sfreq"] == rate
@@ -144,7 +128,10 @@ def check_file(path):
                 raw.get_data()[0], physical * scale, rtol=2e-12, atol=1e-15
             )
 
-    ids = [1, 0, 1]
+    return expected_physical
+
+
+def check_digital_windows(reader, ids):
     labels = ["channel1", "channel0", "channel1"]
     codes = reader.read_digital_window(labels, start_s=0.5, stop_s=1.5)
     for row, channel in zip(codes, ids, strict=True):
@@ -154,6 +141,7 @@ def check_file(path):
         )
         assert row.dtype == np.int32
     assert not np.shares_memory(codes[0], codes[2])
+
     matrix = np.empty((2, 14), dtype=np.int32)
     reader.read_digital_window_into([1, 1], 500_000_000, 1_500_000_000, matrix)
     np.testing.assert_array_equal(matrix, [codes[0], codes[2]])
@@ -167,6 +155,9 @@ def check_file(path):
     matrix.flags.writeable = False
     rejects(reader.read_digital_window_into, [1, 1], 0, NS_PER_SECOND, matrix)
     assert reader.read_digital_window([], start_s=0, stop_s=1) == []
+
+
+def check_physical_windows(reader, ids, expected_physical):
     for start, stop in [
         (0, 2000000000),
         (250000000, 1250000000),
@@ -188,6 +179,7 @@ def check_file(path):
                 output, expected_physical[channel][first:last], rtol=2e-12, atol=1e-13
             )
     assert reader.read_physical_window([], 0, 2000000000) == []
+
     named = reader.read_physical_window(
         labels=["channel1", "channel0", "channel1"], start_s=0.25, stop_s=1.25
     )
@@ -196,6 +188,7 @@ def check_file(path):
     ):
         np.testing.assert_array_equal(actual, expected)
     assert not np.shares_memory(named[0], named[2])
+
     for start_s, stop_s, start_ns, stop_ns in [
         (0.4e-9, 0.6e-9, 0, 1),
         (0.5, 0.5, 500000000, 500000000),
@@ -213,6 +206,7 @@ def check_file(path):
                 reader.read_physical_window_into(**selection, **bounds, out=out)
                 np.testing.assert_array_equal(out[0], expected)
     assert reader.read_physical_window([], start_s=0, stop_s=1) == []
+
     for start, stop in [
         (-1, 0),
         (1e-10, 0),
@@ -229,6 +223,7 @@ def check_file(path):
         reader.read_physical_window(
             ["channel1", "no-such-channel"], start_s=0, stop_s=1
         )
+
     # Public keyword arguments carry explicit nanosecond units.
     keyword_window = reader.read_physical_window(
         channels=[0], start_ns=1, stop_ns=31250001
@@ -242,6 +237,9 @@ def check_file(path):
         rejects(reader.read_physical_window, [channel], 0, 1)
     rejects(reader.read_physical_window, [0], -1, 1)
     rejects(reader.read_physical_window, [0], 2, 1)
+
+
+def check_window_buffers(reader, expected_physical):
     # Rectangular output is valid when every selected native grid has the
     # requested number of samples; repeated channels retain selection order.
     for channel in [0, 1]:
@@ -265,6 +263,7 @@ def check_file(path):
         )
         is None
     )
+
     mixed = np.empty((3, 1), dtype=np.float64)
     assert reader.read_physical_window_into([1, 0, 1], 0, 1, mixed) is None
     np.testing.assert_allclose(
@@ -279,6 +278,7 @@ def check_file(path):
         )
         is None
     )
+
     valid = np.empty((1, 32), dtype=np.float64)
     readonly = valid.copy()
     readonly.flags.writeable = False
@@ -300,10 +300,47 @@ def check_file(path):
         ([0], NS_PER_SECOND, 0, valid),
     ]:
         rejects(reader.read_physical_window_into, channels, start, stop, output)
+
+
+def check_file(path):
+    reader = fastbdf.Reader(str(path))
+    header = reader.header
+    assert header.format == getattr(fastbdf.Format, path.stem)
+    assert header.start == datetime(2000, 1, 1)
+    assert header.subsecond_ns == 0
+    assert (header.record_duration_ns, header.record_count) == (500_000_000, 4)
+    assert not header.discontinuous
+
+    with path.open("rb") as stream:
+        stream.seek(8)
+        assert header.patient == stream.read(80).decode("ascii").strip()
+        assert header.recording == stream.read(80).decode("ascii").strip()
+
+    signals = reader.signals
+    assert isinstance(signals, list)
+    assert [s.label for s in signals] == ["channel0", "channel1"]
+    assert [s.unit for s in signals] == ["uV", "V"]
+
+    annotations = reader.annotations
+    assert annotations == (
+        [(250000000, 125000000, "event α".encode()), (1250000000, None, b"end")]
+        if "plus" in path.stem
+        else []
+    )
+
+    minimum = -8388608 if path.suffix == ".bdf" else -32768
+    expected_physical = check_channel_samples(reader, path, signals, minimum)
+
+    ids = [1, 0, 1]
+    check_digital_windows(reader, ids)
+    check_physical_windows(reader, ids, expected_physical)
+    check_window_buffers(reader, expected_physical)
+
     retained = reader.read_physical_window(ids, 0, 2000000000)
     retained_signal = reader.read_physical("channel1")
     reader.close()
     reader.close()  # Closing twice is harmless.
+
     rejects(reader.sample_count, 0)
     rejects(reader.sample_rate, 0)
     rejects(reader.read_digital, "channel0")
@@ -314,13 +351,14 @@ def check_file(path):
     rejects(reader.read_physical_into, 0, 0, np.empty(1))
     rejects(reader.read_physical_window, [0], 0, 1)
     rejects(reader.read_physical_window, ["channel0"], start_s=0, stop_s=1)
-    rejects(reader.read_physical_window_into, [0], 0, NS_PER_SECOND, valid)
-    del method
+    rejects(reader.read_physical_window_into, [0], 0, NS_PER_SECOND, np.empty((1, 32)))
+
     del reader
     gc.collect()
     np.testing.assert_allclose(
         retained_signal, expected_physical[1], rtol=2e-12, atol=1e-13
     )
+
     assert [s.label for s in header.signals] == ["channel0", "channel1"]
     with np.testing.assert_raises(AttributeError):
         header.patient_name = "changed"
@@ -331,6 +369,7 @@ def check_file(path):
         if "plus" in path.stem
         else []
     )
+
     for channel, output in zip(ids, retained):
         np.testing.assert_allclose(
             output, expected_physical[channel], rtol=2e-12, atol=1e-13
@@ -470,6 +509,7 @@ def check_write_signals(path, file_format):
     with fastbdf.Writer(path, info) as writer:
         writer.write_signals(signals=[fast, slow])
         assert writer.records_written == 3
+
         invalid_batches = (
             [fast],
             [fast, slow, slow],
@@ -488,6 +528,7 @@ def check_write_signals(path, file_format):
             assert writer.records_written == 3
         writer.write_signals([fast[:0], slow[:0]])
         assert writer.records_written == 3
+
         writer.write_samples(fast[:3])
         rejects(writer.write_signals, [fast, slow])
         rejects(writer.write_signals, [fast[:0], slow[:0]])
@@ -670,6 +711,7 @@ def main():
                 reader.read_physical_window(["EEG"], start_s=0, stop_s=1)
             rows = reader.read_physical_window([1, 0], 0, NS_PER_SECOND)
             assert rows[0][1] > rows[1][1]
+
         # Also consume an independently produced EDF+ fixture (edfio via MNE).
         exported = Path(directory) / "mne_export.edf"
         data = np.array([20e-6 * np.sin(np.arange(64) / 32 * 2 * np.pi)])

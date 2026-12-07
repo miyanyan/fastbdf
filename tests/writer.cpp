@@ -68,6 +68,7 @@ TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
     w.finish();
     EXPECT_THROW(w.flush(), Error);
     EXPECT_THROW(w.write_record(digital), Error);
+
     auto bytes = contents(path);
     EXPECT_EQ(bytes.substr(236, 8), "1       ");
     const auto first = 1024 + (position == AnnotationPosition::start ? options.annotation_bytes_per_signal : 0);
@@ -122,6 +123,7 @@ TEST_F(WriterTest, RetainsCompleteRecordsWhenDestroyedBeforeFinish)
         const std::array<std::int16_t, 6> record{1, 2, 3, 4, 5, 6};
         writer.write_record(record);
     }
+
     const auto bytes = contents(path);
     EXPECT_EQ(bytes.substr(236, 8), "-1      ");
     ASSERT_EQ(bytes.size(), 768 + 12);
@@ -143,6 +145,7 @@ TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
         writer.write_packed_records(packed);
         writer.add_annotation({std::chrono::seconds(1), {}, "late"});
         writer.finish();
+
         const auto bytes = contents(path);
         const auto annotation_bytes = options.annotation_bytes_per_signal;
         const auto record_bytes = annotation_bytes + waveform_bytes;
@@ -170,6 +173,7 @@ TEST_P(WriterFormats, PackedBatchMatchesIndividualRecords)
     for (std::size_t i = 0; i < payload.size(); ++i)
         payload[i] = static_cast<std::byte>(i % 251);
     const std::span bytes{payload};
+
     const auto reference = temp.path() / "reference";
     for (const auto position : {AnnotationPosition::start, AnnotationPosition::middle, AnnotationPosition::end}) {
         SCOPED_TRACE(static_cast<int>(position));
@@ -187,6 +191,7 @@ TEST_P(WriterFormats, PackedBatchMatchesIndividualRecords)
         single.flush();
         batch.flush();
         EXPECT_EQ(contents(reference), contents(path));
+
         if (plus) {
             const Annotation event{std::chrono::seconds(2), {}, "late event"};
             single.add_annotation(event);
@@ -209,6 +214,7 @@ TEST_F(WriterTest, RejectsInvalidPackedBatchBeforeWriting)
     writer.write_samples(channel);
     EXPECT_THROW(writer.write_packed_records(pair), Error);
     EXPECT_EQ(writer.records_written(), 0);
+
     writer.write_samples(channel);
     writer.write_packed_records(pair);
     writer.finish();
@@ -223,6 +229,7 @@ TEST_F(WriterTest, RejectsBatchWithUnrepresentableFinalOnset)
     const std::array<std::byte, 100 * 12> bytes{};
     EXPECT_THROW(writer.write_packed_records(bytes), Error);
     EXPECT_EQ(writer.records_written(), 0);
+
     writer.write_packed_records(std::span{bytes}.first(24));
     writer.finish();
     EXPECT_EQ(writer.records_written(), 2);
@@ -311,6 +318,7 @@ TEST_F(WriterTest, PacksAnnotationsAcrossSignalsAndRecords)
     w.add_annotation({std::chrono::nanoseconds{}, {}, "c"});
     w.finish();
     EXPECT_EQ(w.records_written(), 2);
+
     const auto bytes = contents(path);
     EXPECT_EQ(bytes.substr(768 + 8, 22), std::string(22, 'a'));
     EXPECT_EQ(bytes.substr(768 + 32 + 3, 27), std::string(27, 'b'));
@@ -371,6 +379,7 @@ TEST_F(WriterTest, InterpolatesHugePhysicalRange)
     double data[] = {-1e308, 0, 1e308, -1e308, 0, 1e308};
     w.write_record(data);
     w.finish();
+
     auto b = contents(path);
     EXPECT_EQ(sample(b, 1024), -100);
     EXPECT_EQ(sample(b, 1026), 0);
@@ -402,6 +411,7 @@ TEST_F(WriterTest, WritesPackedAndShortBdfRecords)
     std::int16_t short_data[] = {-101, 0, 101, -101, 0, 101};
     w.write_record(short_data);
     w.finish();
+
     const auto b = contents(path);
     EXPECT_EQ(b.substr(1024, sizeof(packed)), std::string(reinterpret_cast<const char*>(packed), sizeof(packed)));
     const auto second = 1024 + 18 + WriterOptions{}.annotation_bytes_per_signal;
