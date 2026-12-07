@@ -116,7 +116,9 @@ Both `read_physical_window` and `read_physical_window_into` accept channel indic
 
 `Writer` creates or overwrites the given path. A successful `with` block calls `finish()` to write the record count and events. If the block raises an exception, the file is closed and may be incomplete. Pass `write_record` a flat array in channel order or, when every channel has the same sample count per record, a `(channels, samples_per_channel)` matrix. Inputs must be aligned and C-contiguous. Use `int16` or `int32` for digital codes and `float32` or `float64` for physical values in the file’s units. To write channel by channel, call `write_samples(samples)` in file order with one channel’s full record of samples each time.
 
-`read_digital_into` and `read_physical_into` fill writable, aligned, contiguous `int32` or `float64` arrays. For equal-length channels, `read_physical_window_into` fills a channels × samples matrix. A mixed-rate window returns one array per channel, in request order. Select by index if a label occurs more than once.
+`read_physical("EEG", dtype=np.float32)` and `read_physical_window(..., dtype=np.float32)` calibrate in double precision and write single-precision samples directly. Both EDF and BDF support this option. The default is `float64`.
+
+`read_digital_into` fills a writable, aligned, contiguous `int32` array. For physical samples, `read_physical_into` and `read_physical_window_into` take the precision from the output array (`float32` or `float64`). For equal-length channels, `read_physical_window_into` fills a channels × samples matrix. A mixed-rate window returns one array per channel, in request order. Select by index if a label occurs more than once.
 
 Use `enumerate(reader.signals)` to see waveform channel IDs and properties in file order. When reading a few channels across several records, requesting physically adjacent channels in ascending ID order can reduce I/O calls. Output rows always follow the requested order.
 

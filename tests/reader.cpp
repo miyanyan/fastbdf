@@ -114,6 +114,30 @@ TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
     EXPECT_EQ(r.read_digital(ids, {1s, 2s}), std::vector<std::vector<std::int32_t>>(2)) << "gap window";
 }
 
+TEST_F(ReaderTest, ReadsFloatWindowsAndCursorAcrossGap)
+{
+    fixture(path);
+    Reader reader(path);
+    const auto ids = reader.select_unique({"B", "A"});
+    const TimeRange range{500ms, 2500ms};
+    const auto reference = reader.read_physical(ids, range);
+    ASSERT_EQ(reference.size(), 2u);
+    ASSERT_EQ(reference[0].size(), 1u);
+    // Fusing the midpoint calibration can leave a small residual at zero.
+    EXPECT_NEAR(reference[0][0], 0.0, std::numeric_limits<double>::epsilon());
+    const std::vector<std::vector<float>> expected{{static_cast<float>(reference[0][0])}, {1, -1}};
+    EXPECT_EQ(reader.read_physical<float>(ids, range), expected);
+    std::vector<std::vector<float>> rows;
+    reader.read_physical_into(ids, range, rows);
+    EXPECT_EQ(rows, expected);
+
+    auto cursor = reader.cursor(ids[1]);
+    cursor.seek(1);
+    std::array<float, 4> out{42, 42, 42, 42};
+    EXPECT_EQ(cursor.read(out), 3);
+    EXPECT_EQ(out, (std::array<float, 4>{1, -1, 1, 42}));
+}
+
 TEST_F(ReaderTest, ReadsLazyUtf8Annotation)
 {
     fixture(path);

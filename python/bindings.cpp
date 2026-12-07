@@ -55,7 +55,7 @@ template<class T>
 void fill_window(const Reader& reader, const std::vector<std::size_t>& ids, TimeRange range,
                  std::vector<std::span<T>>& rows)
 {
-    if constexpr (std::is_same_v<T, double>)
+    if constexpr (PhysicalSample<T>)
         reader.read_physical_into(ids, range, rows);
     else
         reader.read_digital_into(ids, range, rows);
@@ -209,35 +209,76 @@ public:
     }
 };
 
+bool use_float32(nb::handle dtype)
+{
+    if (dtype.is_none()) return false;
+    const nb::object numpy_dtype = nb::module_::import_("numpy").attr("dtype");
+    const auto requested = numpy_dtype(dtype);
+    if (requested.equal(numpy_dtype("float32"))) return true;
+    if (requested.equal(numpy_dtype("float64"))) return false;
+    throw nb::type_error("Physical output dtype must be native float32 or float64");
+}
+
 template<class Sample, class Selector, class Time, class... KeywordOnly>
 void bind_windows(nb::class_<PythonReader>& cls, nb::arg selection, nb::arg start, nb::arg stop, KeywordOnly... kw)
 {
     using Channels = std::vector<Selector>;
     constexpr bool physical = std::is_same_v<Sample, double>;
-    cls.def(
-           physical ? "read_physical_window" : "read_digital_window",
-           [](const PythonReader& self, const Channels& channels, Time begin, Time end) {
-               return self.window<Sample>(self.channel_ids(channels), window_range(begin, end));
-           },
-           selection, kw..., start, stop,
-           "Read [start, stop) on native sample grids. Return one array per selected channel in request order. "
-           "Second-based bounds are rounded to the nearest nanosecond.")
-        .def(
+    const char* doc =
+        "Read [start, stop) on native sample grids. Return one array per selected channel in request order. "
+        "Second-based bounds are rounded to the nearest nanosecond.";
+    if constexpr (physical) {
+        cls.def(
+            "read_physical_window",
+            [](const PythonReader& self, const Channels& channels, Time begin, Time end, nb::object dtype) {
+                const auto& ids = self.channel_ids(channels);
+                const auto range = window_range(begin, end);
+                if (use_float32(dtype)) return self.window<float>(ids, range);
+                return self.window<double>(ids, range);
+            },
+            selection, kw..., start, stop, "dtype"_a = nb::none(), doc);
+    }
+    else {
+        cls.def(
+            "read_digital_window",
+            [](const PythonReader& self, const Channels& channels, Time begin, Time end) {
+                return self.window<Sample>(self.channel_ids(channels), window_range(begin, end));
+            },
+            selection, kw..., start, stop, doc);
+    }
+    auto bind_into = [&]<class T>() {
+        cls.def(
             physical ? "read_physical_window_into" : "read_digital_window_into",
-            [](const PythonReader& self, const Channels& channels, Time begin, Time end, Matrix<Sample> out) {
+            [](const PythonReader& self, const Channels& channels, Time begin, Time end, Matrix<T> out) {
                 self.window_into(self.channel_ids(channels), window_range(begin, end), out);
             },
             selection, kw..., start, stop, "out"_a.noconvert(),
             "Fill a writable C-contiguous matrix in request order. Each selected channel must have "
             "out.shape[1] native samples in [start, stop).");
+    };
+    bind_into.template operator()<Sample>();
+    if constexpr (physical) bind_into.template operator()<float>();
 }
 
 template<class Sample>
 void bind_sample_reads(nb::class_<PythonReader>& cls, const char* name)
 {
-    cls.def(name, &PythonReader::read_samples<Sample>, "channel"_a, "start"_a = 0, "count"_a = nb::none(),
-            "Read a channel by index or unique label. start and count are native samples. "
-            "Omit count to read through EOF. The returned array remains usable after close().");
+    const char* doc =
+        "Read a channel by index or unique label. start and count are native samples. "
+        "Omit count to read through EOF. The returned array remains usable after close().";
+    if constexpr (std::is_same_v<Sample, double>) {
+        cls.def(
+            name,
+            [](const PythonReader& self, const Channel& channel, std::uint64_t start,
+               std::optional<std::uint64_t> count, nb::object dtype) -> nb::object {
+                if (use_float32(dtype)) return self.read_samples<float>(channel, start, count).cast();
+                return self.read_samples<double>(channel, start, count).cast();
+            },
+            "channel"_a, "start"_a = 0, "count"_a = nb::none(), nb::kw_only(), "dtype"_a = nb::none(), doc);
+    }
+    else {
+        cls.def(name, &PythonReader::read_samples<Sample>, "channel"_a, "start"_a = 0, "count"_a = nb::none(), doc);
+    }
 
     bind_windows<Sample, size_t, std::int64_t>(cls, "channels"_a, "start_ns"_a, "stop_ns"_a);
     bind_windows<Sample, std::string, std::int64_t>(cls, "labels"_a, "start_ns"_a, "stop_ns"_a, nb::kw_only());
@@ -395,6 +436,7 @@ NB_MODULE(fastbdf, m)
             [](const PythonReader& self, std::uint64_t record) { return self.get()->record_start(record).count(); },
             "record"_a, "Elapsed nanoseconds from the first record, including recording gaps.")
         .def("read_physical_into", &PythonReader::read_into<double>, "channel"_a, "start"_a, "out"_a.noconvert())
+        .def("read_physical_into", &PythonReader::read_into<float>, "channel"_a, "start"_a, "out"_a.noconvert())
         .def("read_digital_into", &PythonReader::read_into<std::int32_t>, "channel"_a, "start"_a, "out"_a.noconvert());
 
     bind_sample_reads<double>(cls, "read_physical");

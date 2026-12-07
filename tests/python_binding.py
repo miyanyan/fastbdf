@@ -80,11 +80,17 @@ def check_channel_samples(reader, path, signals, minimum):
                 rejects(read, *args)
 
         out_codes = np.empty(per_record, dtype=np.int32)
+        single = reader.read_physical(signal.label, dtype=np.float32)
+        reference = reader.read_physical(channel).astype(np.float32)
+        assert single.dtype == np.float32
+        np.testing.assert_array_equal(single, reference)
+        rejects(reader.read_physical, channel, dtype=np.int32)
         assert reader.read_digital_into(signal.label, 0, out_codes) == per_record
         np.testing.assert_array_equal(out_codes, digital[:per_record])
         for method, dtype, expected in (
             (reader.read_digital_into, np.int32, digital),
             (reader.read_physical_into, np.float64, physical),
+            (reader.read_physical_into, np.float32, reference),
         ):
             output = np.full(count, 123, dtype=dtype)
             assert method(channel, 0, output) == count
@@ -112,7 +118,9 @@ def check_channel_samples(reader, path, signals, minimum):
 
             rejects(method, channel, -1, output)
             rejects(method, 2, 0, output)
-            rejects(method, channel, 0, np.empty(8, dtype=np.float32))
+            rejects(method, channel, 0, np.empty(8, dtype=np.int16))
+            if dtype == np.int32:
+                rejects(method, channel, 0, np.empty(8, dtype=np.float32))
             rejects(method, channel, 0, np.empty(16, dtype=dtype)[::2])
             rejects(method, channel, 0, np.empty((2, 4), dtype=dtype))
             readonly = np.empty(8, dtype=dtype)
@@ -205,6 +213,14 @@ def check_physical_windows(reader, ids, expected_physical):
                 out = np.empty((1, len(expected)))
                 reader.read_physical_window_into(**selection, **bounds, out=out)
                 np.testing.assert_array_equal(out[0], expected)
+                single = reader.read_physical_window(
+                    **selection, **bounds, dtype="float32"
+                )[0]
+                assert single.dtype == np.float32
+                np.testing.assert_array_equal(single, expected.astype(np.float32))
+                out32 = np.empty((1, len(expected)), dtype=np.float32)
+                reader.read_physical_window_into(**selection, **bounds, out=out32)
+                np.testing.assert_array_equal(out32[0], single)
     assert reader.read_physical_window([], start_s=0, stop_s=1) == []
 
     for start, stop in [
@@ -290,7 +306,7 @@ def check_window_buffers(reader, expected_physical):
         ([0], 0, NS_PER_SECOND, np.empty((2, 32))),
         ([0], 0, NS_PER_SECOND, np.empty((1, 31))),
         ([0], 0, NS_PER_SECOND, np.empty(32)),
-        ([0], 0, NS_PER_SECOND, np.empty((1, 32), dtype=np.float32)),
+        ([0], 0, NS_PER_SECOND, np.empty((1, 32), dtype=np.int32)),
         ([0], 0, NS_PER_SECOND, np.empty((1, 64))[:, ::2]),
         ([0], 0, NS_PER_SECOND, readonly),
         ([0], 0, NS_PER_SECOND, unaligned),
