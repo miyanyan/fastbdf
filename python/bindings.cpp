@@ -316,6 +316,11 @@ NB_MODULE(fastbdf, m)
              "label"_a, "samples_per_record"_a = nb::none(), nb::kw_only(), "sample_rate_hz"_a = nb::none(),
              "unit"_a = "", "physical_range"_a = std::pair{-1., 1.}, "digital_range"_a = nb::none(),
              "transducer"_a = "", "prefilter"_a = "")
+        .def_static("bdf_status", &SignalSpec::bdf_status, "samples_per_record"_a,
+                    "Create a BDF/BDF+ Status channel for signed 24-bit digital samples.")
+        .def_static(
+            "bdf_status", [](double hz) { return make_rate_signal(SignalSpec::bdf_status(0), hz); }, nb::kw_only(),
+            "sample_rate_hz"_a)
         .def_ro("label", &SignalSpec::label)
         .def_ro("unit", &SignalSpec::unit)
         .def_ro("transducer", &SignalSpec::transducer)

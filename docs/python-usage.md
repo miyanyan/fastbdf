@@ -89,3 +89,25 @@ with fastbdf.Reader("events.edf") as reader:
 `RecordingInfo` resolves Hz against its record duration. Each channel must yield a positive whole sample count. For example, 2.5 Hz works with two-second records of five samples. `add_event()` takes seconds relative to the recording start and rounds to the nearest nanosecond. Omit `duration_s` for an unknown duration or pass zero for an explicit zero duration. `reader.events` decodes UTF-8 strictly and raises `UnicodeDecodeError` on invalid bytes. Use the existing `reader.annotations` and `writer.add_annotation()` for raw bytes or exact integer nanoseconds.
 
 EDF+ and BDF+ reserve 120 bytes per annotation channel in each record by default, including event text, timing and separators. For longer annotations, increase the capacity when creating the file, for example with `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`. If events do not fit, `finish()` or normal exit from `with` raises an error.
+
+## BDF Status channel
+
+For sample-aligned triggers, append a `Status` signal to the waveform channels in a BDF or BDF+ recording. Write one signed 24-bit word per sample using an `int32` array. Under the BioSemi convention, the low 16 bits hold trigger codes and the high 8 bits hold system status.
+
+```python
+import fastbdf
+import numpy as np
+
+signals = [
+    fastbdf.Signal("Cz", sample_rate_hz=1000),
+    fastbdf.Signal.bdf_status(sample_rate_hz=1000),
+]
+info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
+status = np.zeros(1000, dtype=np.int32)
+status[5::10] = 7  # 100 one-sample pulses in the first second
+with fastbdf.Writer("triggers.bdf", info) as writer:
+    writer.write_signals([np.zeros_like(status), status])
+    writer.add_event(0.5, "note")  # optional BDF+ text annotation
+with fastbdf.Reader("triggers.bdf") as reader:
+    codes = reader.read_digital("Status") & 0xffff
+```

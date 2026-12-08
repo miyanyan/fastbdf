@@ -113,6 +113,8 @@ writer.write_packed_records(std::span{buffer}.first(5 * 16 * 256 * 3));
 
 ## 格式与兼容行为
 
+在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加每条记录 1000 个样本的 `Status` 通道。使用 `write_samples` 或 `write_signals` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select_unique(fastbdf::bdf_status::label)` 和整数版 `read_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
+
 | 能力 | 行为 |
 |---|---|
 | 经典 EDF、BDF | 读写 16 位或 24 位小端信号，保留经典 patient 和 recording 字段 |
