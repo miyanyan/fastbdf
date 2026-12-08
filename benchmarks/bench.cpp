@@ -261,7 +261,8 @@ void Read(benchmark::State& state)
                 state.ResumeTiming();
             }
             else if constexpr (Kind == Work::Window && Fast) {
-                auto samples = fast->read_digital(ids, fastbdf::TimeRange{{}, std::chrono::seconds{data.records}});
+                std::vector<std::vector<std::int32_t>> samples;
+                fast->read_digital_into(ids, {{}, std::chrono::seconds{data.records}}, samples);
                 for (const auto& channel : samples)
                     checksum += std::accumulate(channel.begin(), channel.end(), std::int64_t{});
                 state.PauseTiming();

@@ -51,14 +51,13 @@ Array<T> owned_array(std::unique_ptr<T[]> data, std::size_t size)
     return Array<T>(data.release(), {size}, owner);
 }
 
-template<class T>
-void fill_window(const Reader& reader, const std::vector<std::size_t>& ids, TimeRange range,
-                 std::vector<std::span<T>>& rows)
+template<class T, class Output>
+void fill_window(const Reader& reader, const std::vector<std::size_t>& ids, TimeRange range, Output& out)
 {
     if constexpr (PhysicalSample<T>)
-        reader.read_physical_into(ids, range, rows);
+        reader.read_physical_into(ids, range, out);
     else
-        reader.read_digital_into(ids, range, rows);
+        reader.read_digital_into(ids, range, out);
 }
 
 std::chrono::nanoseconds nanoseconds_from_seconds(double seconds)
@@ -156,13 +155,9 @@ public:
         if (channels.size() != out.shape(0)) throw nb::value_error("Expected one output row per channel");
         if (reinterpret_cast<uintptr_t>(out.data()) % alignof(T)) throw nb::value_error("Output array must be aligned");
 
-        std::vector<std::span<T>> rows;
-        rows.reserve(channels.size());
-        for (size_t i = 0; i < channels.size(); ++i)
-            rows.emplace_back(out.shape(1) ? out.data() + i * out.shape(1) : out.data(), out.shape(1));
-
+        auto matrix = MatrixView<T>::row_major({out.data(), out.size()}, out.shape(0), out.shape(1));
         nb::gil_scoped_release release;
-        fill_window(*reader, channels, range, rows);
+        fill_window<T>(*reader, channels, range, matrix);
     }
 
     const std::vector<size_t>& channel_ids(const std::vector<size_t>& ids) const { return ids; }
@@ -199,7 +194,7 @@ public:
                 rows.emplace_back(data.get(), static_cast<size_t>(count));
                 storage.push_back(std::move(data));
             }
-            fill_window(*reader, channels, range, rows);
+            fill_window<T>(*reader, channels, range, rows);
         }
 
         nb::list result;

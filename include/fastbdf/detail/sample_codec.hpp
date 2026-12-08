@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -137,6 +138,38 @@ inline void decode(unsigned width, const unsigned char* ptr, std::span<T> out, c
             return decode<bdf_spec.sample_bytes>(ptr, out, s);
         default:
             throw Error("Unsupported sample width", Errc::invalid_file);
+    }
+}
+
+template<class T>
+struct StridedSamples
+{
+    using value_type = T;
+    T* data;
+    std::size_t count;
+    std::size_t stride;
+
+    std::size_t size() const noexcept { return count; }
+
+    StridedSamples subspan(std::size_t first, std::size_t length) const noexcept
+    {
+        return {length ? data + first * stride : data, length, stride};
+    }
+};
+
+template<class T>
+inline void decode(unsigned width, const unsigned char* ptr, StridedSamples<T> out, const SignalSpec& signal)
+{
+    if (out.stride == 1) return decode(width, ptr, std::span<T>(out.data, out.size()), signal);
+
+    // Reuse the contiguous SIMD/calibration path with bounded scratch space for interleaved destinations.
+    std::array<T, 256> block;
+    for (std::size_t first = 0; first < out.size();) {
+        const auto count = (std::min)(block.size(), out.size() - first);
+        decode(width, ptr + first * width, std::span(block).first(count), signal);
+        for (std::size_t i = 0; i < count; ++i)
+            out.data[(first + i) * out.stride] = block[i];
+        first += count;
     }
 }
 
