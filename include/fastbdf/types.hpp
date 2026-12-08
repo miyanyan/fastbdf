@@ -115,6 +115,18 @@ struct TimeRange
     std::chrono::nanoseconds end{};
 };
 
+/// BioSemi convention for the last waveform channel in a BDF recording.
+/// Each sample stores a little-endian 24-bit word. Fastbdf reads it as a
+/// sign-extended int32_t. Mask the digital sample to extract either field.
+/// BDF+ text events are stored separately in the "BDF Annotations" channel.
+/// See https://www.biosemi.com/faq/file_format.htm and https://www.biosemi.com/faq/trigger_signals.htm
+namespace bdf_status
+{
+inline constexpr char label[] = "Status";                     ///< Signal label used by BioSemi.
+inline constexpr std::uint32_t trigger_mask = 0x00ffffu;      ///< Bits 0-15: trigger inputs.
+inline constexpr std::uint32_t system_mask = 0xff0000u;       ///< Bits 16-23: device status.
+} // namespace bdf_status
+
 struct SignalSpec
 {
     std::string label;
@@ -125,6 +137,17 @@ struct SignalSpec
     // An omitted range is resolved against the final format by Writer::create().
     std::optional<DigitalRange> digital_range;
     std::uint32_t samples_per_record = 1;
+
+    /// Append this signal after the other waveforms. Write signed 24-bit codes
+    /// as int32_t samples and use reader.select_unique(bdf_status::label) to read them.
+    static SignalSpec bdf_status(std::uint32_t samples_per_record)
+    {
+        constexpr auto range = detail::bdf_spec.digital_range;
+        return {.label = fastbdf::bdf_status::label,
+                .physical_range = {range.min, range.max},
+                .digital_range = range,
+                .samples_per_record = samples_per_record};
+    }
 };
 
 enum class Errc

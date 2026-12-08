@@ -117,14 +117,15 @@ public:
 
     const std::vector<Annotation>& annotations() const
     {
-        if (!annotation_mutex_) {
-            // A moved-from reader has transferred its annotation cache and lock.
+        if (!annotation_once_) {
+            // A moved-from reader has transferred its annotation cache.
             static const std::vector<Annotation> empty;
             return empty;
         }
 
-        std::lock_guard lock(*annotation_mutex_);
-        if (!annotations_loaded_) {
+        if (!lazy_annotations_) return annotations_;
+
+        std::call_once(*annotation_once_, [this] {
             std::uint64_t record = 0;
             try {
                 std::vector<char> bytes;
@@ -138,7 +139,6 @@ public:
                 }
 
                 normalize_annotations();
-                annotations_loaded_ = true;
             }
             catch (const Error& error) {
                 annotations_.clear();
@@ -149,7 +149,7 @@ public:
                 annotations_.clear();
                 throw;
             }
-        }
+        });
         return annotations_;
     }
 
@@ -336,8 +336,8 @@ private:
     detail::ReadHeader header_;
     mutable std::vector<Annotation> annotations_;
     std::vector<std::chrono::nanoseconds> record_onsets_;
-    mutable bool annotations_loaded_ = true;
-    std::unique_ptr<std::mutex> annotation_mutex_ = std::make_unique<std::mutex>();
+    bool lazy_annotations_ = false;
+    std::unique_ptr<std::once_flag> annotation_once_ = std::make_unique<std::once_flag>();
 
     void normalize_annotations() const
     {
@@ -741,7 +741,7 @@ private:
             if (mode == AnnotationMode::until_recording_ends &&
                 header_.channels.size() - header_.data_channels.size() > 1)
                 mode = AnnotationMode::all;
-            annotations_loaded_ = mode != AnnotationMode::lazy;
+            lazy_annotations_ = mode == AnnotationMode::lazy;
 
             bool stopped = false;
             std::vector<char> bytes;

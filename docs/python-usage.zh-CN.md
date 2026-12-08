@@ -89,3 +89,25 @@ with fastbdf.Reader("events.edf") as reader:
 `RecordingInfo` 用实际记录时长换算样本数，各通道结果须为正整数。比如 2.5 Hz 可以配 2 秒记录，每条恰好 5 点。`add_event()` 接受相对录制起点的秒数，写入时取最近的纳秒；省略 `duration_s` 表示时长未知，`duration_s=0` 表示零时长。`reader.events` 严格按 UTF-8 解码，遇到无效字节会抛出 `UnicodeDecodeError`。需要原始字节或精确整数纳秒时，使用原有的 `reader.annotations` 和 `writer.add_annotation()`。
 
 EDF+ 和 BDF+ 默认在每条记录中为每个注释通道预留 120 字节，包含事件正文、时间信息和分隔符。写长注释时可以调大容量，例如 `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`。事件放不下时，`finish()` 或正常退出 `with` 会报错。
+
+## BDF 的 Status 触发通道
+
+在 BDF 或 BDF+ 的波形通道列表末尾添加 `Status`，每个采样点用一个有符号 24 位整数记录触发状态。BioSemi 约定低 16 位为触发码，高 8 位为系统状态。下面以 1000 Hz 写入一秒内的 100 个单采样点脉冲，同时用 BDF+ 文本标注记录一条备注。
+
+```python
+import fastbdf
+import numpy as np
+
+signals = [
+    fastbdf.Signal("Cz", sample_rate_hz=1000),
+    fastbdf.Signal.bdf_status(sample_rate_hz=1000),
+]
+info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
+status = np.zeros(1000, dtype=np.int32)
+status[5::10] = 7
+with fastbdf.Writer("triggers.bdf", info) as writer:
+    writer.write_signals([np.zeros_like(status), status])
+    writer.add_event(0.5, "备注")
+with fastbdf.Reader("triggers.bdf") as reader:
+    codes = reader.read_digital("Status") & 0xffff
+```

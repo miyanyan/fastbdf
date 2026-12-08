@@ -690,11 +690,49 @@ def check_rates_and_events(path, file_format):
         assert reader.annotations == [(0, None, b"\xff")]
 
 
+def check_bdf_status(path, fmt):
+    eeg = fastbdf.Signal("Cz", samples_per_record=500, unit="uV")
+    status = (
+        fastbdf.Signal.bdf_status(500)
+        if fmt == fastbdf.Format.bdf
+        else fastbdf.Signal.bdf_status(sample_rate_hz=1000)
+    )
+    info = fastbdf.RecordingInfo(
+        [eeg, status], format=fmt, record_duration_ns=500_000_000
+    )
+    samples = np.zeros(1000, dtype=np.int32)
+    samples[500:] = -(1 << 23)  # System status bit 23 is set.
+    indices = np.arange(5, 1000, 10)
+    codes = np.tile([1, 65535], 50)
+    samples[indices] |= codes.astype(np.int32)
+    with fastbdf.Writer(path, info) as writer:
+        writer.write_signals([np.zeros_like(samples), samples])
+        if fmt == fastbdf.Format.bdf_plus:
+            writer.add_event(0.5, "note")
+
+    with fastbdf.Reader(path) as reader:
+        assert reader.sample_rate("Status") == 1000
+        np.testing.assert_array_equal(reader.read_digital("Status"), samples)
+        assert [event.text for event in reader.events] == (
+            ["note"] if fmt == fastbdf.Format.bdf_plus else []
+        )
+
+    with mne.io.read_raw_bdf(path, preload=True, verbose=False) as raw:
+        assert raw.get_channel_types(picks=["Status"]) == ["stim"]
+        events = mne.find_events(
+            raw, stim_channel="Status", mask=0xFFFF, shortest_event=1, verbose=False
+        )
+        np.testing.assert_array_equal(events[:, 0], indices)
+        np.testing.assert_array_equal(events[:, 2], codes)
+
+
 def main():
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="fastbdf-python-") as directory:
         check_writer(Path(directory) / "python.edf")
         check_gap(Path(directory) / "gap.edf")
+        for fmt in (fastbdf.Format.bdf, fastbdf.Format.bdf_plus):
+            check_bdf_status(Path(directory) / "status.bdf", fmt)
         for fmt in (
             fastbdf.Format.edf,
             fastbdf.Format.bdf,
