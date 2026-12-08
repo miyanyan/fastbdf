@@ -50,8 +50,13 @@ def synthetic(path, events=()):
 
 @contextmanager
 def open_reader(engine, path, bdf, full=False):
-    if engine == "fastbdf":
-        with fastbdf.Reader(path) as reader:
+    if engine in ("fastbdf", "fastbdf-mapped"):
+        recording = (
+            fastbdf.Reader(path, mapped=True)
+            if engine == "fastbdf-mapped"
+            else fastbdf.Reader(path)
+        )
+        with recording as reader:
             yield reader
     elif engine == "pyEDFlib":
         with pyedflib.EdfReader(str(path)) as reader:
@@ -65,8 +70,13 @@ def open_reader(engine, path, bdf, full=False):
         )
 
 
+def open_close(engine, path, bdf):
+    with open_reader(engine, path, bdf):
+        pass
+
+
 def read_events(engine, reader):
-    if engine == "fastbdf":
+    if engine in ("fastbdf", "fastbdf-mapped"):
         return tuple(
             (t / 1e9, None if d is None else d / 1e9, text.decode("utf-8"))
             for t, d, text in reader.annotations
@@ -82,7 +92,7 @@ def read_events(engine, reader):
 def physical(engine, path, bdf, ids, sizes, stop, full, with_events):
     with open_reader(engine, path, bdf, full) as reader:
         events = read_events(engine, reader) if with_events else ()
-        if engine == "fastbdf":
+        if engine in ("fastbdf", "fastbdf-mapped"):
             values = reader.read_physical_window(ids, 0, stop * 1_000_000_000)
         elif engine == "pyEDFlib":
             values = [
@@ -98,7 +108,7 @@ def physical(engine, path, bdf, ids, sizes, stop, full, with_events):
 
 def digital(engine, readers, channel, start, rate):
     reader = readers[engine]
-    if engine == "fastbdf":
+    if engine in ("fastbdf", "fastbdf-mapped"):
         out = np.empty(64, np.int32)
         if reader.read_digital_into(channel, start, out) != len(out):
             raise ValueError("short fastbdf read")
@@ -111,9 +121,10 @@ def digital(engine, readers, channel, start, rate):
 
 
 def measure(iteration, times, operation, *args):
-    shift = iteration % len(ENGINES)
+    engines = tuple(times)
+    shift = iteration % len(engines)
     outputs = {}
-    for engine in ENGINES[shift:] + ENGINES[:shift]:
+    for engine in engines[shift:] + engines[:shift]:
         begin = time.perf_counter_ns()
         result = operation(engine, *args)
         elapsed = (time.perf_counter_ns() - begin) / 1e6
@@ -123,7 +134,48 @@ def measure(iteration, times, operation, *args):
     return outputs
 
 
-def benchmark(path, repeats, windows, seed, expected_events=()):
+def short_read_sessions(path, bdf, requests, rates, engines, repeats):
+    """One reader at a time. Include open, all requests (including setup), and close."""
+    sessions = {e: [] for e in engines}
+    for run in range(repeats + 1):
+        first = run % len(engines)
+        results = {}
+        for engine in engines[first:] + engines[:first]:
+            elapsed = []
+            codes = []
+            begin = time.perf_counter_ns()
+            with open_reader(engine, path, bdf) as reader:
+                readers = {engine: reader}
+                for channel, offset in requests:
+                    start = time.perf_counter_ns()
+                    row = digital(engine, readers, channel, offset, rates[channel])
+                    elapsed.append(time.perf_counter_ns() - start)
+                    codes.append(row)
+            del readers, reader
+            total = time.perf_counter_ns() - begin
+            if run:
+                sessions[engine].append(
+                    {
+                        "total_ms": total / 1e6,
+                        "p95_us": float(np.percentile(elapsed, 95)) / 1000,
+                        "initial_requests_us": [ns / 1000 for ns in elapsed[:2]],
+                    }
+                )
+            results[engine] = codes
+        for engine in engines[1:]:
+            np.testing.assert_array_equal(results[engine], results[engines[0]])
+    return sessions
+
+
+def benchmark(
+    path,
+    repeats,
+    windows,
+    seed,
+    expected_events=(),
+    engines=ENGINES,
+    include_sessions=False,
+):
     with path.open("rb") as stream:
         fixed = stream.read(256)
         if fixed[:8] not in (b"0       ", b"\xffBIOSEMI"):
@@ -158,8 +210,11 @@ def benchmark(path, repeats, windows, seed, expected_events=()):
         raise ValueError(f"{path}: need at least one channel with 64 samples")
 
     timings = {
-        work: {e: [] for e in ENGINES} for work in ("first10s", "full", "digital64")
+        work: {e: [] for e in engines}
+        for work in ("open", "first10s", "full", "digital64")
     }
+    for run in range(repeats + 1):
+        measure(run, timings["open"], open_close, path, bdf)
     for work in ("first10s", "full"):
         full = work == "full"
         stop = math.ceil((counts[0] // per_record[0]) * duration) if full else 10
@@ -179,12 +234,12 @@ def benchmark(path, repeats, windows, seed, expected_events=()):
                 if events != expected_events:
                     raise ValueError(f"{engine}: unexpected events {events!r}")
             for i, rows in enumerate(
-                zip(*(outputs[e][0] for e in ENGINES), sizes, strict=True)
+                zip(*(outputs[e][0] for e in engines), sizes, strict=True)
             ):
-                reference, edfio_values, pyedf_values, size = rows
-                for row in (reference, edfio_values, pyedf_values):
+                reference, *peers, size = rows
+                for row in (reference, *peers):
                     assert row.dtype == np.float64 and row.shape == (size,)
-                for peer in (edfio_values, pyedf_values):
+                for peer in peers:
                     np.testing.assert_allclose(
                         reference,
                         peer,
@@ -199,7 +254,7 @@ def benchmark(path, repeats, windows, seed, expected_events=()):
         channel = int(rng.choice(eligible))
         requests.append((channel, int(rng.integers(counts[channel] - 64 + 1))))
     with ExitStack() as stack:
-        readers = {e: stack.enter_context(open_reader(e, path, bdf)) for e in ENGINES}
+        readers = {e: stack.enter_context(open_reader(e, path, bdf)) for e in engines}
         for run, (ch, start) in enumerate([requests[0], *requests]):
             outputs = measure(
                 run, timings["digital64"], digital, readers, ch, start, rates[ch]
@@ -216,10 +271,10 @@ def benchmark(path, repeats, windows, seed, expected_events=()):
     for work, samples in timings.items():
         percentile = 95 if work == "digital64" else 50
         summary[work] = {
-            e: float(np.percentile(samples[e], percentile)) for e in ENGINES
+            e: float(np.percentile(samples[e], percentile)) for e in engines
         }
 
-    return {
+    report = {
         "file": path.name,
         "sha256": digest,
         "channels": len(ids),
@@ -231,6 +286,11 @@ def benchmark(path, repeats, windows, seed, expected_events=()):
         "summary_ms": summary,
         "observations_ms": timings,
     }
+    if include_sessions:
+        report["short_read_sessions"] = short_read_sessions(
+            path, bdf, requests, rates, engines, repeats
+        )
+    return report
 
 
 def main():
@@ -245,6 +305,16 @@ def main():
     parser.add_argument("--repeats", type=int, default=6)
     parser.add_argument("--windows", type=int, default=200)
     parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument(
+        "--include-sessions",
+        action="store_true",
+        help="also time complete, isolated short-read sessions",
+    )
+    parser.add_argument(
+        "--include-mapped",
+        action="store_true",
+        help="also measure fastbdf's mapped reader",
+    )
     parser.add_argument(
         "--json", type=Path, help="save versions, file hashes and individual timings"
     )
@@ -261,6 +331,7 @@ def main():
         "windows": args.windows,
         "files": [],
     }
+    engines = (*ENGINES, "fastbdf-mapped") if args.include_mapped else ENGINES
     with tempfile.TemporaryDirectory(prefix="fastbdf-bench-") as directory:
         fixtures = []
         for ext in ("edf", "bdf"):
@@ -269,7 +340,15 @@ def main():
                 synthetic(path, events)
                 fixtures.append((path, events))
         for path, events in fixtures + [(path, ()) for path in args.file]:
-            result = benchmark(path, args.repeats, args.windows, args.seed, events)
+            result = benchmark(
+                path,
+                args.repeats,
+                args.windows,
+                args.seed,
+                events,
+                engines,
+                args.include_sessions,
+            )
             report["files"].append(result)
             print(path.name, json.dumps(result["summary_ms"]), flush=True)
     if args.json:

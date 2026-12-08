@@ -2,13 +2,12 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <span>
 #include <system_error>
 #include <utility>
-
-#include <fastbdf/types.hpp>
 
 #ifdef _WIN32
 #    ifndef NOMINMAX
@@ -22,9 +21,12 @@
 #    endif
 #else
 #    include <fcntl.h>
+#    include <sys/mman.h>
 #    include <sys/stat.h>
 #    include <unistd.h>
 #endif
+
+#include <fastbdf/types.hpp>
 
 namespace fastbdf::detail
 {
@@ -65,6 +67,7 @@ public:
     FileSource(FileSource&& other) noexcept
         : handle_(std::exchange(other.handle_, invalid()))
         , size_(other.size_)
+        , view_(std::exchange(other.view_, nullptr))
     {
     }
 
@@ -74,6 +77,7 @@ public:
             close();
             handle_ = std::exchange(other.handle_, invalid());
             size_ = other.size_;
+            view_ = std::exchange(other.view_, nullptr);
         }
         return *this;
     }
@@ -85,10 +89,37 @@ public:
 
     std::uint64_t size() const noexcept { return size_; }
 
+    bool mapped() const noexcept { return view_ != nullptr; }
+
+    FileSource(const std::filesystem::path& path, FileAccess access)
+        : FileSource(path)
+    {
+        if (access != FileAccess::mapped || !size_) return;
+        if (size_ > (std::numeric_limits<std::size_t>::max)()) throw Error("File too large to map", Errc::io);
+        const auto length = static_cast<std::size_t>(size_);
+#ifdef _WIN32
+        const auto mapping = CreateFileMappingW(handle_, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        if (!mapping) fail("map", GetLastError());
+        auto address = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, length);
+        const auto error = address ? ERROR_SUCCESS : GetLastError();
+        CloseHandle(mapping);
+        if (!address) fail("map view of", error);
+#else
+        auto address = ::mmap(nullptr, length, PROT_READ, MAP_PRIVATE, handle_, 0);
+        if (address == MAP_FAILED) fail("map", errno);
+#endif
+        view_ = static_cast<char*>(address);
+    }
+
     void read_at(std::uint64_t offset, std::span<char> output) const
     {
         if (offset > size_ || output.size() > size_ - offset)
             throw Error("Read exceeds file length at byte " + std::to_string(offset), Errc::invalid_file);
+
+        if (view_) {
+            if (!output.empty()) std::memcpy(output.data(), view_ + offset, output.size());
+            return;
+        }
 
         while (!output.empty()) {
             const auto count = (std::min)(output.size(), std::size_t{1} << 30);
@@ -140,6 +171,7 @@ private:
 
     void close() noexcept
     {
+        if (view_) UnmapViewOfFile(view_);
         if (handle_ != invalid()) CloseHandle(handle_);
     }
 #else
@@ -149,11 +181,13 @@ private:
 
     void close() noexcept
     {
+        if (view_) ::munmap(view_, static_cast<std::size_t>(size_));
         if (handle_ != invalid()) ::close(handle_);
     }
 #endif
     Native handle_ = invalid();
     std::uint64_t size_{};
+    char* view_{};
 
     [[noreturn]] static void fail(const char* operation, unsigned code)
     {
