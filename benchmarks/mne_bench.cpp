@@ -1,7 +1,9 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <numeric>
+#include <span>
 #include <vector>
 
 #include <benchmark/benchmark.h>
@@ -49,20 +51,24 @@ int main(int argc, char** argv)
 
         std::vector<std::size_t> ids(channels);
         std::iota(ids.begin(), ids.end(), 0);
-        auto read_volts = [&] {
+        const auto samples_per_channel = std::size_t{records} * rate;
+        const auto sample_count = channels * samples_per_channel;
+        auto read_volts = [&](std::span<double> samples) {
+            auto matrix = fastbdf::MatrixView<double>::row_major(samples, channels, samples_per_channel);
             fastbdf::Reader reader(argv[2], fastbdf::AnnotationMode::all);
-            auto samples = reader.read_physical(ids, {{}, std::chrono::seconds{records}});
-            for (auto& channel : samples)
-                for (auto& value : channel)
-                    value *= 1e-6;
-            return samples;
+            reader.read_physical_into(ids, {{}, std::chrono::seconds{records}}, matrix);
+            for (auto& value : samples)
+                value *= 1e-6;
         };
 
-        auto output = read_volts(); // Warm the cache before the measured reads.
+        auto output = std::make_unique_for_overwrite<double[]>(sample_count);
+        read_volts({output.get(), sample_count}); // Warm the cache before the measured reads.
         auto measure = [&](benchmark::State& state) {
-            output.clear();
-            for (auto _ : state)
-                output = read_volts();
+            output.reset();
+            for (auto _ : state) {
+                output = std::make_unique_for_overwrite<double[]>(sample_count);
+                read_volts({output.get(), sample_count});
+            }
             state.counters["channels"] = channels;
             state.counters["samples_per_channel"] = records * rate;
         };
@@ -84,11 +90,8 @@ int main(int argc, char** argv)
 
         // Export the final measured output for the independent MNE comparison.
         std::ofstream binary(argv[3], std::ios::binary);
-        for (const auto& channel : output) {
-            if (channel.size() != rate * records) throw std::runtime_error("unexpected output length");
-            binary.write(reinterpret_cast<const char*>(channel.data()),
-                         static_cast<std::streamsize>(channel.size() * sizeof(double)));
-        }
+        binary.write(reinterpret_cast<const char*>(output.get()),
+                     static_cast<std::streamsize>(sample_count * sizeof(double)));
         binary.close();
         if (!binary) throw std::runtime_error("output write failed");
     }

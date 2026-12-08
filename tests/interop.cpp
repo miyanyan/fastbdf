@@ -191,7 +191,8 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
     }
 
     std::array<std::size_t, 2> ids{1, 0};
-    auto window = reader.read_digital(ids, {125ms, 875ms});
+    std::vector<std::vector<std::int32_t>> window;
+    reader.read_digital_into(ids, {125ms, 875ms}, window);
     for (unsigned i = 0; i < ids.size(); ++i) {
         auto& s = h.signals[ids[i]];
         const auto expected = expected_samples(s);
