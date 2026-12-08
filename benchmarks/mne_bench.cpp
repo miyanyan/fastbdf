@@ -27,7 +27,7 @@ int main(int argc, char** argv)
 
         fastbdf::RecordingInfo info;
         info.format = bdf ? fastbdf::Format::bdf_plus : fastbdf::Format::edf_plus;
-        info.start = std::chrono::local_days{std::chrono::year{2024} / 1 / 1};
+        info.start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1};
         for (unsigned c = 0; c < channels; ++c) {
             info.add_signal({.label = "EEG " + std::to_string(c),
                              .unit = "uV",

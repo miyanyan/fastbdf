@@ -28,7 +28,7 @@ static RecordingInfo info(bool bdf)
     RecordingInfo h;
     h.format = bdf ? Format::bdf_plus : Format::edf_plus;
     h.record_duration = 500ms;
-    h.subsecond = 123'450us;
+    h.start = std::chrono::floor<std::chrono::seconds>(h.start) + 123'450us;
     h.patient_code = "P123";
     h.patient_name = "Test Person";
     h.sex = "F";
@@ -137,7 +137,7 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
     ASSERT_EQ(reader.signals().size(), 2) << "signal count";
     ASSERT_EQ(reader.record_count(), 4) << "record count";
     ASSERT_EQ(hdr->datarecords_in_file, 4) << "record count";
-    ASSERT_EQ(reader.header().subsecond.count(), hdr->starttime_subsecond * 100) << "subsecond";
+    ASSERT_EQ(reader.header().subsecond().count(), hdr->starttime_subsecond * 100) << "subsecond";
     ASSERT_EQ(reader.header().record_duration.count(), hdr->datarecord_duration * 100) << "record duration";
 
     ASSERT_EQ(reader.header().patient_code, h.patient_code) << "structured patient metadata";
@@ -220,7 +220,7 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
 static void conversion_tests(const std::filesystem::path& dir, bool bdf)
 {
     auto h = info(bdf);
-    h.subsecond = 0ns;
+    h.start = std::chrono::floor<std::chrono::seconds>(h.start);
     h.record_duration = 1s;
     for (auto& s : h.signals) {
         s.digital_range = DigitalRange{-100, 200};
@@ -292,7 +292,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
 static void annotation_modes(const std::filesystem::path& dir, bool bdf, std::size_t tracks, AnnotationMode mode)
 {
     auto h = info(bdf);
-    h.subsecond = 0ns;
+    h.start = std::chrono::floor<std::chrono::seconds>(h.start);
     auto path = dir / (bdf ? "modes.bdf" : "modes.edf");
     {
         auto w = Writer::create(path, h, WriterOptions{.annotation_signals = tracks});
@@ -447,8 +447,7 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
                             ASSERT_EQ(copy.record_count(), reader.record_count()) << "chain preserves extracted header";
                             ASSERT_EQ(copy.header().record_duration, reader.header().record_duration)
                                 << "chain preserves extracted header";
-                            ASSERT_EQ(copy.header().subsecond, reader.header().subsecond)
-                                << "chain preserves extracted header";
+                            ASSERT_EQ(copy.header().start, reader.header().start) << "chain preserves extracted header";
                         }
                         for (std::size_t c = 0; c < reader.signals().size(); ++c) {
                             std::vector<std::int32_t> source(reader.sample_count(c));
@@ -557,7 +556,7 @@ static void verify_external(const std::filesystem::path& path)
     ASSERT_EQ(reader.signals().size(), static_cast<std::size_t>(hdr->edfsignals)) << "external signal count";
     ASSERT_EQ(reader.record_count(), static_cast<std::uint64_t>(hdr->datarecords_in_file)) << "external record count";
     ASSERT_EQ(reader.header().record_duration.count(), hdr->datarecord_duration * 100) << "external duration";
-    ASSERT_EQ(reader.header().subsecond.count(), hdr->starttime_subsecond * 100) << "external subsecond";
+    ASSERT_EQ(reader.header().subsecond().count(), hdr->starttime_subsecond * 100) << "external subsecond";
     std::uint64_t total = 0;
 
     std::vector<std::int32_t> fast(65536);
@@ -613,7 +612,7 @@ static void verify_writer_formats(const std::filesystem::path& dir, bool bdf)
 {
     auto h = info(bdf);
     h.format = bdf ? Format::bdf : Format::edf;
-    h.subsecond = 0ns;
+    h.start = std::chrono::floor<std::chrono::seconds>(h.start);
     auto classic = dir / (bdf ? "classic.bdf" : "classic.edf");
     create_fast(classic, h, {});
     verify_external(classic);

@@ -27,7 +27,7 @@
 | `edf_set_physical_minimum`、`edf_set_physical_maximum`、`edf_set_digital_minimum`、`edf_set_digital_maximum` | `SignalSpec::physical_range`、`SignalSpec::digital_range` | **互验**。既对照头部四个端点，也对照样本标定结果。负增益用例另核对整数码阈值两侧的相邻浮点数和非对称标定端点。 |
 | `edf_set_label`、`edf_set_physical_dimension` | `SignalSpec::label/unit` | **互验**已有 ASCII 标签和单位样例。**待验**：字段宽度边界及不同输入编码。 |
 | `edf_set_prefilter`、`edf_set_transducer` | `SignalSpec::prefilter/transducer` | **原生**有读回传感器文字的断言；**待验**两字段的非空值经两个写入方向逐字段比较。 |
-| `edf_set_startdatetime`、`edf_set_subsecond_starttime` | `RecordingInfo::start/subsecond` | **互验**亚秒起点和相对事件时间；**待验**两边显式设置同一日历时间并比较全部日期时间分量。 |
+| `edf_set_startdatetime`、`edf_set_subsecond_starttime` | `RecordingInfo::start` | **互验**亚秒起点和相对事件时间；**待验**两边显式设置同一日历时间并比较全部日期时间分量。 |
 | `edf_set_patientname`、`edf_set_patientcode`、`edf_set_equipment` | `RecordingInfo::patient_name/patient_code/equipment` | **互验**。两个读取器都核对非空患者名、患者代码和设备名。见 `verify`。 |
 | `edf_set_sex`、`edf_set_gender`、`edf_set_birthdate` | `RecordingInfo::sex/birthdate`，出生日期采用 `YYYY-MM-DD` | **原生**有出生日期样例；`gender` 是上游废弃别名。**待验**不同性别值、缺失值和出生日期的双向字段断言。 |
 | `edf_set_admincode`、`edf_set_technician` | `RecordingInfo::admin_code/technician` | **待验**。支持序列化和解析，尚缺两个库对非空字段的逐项断言。 |

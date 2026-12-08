@@ -14,7 +14,7 @@ inline void write_mixed_rate_file(const std::filesystem::path& path, fastbdf::Fo
     using namespace std::chrono_literals;
     fastbdf::RecordingInfo info;
     info.format = format;
-    info.start = std::chrono::local_days{std::chrono::year{2000} / 1 / 1};
+    info.start = std::chrono::sys_days{std::chrono::year{2000} / 1 / 1};
     info.record_duration = 500ms;
     info.add_signal({.label = "channel0", .unit = "uV", .physical_range = {-100, 100}, .samples_per_record = 16});
     info.add_signal({.label = "channel1", .unit = "V", .physical_range = {-0.1, 0.1}, .samples_per_record = 7});

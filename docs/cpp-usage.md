@@ -97,7 +97,7 @@ writer.add_annotation({250ms, std::nullopt, "stimulus"});
 writer.finish();
 ```
 
-`create` 会覆盖目标路径。起始时间默认取本地系统时间，导出历史数据时应设置 `info.start` 和 `info.subsecond`。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
+`create` 会覆盖目标路径。`info.start` 是一个纳秒精度的时间点，默认取 `system_clock::now()`。EDF+/BDF+ 将整秒写入文件头，将小数秒写入第一条记录的计时标注。普通 EDF/BDF 只保存整秒。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
 
 设备一次提供多条预编码记录时，调用 `write_packed_records(std::span<const std::byte>)`。按时间顺序拼接完整记录，每条内部按文件通道顺序排列，仅传入波形通道。每条的字节数等于所有波形通道的 `samples_per_record` 之和乘以 2（EDF）或 3（BDF）。例如 16 通道、每条每通道 256 点的 BDF，每条占 12 KiB。当 `buffer` 的前 60 KiB 已填入 5 条记录时，可以一次提交这段数据。
 

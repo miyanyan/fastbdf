@@ -166,7 +166,7 @@ TEST_P(WriterFormats, PackedBatchMatchesIndividualRecords)
     info.signals.front().samples_per_record = 2;
     const bool bdf = info.format == Format::bdf || info.format == Format::bdf_plus;
     const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
-    if (plus) info.subsecond = std::chrono::milliseconds(125);
+    if (plus) info.start = std::chrono::floor<std::chrono::seconds>(info.start) + std::chrono::milliseconds(125);
     const std::size_t stride = 5 * (bdf ? 3 : 2);
     constexpr std::size_t count = 301;
     std::vector<std::byte> payload(count * stride);
@@ -312,6 +312,7 @@ TEST_F(WriterTest, PacksAnnotationsAcrossSignalsAndRecords)
     opts.annotation_bytes_per_signal = 32;
     opts.annotation_signals = 2;
     RecordingInfo only;
+    only.start = std::chrono::floor<std::chrono::seconds>(only.start);
     auto w = Writer::create(path, only, opts);
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(22, 'a')});
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(27, 'b')});
@@ -329,6 +330,7 @@ TEST_F(WriterTest, RecoversFromInsufficientAnnotationCapacity)
 {
     WriterOptions opts;
     opts.annotation_bytes_per_signal = 32;
+    info.start = std::chrono::floor<std::chrono::seconds>(info.start);
     auto w = Writer::create(path, info, opts);
     std::int32_t data[6]{};
     w.write_record(data);

@@ -183,24 +183,13 @@ inline std::string_view trim_spaces(std::string_view s)
         s.remove_suffix(1);
     return s;
 }
-
-inline std::chrono::local_seconds local_now()
-{
-    using namespace std::chrono;
-    try {
-        return current_zone()->to_local(floor<seconds>(system_clock::now()));
-    }
-    catch (const std::runtime_error&) {
-        throw Error("Cannot determine local recording time", Errc::io);
-    }
-}
 } // namespace detail
 
 struct RecordingInfo
 {
     Format format = Format::edf_plus;
-    std::chrono::local_seconds start = detail::local_now();
-    std::chrono::nanoseconds subsecond{};
+    // Plus formats store the fraction in the first record's timekeeping annotation.
+    std::chrono::sys_time<std::chrono::nanoseconds> start = std::chrono::system_clock::now();
     std::chrono::nanoseconds record_duration = std::chrono::seconds{1};
     std::string patient;
     std::string recording;
@@ -217,6 +206,13 @@ struct RecordingInfo
     std::string recording_additional;
 
     std::vector<SignalSpec> signals;
+
+    std::chrono::nanoseconds subsecond() const noexcept
+    {
+        using namespace std::chrono;
+        const auto remainder = start.time_since_epoch() % seconds{1};
+        return remainder < nanoseconds::zero() ? remainder + seconds{1} : remainder;
+    }
 
     void add_signal(SignalSpec signal)
     {

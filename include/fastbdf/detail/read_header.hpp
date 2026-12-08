@@ -130,11 +130,16 @@ inline void parse_identification(RecordingInfo& info)
             int(original.year()) % 100 != int(date.year()) % 100)
             throw Error("EDF+ start dates disagree");
         auto tod = info.start - std::chrono::floor<std::chrono::days>(info.start);
-        info.start = std::chrono::local_days{date} + tod;
+        const auto whole = std::chrono::sys_days{date} + std::chrono::duration_cast<std::chrono::seconds>(tod);
+        using Start = decltype(info.start);
+        if (whole < std::chrono::ceil<std::chrono::seconds>((Start::min)()) ||
+            whole > std::chrono::floor<std::chrono::seconds>((Start::max)()))
+            throw Error("Recording date exceeds nanosecond range");
+        info.start = whole;
     }
 }
 
-inline std::chrono::local_seconds parse_start_time(std::string_view date, std::string_view time)
+inline std::chrono::sys_seconds parse_start_time(std::string_view date, std::string_view time)
 {
     if (date[2] != '.' || date[5] != '.' || time[2] != '.' || time[5] != '.') throw Error("Invalid start date/time");
 
@@ -148,7 +153,7 @@ inline std::chrono::local_seconds parse_start_time(std::string_view date, std::s
     const auto mm = parse_date_time_digits(time.substr(3, 2), "minute");
     const auto ss = parse_date_time_digits(time.substr(6, 2), "second");
     if (!d.ok() || hh > 23 || mm > 59 || ss > 59) throw Error("Invalid start date/time");
-    return std::chrono::local_days{d} + std::chrono::hours{hh} + std::chrono::minutes{mm} + std::chrono::seconds{ss};
+    return std::chrono::sys_days{d} + std::chrono::hours{hh} + std::chrono::minutes{mm} + std::chrono::seconds{ss};
 }
 
 inline ReadHeader read_header(const FileSource& file)

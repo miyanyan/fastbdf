@@ -4,7 +4,7 @@ Run these commands from the repository root. Choose the suite that exercises you
 
 ## C++ and EDFlib
 
-Use a C++20 compiler and standard library with chrono time-zone and formatting support. Install Pixi, bootstrap vcpkg and set `VCPKG_ROOT` to the vcpkg checkout. The `dev` preset installs GoogleTest, EDFlib and Google Benchmark from the project's vcpkg manifest.
+Use a C++20 compiler and standard library with chrono formatting support. Install Pixi, bootstrap vcpkg and set `VCPKG_ROOT` to the vcpkg checkout. The `dev` preset installs GoogleTest, EDFlib and Google Benchmark from the project's vcpkg manifest.
 
 ```sh
 pixi run --locked test

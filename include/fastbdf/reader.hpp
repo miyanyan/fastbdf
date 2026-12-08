@@ -168,7 +168,7 @@ public:
     std::chrono::nanoseconds record_start(std::uint64_t record) const
     {
         if (record >= header_.records) throw Error("Record index out of range");
-        if (header_.discontinuous) return record_onsets_[static_cast<std::size_t>(record)] - header_.info.subsecond;
+        if (header_.discontinuous) return record_onsets_[static_cast<std::size_t>(record)] - header_.info.subsecond();
 
         const auto duration = header_.info.record_duration.count();
         if (duration && record > static_cast<std::uint64_t>((std::chrono::nanoseconds::max)().count() / duration))
@@ -202,7 +202,7 @@ public:
         if (header_.discontinuous) {
             auto next = std::upper_bound(record_onsets_.begin(), record_onsets_.end(), time,
                                          [&](std::chrono::nanoseconds t, std::chrono::nanoseconds onset) {
-                                             return t < onset - header_.info.subsecond;
+                                             return t < onset - header_.info.subsecond();
                                          });
             record = static_cast<std::uint64_t>(next - record_onsets_.begin() - 1);
         }
@@ -341,10 +341,11 @@ private:
 
     void normalize_annotations() const
     {
+        const auto offset = header_.info.subsecond();
         for (auto& annotation : annotations_) {
-            if (annotation.onset.count() < (std::numeric_limits<std::int64_t>::min)() + header_.info.subsecond.count())
+            if (annotation.onset.count() < (std::numeric_limits<std::int64_t>::min)() + offset.count())
                 throw Error("Annotation onset overflows");
-            annotation.onset -= header_.info.subsecond;
+            annotation.onset -= offset;
         }
     }
 
@@ -756,10 +757,11 @@ private:
                 if (read_annotation_record(r, scan_mode, bytes, onset)) stopped = true;
 
                 if (r == 0) {
-                    header_.info.subsecond = onset;
-                    if (header_.info.subsecond.count() < 0 ||
-                        header_.info.subsecond.count() >= detail::nanoseconds_per_second)
+                    if (onset.count() < 0 || onset >= std::chrono::seconds{1})
                         throw Error("Invalid first record onset");
+                    if (header_.info.start > (decltype(header_.info.start)::max)() - onset)
+                        throw Error("Recording start exceeds nanosecond range");
+                    header_.info.start += onset;
                 }
                 if (r) validate_next_onset(previous, onset);
                 if (header_.discontinuous) record_onsets_[r] = onset;
