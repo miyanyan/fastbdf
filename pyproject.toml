@@ -27,22 +27,18 @@ archs = ["native"]
 build = "cp31{0,1,2,3,4,5}-*"
 skip = "*-musllinux*"
 test-command = "python {project}/tests/wheel.py"
+config-settings = { "cmake.define.XCLANG_VERSION" = "23.1.5.2", "cmake.version" = ">=3.28" }
 
 [tool.cibuildwheel.windows]
 test-requires = ["pefile"]
-config-settings = { "cmake.define.CMAKE_TOOLCHAIN_FILE" = "{project}/.pixi/envs/xclang/opt/xclang/lib/cmake/xclang/toolchain.cmake", "cmake.define.XCLANG_TARGET" = "x86_64-pc-windows-msvc", "cmake.define.XCLANG_STDLIB" = "platform" }
-environment = { CMAKE_GENERATOR = "Ninja" }
+environment = { CMAKE_GENERATOR = "Ninja", CMAKE_ARGS = '"-DXCLANG_TARGET=x86_64-pc-windows-msvc -DXCLANG_STDLIB=platform"' }
 
 [tool.cibuildwheel.linux]
 manylinux-x86_64-image = "manylinux_2_28"
 manylinux-aarch64-image = "manylinux_2_28"
-before-all = "bash {project}/.github/scripts/install-wheel-xclang.sh {project}/build"
-config-settings = { "cmake.define.CMAKE_TOOLCHAIN_FILE" = "{project}/build/xclang/lib/cmake/xclang/toolchain.cmake" }
 
 [tool.cibuildwheel.macos]
 environment = { MACOSX_DEPLOYMENT_TARGET = "13.0" }
-before-all = "bash {project}/.github/scripts/install-wheel-xclang.sh {project}/build"
-config-settings = { "cmake.define.CMAKE_TOOLCHAIN_FILE" = "{project}/build/xclang/lib/cmake/xclang/toolchain.cmake" }
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]

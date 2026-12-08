@@ -1,4 +1,11 @@
 cmake_minimum_required(VERSION 3.26)
+if(XCLANG_VERSION)
+    include(FetchContent)
+    FetchContent_Declare(xclang GIT_REPOSITORY https://github.com/clice-io/xclang
+                         GIT_TAG "${XCLANG_VERSION}" GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(xclang)
+    include("${xclang_SOURCE_DIR}/packages/cmake/xclang.cmake")
+endif()
 project(fastbdf_python LANGUAGES CXX)
 find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module OPTIONAL_COMPONENTS Development.SABIModule)
 if(SKBUILD_SABI_COMPONENT STREQUAL "Development.SABIModule" AND NOT TARGET Python::SABIModule)
