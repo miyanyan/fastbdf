@@ -174,6 +174,69 @@ TEST_F(ReaderTest, TransfersLazyAndLoadedAnnotationsOnMove)
     EXPECT_EQ(source.annotations().front().text, "\xc3\xa9");
 }
 
+TEST_F(ReaderTest, MovesMappedViewAndReleasesItOnDestruction)
+{
+    fixture(path);
+    {
+        Reader source(path, AnnotationMode::lazy, FileAccess::mapped);
+        Reader destination(std::move(source));
+        source = std::move(destination);
+        ASSERT_EQ(source.annotations().size(), 1u);
+        std::array<std::int32_t, 4> codes{};
+        EXPECT_EQ(source.read_at(0, 0, codes), codes.size());
+        EXPECT_EQ(codes, (std::array<std::int32_t, 4>{-10, 10, -10, 10}));
+    }
+    fs::resize_file(path, 0);
+    EXPECT_ERROR_CODE((Reader{path, AnnotationMode::lazy, FileAccess::mapped}), Errc::invalid_file);
+}
+
+TEST_F(ReaderTest, DefaultShortReadsYieldToWritersAndTruncation)
+{
+    fixture(path);
+    Reader reader(path);
+    std::array<std::int32_t, 1> code{};
+    for (int i = 0; i < 4; ++i) {
+        ASSERT_EQ(reader.read_at(0, 0, code), 1u);
+        ASSERT_EQ(code[0], -10);
+    }
+    patch(path, 1024, std::string_view("\x07\0", 2));
+    ASSERT_EQ(reader.read_at(0, 0, code), 1u);
+    EXPECT_EQ(code[0], 7);
+    fs::resize_file(path, 1024);
+    EXPECT_THROW(reader.read_at(0, 0, code), Error);
+}
+
+TEST_F(ReaderTest, DefaultShortReadsFollowOpenedFileAfterRename)
+{
+    fixture(path);
+    Reader reader(path);
+    const auto renamed = temp.path() / "renamed.edf";
+    fs::rename(path, renamed);
+    fixture(path);
+    patch(path, 1024, std::string_view("\x07\0", 2));
+    std::array<std::int32_t, 1> code{};
+    for (int i = 0; i < 4; ++i) {
+        ASSERT_EQ(reader.read_at(0, 0, code), 1u);
+        EXPECT_EQ(code[0], -10);
+    }
+}
+
+TEST_F(ReaderTest, DefaultShortReadsObserveAnExistingWriter)
+{
+    fixture(path);
+    std::fstream writer(path, std::ios::binary | std::ios::in | std::ios::out);
+    ASSERT_TRUE(writer);
+    Reader reader(path);
+    std::array<std::int32_t, 1> code{};
+    for (char value : {1, 2, 3, 4}) {
+        writer.seekp(1024);
+        writer.put(value).put(0).flush();
+        ASSERT_TRUE(writer);
+        ASSERT_EQ(reader.read_at(0, 0, code), 1u);
+        EXPECT_EQ(code[0], value);
+    }
+}
+
 TEST_F(ReaderTest, InitializesStartFromFileHeader)
 {
     fixture(path);

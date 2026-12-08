@@ -19,6 +19,12 @@ concept DigitalSample = std::same_as<T, std::int16_t> || std::same_as<T, std::in
 template<class T>
 concept PhysicalSample = std::same_as<T, float> || std::same_as<T, double>;
 
+enum class FileAccess
+{
+    positional, ///< Read by file offset for the lifetime of the reader (default).
+    mapped      ///< Map the file read-only at open. Keep it unchanged until the reader is destroyed.
+};
+
 enum class AnnotationMode
 {
     none,

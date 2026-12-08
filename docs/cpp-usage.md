@@ -2,6 +2,8 @@
 
 ## 读取混合采样率的波形
 
+`Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。第三个参数选择文件访问方式，第二个参数独立控制注释的加载时机。映射模式在构造时建立只读内存映射，若失败会抛出异常。请在 Reader 存续期间保持文件内容和长度不变。
+
 ```cpp
 #include <fastbdf/fastbdf.hpp>
 using namespace std::chrono_literals;

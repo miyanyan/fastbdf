@@ -104,10 +104,10 @@ class PythonReader
     std::shared_ptr<const Reader> reader_;
 
 public:
-    PythonReader(const std::filesystem::path& path, AnnotationMode mode)
+    PythonReader(const std::filesystem::path& path, AnnotationMode mode, bool mapped)
     {
         nb::gil_scoped_release release;
-        reader_ = std::make_shared<Reader>(path, mode);
+        reader_ = std::make_shared<Reader>(path, mode, mapped ? FileAccess::mapped : FileAccess::positional);
     }
 
     std::shared_ptr<const Reader> get() const
@@ -367,8 +367,10 @@ NB_MODULE(fastbdf, m)
         .def_prop_ro("signals", [](const RecordingHeader& h) { return h.signals; });
 
     nb::class_<PythonReader> cls(m, "Reader");
-    cls.def(nb::init<const std::filesystem::path&, AnnotationMode>(), "path"_a,
-            "annotation_mode"_a = AnnotationMode::all)
+    cls.def(nb::init<const std::filesystem::path&, AnnotationMode, bool>(), "path"_a,
+            "annotation_mode"_a = AnnotationMode::all, nb::kw_only(), "mapped"_a = false,
+            "mapped=False (default) reads by file offset. Set mapped=True to create a read-only memory mapping "
+            "at open. Keep the file unchanged until close().")
         .def("close", &PythonReader::close)
         .def(
             "__enter__",

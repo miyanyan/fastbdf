@@ -92,9 +92,11 @@ public:
         }
     };
 
-    explicit Reader(const std::filesystem::path& path, AnnotationMode mode = AnnotationMode::lazy)
+    /// FileAccess::mapped requires a stable file for the lifetime of the reader.
+    explicit Reader(const std::filesystem::path& path, AnnotationMode mode = AnnotationMode::lazy,
+                    FileAccess access = FileAccess::positional)
     try
-        : file_(path)
+        : file_(path, access)
         , header_(detail::read_header(file_)) {
         initialize_annotations(mode);
     }
@@ -411,12 +413,15 @@ private:
             return count;
         }
 
-        // For small interleaved records a single bulk read costs less than a second I/O request.
+        // Coalesce short reads across nearby records, including low-rate channels in mixed-rate files.
         constexpr std::size_t min_record_bytes_for_split_read = 64 * 1024;
         const bool short_boundary_read =
             small_read && last_record - first_record == 1 && header_.record_bytes >= min_record_bytes_for_split_read;
-        if (first_record == last_record || channel_bytes * sparse_read_divisor < header_.record_bytes ||
-            short_boundary_read) {
+        const bool nearby_records =
+            small_read && !file_.mapped() &&
+            last_record - first_record <= min_record_bytes_for_split_read / header_.record_bytes;
+        if (first_record == last_record ||
+            (!nearby_records && channel_bytes * sparse_read_divisor < header_.record_bytes) || short_boundary_read) {
             std::vector<char> bytes;
             std::size_t written = 0;
             for (auto r = first_record; r <= last_record; ++r) {
