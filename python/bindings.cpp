@@ -90,11 +90,10 @@ struct RecordingHeader : RecordingInfo
         using namespace std::chrono;
         const auto day = floor<days>(start);
         const year_month_day date{day};
-        const hh_mm_ss time{start - day};
+        const hh_mm_ss time{floor<microseconds>(start) - day};
         return nb::module_::import_("datetime")
             .attr("datetime")(int(date.year()), unsigned(date.month()), unsigned(date.day()), time.hours().count(),
-                              time.minutes().count(), time.seconds().count(),
-                              duration_cast<microseconds>(subsecond).count());
+                              time.minutes().count(), time.seconds().count(), time.subseconds().count());
     }
 };
 
@@ -346,9 +345,13 @@ NB_MODULE(fastbdf, m)
 
     nb::class_<RecordingHeader>(m, "RecordingHeader")
         .def_ro("format", &RecordingHeader::format)
-        .def_prop_ro("start", &RecordingHeader::start_datetime, "Local wall-clock datetime, truncated to microseconds.")
+        .def_prop_ro("start", &RecordingHeader::start_datetime,
+                     "Date and time as stored in the file, truncated to microseconds.")
         .def_prop_ro(
-            "subsecond_ns", [](const RecordingHeader& h) { return h.subsecond.count(); },
+            "start_ns", [](const RecordingHeader& h) { return h.start.time_since_epoch().count(); },
+            "Full header timestamp in nanoseconds since 1970-01-01, with no time-zone conversion.")
+        .def_prop_ro(
+            "subsecond_ns", [](const RecordingHeader& h) { return h.subsecond().count(); },
             "Full fractional part of the start time, in nanoseconds.")
         .def_prop_ro("record_duration_ns", [](const RecordingHeader& h) { return h.record_duration.count(); })
         .def_ro("record_count", &RecordingHeader::record_count)

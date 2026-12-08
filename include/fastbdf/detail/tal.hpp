@@ -95,10 +95,11 @@ inline bool parse_tals(std::span<const char> bytes, bool first_channel, Annotati
 inline std::chrono::nanoseconds record_onset(const RecordingInfo& info, std::uint64_t record)
 {
     const auto duration = info.record_duration.count();
-    if (duration && record > static_cast<std::uint64_t>(
-                                 ((std::numeric_limits<std::int64_t>::max)() - info.subsecond.count()) / duration))
+    const auto offset = info.subsecond();
+    if (duration &&
+        record > static_cast<std::uint64_t>(((std::numeric_limits<std::int64_t>::max)() - offset.count()) / duration))
         throw Error("record time overflow");
-    return info.record_duration * static_cast<std::int64_t>(record) + info.subsecond;
+    return info.record_duration * static_cast<std::int64_t>(record) + offset;
 }
 
 inline std::string timekeeping(const RecordingInfo& info, std::uint64_t record)
@@ -110,10 +111,11 @@ inline std::string timekeeping(const RecordingInfo& info, std::uint64_t record)
 
 inline std::string annotation_tal(const RecordingInfo& info, const Annotation& a)
 {
-    if (a.onset.count() > (std::numeric_limits<std::int64_t>::max)() - info.subsecond.count())
+    const auto offset = info.subsecond();
+    if (a.onset.count() > (std::numeric_limits<std::int64_t>::max)() - offset.count())
         throw Error("annotation onset overflow");
 
-    auto s = format_seconds(a.onset + info.subsecond, true);
+    auto s = format_seconds(a.onset + offset, true);
     if (a.duration) {
         s += '\x15';
         s += format_seconds(*a.duration, false);

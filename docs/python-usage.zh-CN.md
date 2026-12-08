@@ -53,7 +53,7 @@ with fastbdf.Reader("physical.edf") as reader:
 
 `read_physical_window` 和 `read_physical_window_into` 均可按索引（`channels=[0]`）或唯一名称（`labels=["EEG"]`）选择通道。两种选择都接受 `start_s`、`stop_s`（秒，四舍五入到纳秒）或 `start_ns`、`stop_ns`（整数纳秒），起点包含、终点排除。原有的索引位置参数仍以纳秒计。
 
-`header = reader.header` 返回只读文件头快照，关闭 Reader 后仍可使用。`header.start` 是无时区的本地 `datetime`，精确到微秒，`header.subsecond_ns` 保留起始时刻完整的秒内纳秒数。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
+`header = reader.header` 返回只读文件头快照，关闭 Reader 后仍可使用。`RecordingInfo` 默认采用当前 UTC 时间，`start` 接受 `datetime` 显示的日期时间，也接受从 1970-01-01 起算的整数纳秒。读取 `header.start_ns` 可取得同一尺度下的完整时间戳。`header.start` 返回文件中的日期和时间，为无时区的 `datetime`，精确到微秒。`header.subsecond_ns` 返回同一时间点的秒内纳秒数。EDF+/BDF+ 保留该小数部分，普通 EDF/BDF 保存整秒。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
 
 `Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `finish()` 写回记录数和事件。若代码块抛出异常，文件会关闭，可能只包含部分数据。`write_record` 接受按通道依次拼接的一维数组；各通道每条记录的样本数相同时，也可传入形状为 `(通道数, 每通道样本数)` 的二维数组。输入须按 C 顺序连续且对齐。`int16`、`int32` 表示数字码，`float32`、`float64` 表示文件单位下的物理值。逐通道写入可按文件顺序调用 `write_samples(samples)`，每次提交该通道在当前记录中的全部样本。
 

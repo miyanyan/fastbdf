@@ -57,7 +57,7 @@ RecordingInfo recording_info(std::vector<SignalInput> signals, Format format, st
                              nb::object start)
 {
     using namespace std::chrono;
-    RecordingInfo info{.format = format, .start = {}, .record_duration = nanoseconds{duration_ns}};
+    RecordingInfo info{.format = format, .record_duration = nanoseconds{duration_ns}};
     info.signals.reserve(signals.size());
     for (auto& input : signals) {
         if (auto rate = std::get_if<RateSignal>(&input))
@@ -66,17 +66,20 @@ RecordingInfo recording_info(std::vector<SignalInput> signals, Format format, st
             info.signals.push_back(std::move(std::get<SignalSpec>(input)));
     }
 
-    if (start.is_none()) {
-        info.start = detail::local_now();
+    if (nb::isinstance<nb::int_>(start)) {
+        info.start = sys_time<nanoseconds>{nanoseconds{nb::cast<std::int64_t>(start)}};
+        const auto y = int(year_month_day{floor<days>(info.start)}.year());
+        if (y < 1985 || y > 2084) throw nb::value_error("EDF start year must be 1985 through 2084");
     }
-    else {
+    else if (!start.is_none()) {
         if (!nb::isinstance(start, nb::module_::import_("datetime").attr("datetime")))
-            throw nb::type_error("start must be a datetime.datetime");
+            throw nb::type_error("start must be a datetime.datetime or integer Unix nanoseconds");
         const auto field = [&](const char* name) { return nb::cast<int>(start.attr(name)); };
-        // EDF stores the displayed wall time at the recording location.
-        info.start = local_days{year{field("year")} / field("month") / field("day")} + hours{field("hour")} +
-                     minutes{field("minute")} + seconds{field("second")};
-        info.subsecond = microseconds{field("microsecond")};
+        // Preserve the caller's calendar fields as displayed.
+        const auto y = field("year");
+        if (y < 1985 || y > 2084) throw nb::value_error("EDF start year must be 1985 through 2084");
+        info.start = sys_days{year{y} / field("month") / field("day")} + hours{field("hour")} +
+                     minutes{field("minute")} + seconds{field("second")} + microseconds{field("microsecond")};
     }
     return info;
 }
@@ -208,7 +211,8 @@ void bind_writer(nb::module_& m)
     nb::class_<RecordingInfo>(m, "RecordingInfo")
         .def(nb::new_(&recording_info), "signals"_a, nb::kw_only(), "format"_a, "record_duration_ns"_a = 1'000'000'000,
              "start"_a = nb::none(),
-             "Describe the channels in file order. start is a local wall-clock datetime; its UTC offset is not stored.")
+             "start defaults to the current UTC time. Pass a datetime's displayed calendar fields or integer Unix "
+             "nanoseconds.")
         .def_rw("patient", &RecordingInfo::patient)
         .def_rw("recording", &RecordingInfo::recording)
         .def_rw("patient_code", &RecordingInfo::patient_code)
@@ -221,8 +225,12 @@ void bind_writer(nb::module_& m)
         .def_rw("equipment", &RecordingInfo::equipment)
         .def_rw("recording_additional", &RecordingInfo::recording_additional)
         .def_prop_rw(
-            "subsecond_ns", [](const RecordingInfo& info) { return info.subsecond.count(); },
-            [](RecordingInfo& info, std::int64_t ns) { info.subsecond = std::chrono::nanoseconds{ns}; });
+            "subsecond_ns", [](const RecordingInfo& info) { return info.subsecond().count(); },
+            [](RecordingInfo& info, std::int64_t ns) {
+                using namespace std::chrono;
+                if (ns < 0 || nanoseconds{ns} >= seconds{1}) throw nb::value_error("subsecond_ns must be in [0, 1e9)");
+                info.start = floor<seconds>(info.start) + nanoseconds{ns};
+            });
 
     nb::class_<PythonWriter> cls(m, "Writer");
     cls.def(

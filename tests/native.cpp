@@ -333,6 +333,35 @@ TEST_F(NativeTest, LongRecording)
     EXPECT_EQ(sample[0], last_in_range + 1) << "sample beyond nanosecond limit";
 }
 
+TEST_F(NativeTest, RecordingStartPrecision)
+{
+    const auto before = std::chrono::system_clock::now();
+    const RecordingInfo defaults;
+    EXPECT_GE(defaults.start, before);
+    EXPECT_LE(defaults.start, std::chrono::system_clock::now());
+
+    const auto path = temp.path() / "start.dat";
+    const auto midnight = std::chrono::sys_days{2025y / 1 / 1};
+    for (const auto format : {Format::edf, Format::bdf, Format::edf_plus, Format::bdf_plus}) {
+        SCOPED_TRACE(static_cast<int>(format));
+        const bool plus = format == Format::edf_plus || format == Format::bdf_plus;
+        RecordingInfo info{.format = format, .start = midnight - 1ns};
+        info.add_signal({.label = "x"});
+        auto writer = Writer::create(path, info);
+        writer.write_record(std::array<std::int32_t, 1>{0});
+        if (plus) writer.add_annotation({2ns, std::nullopt, "next day"});
+        writer.finish();
+
+        Reader reader(path);
+        EXPECT_EQ(reader.header().start, plus ? info.start : midnight - 1s);
+        EXPECT_EQ(reader.record_start(0), 0ns);
+        if (plus) {
+            ASSERT_EQ(reader.annotations().size(), 1);
+            EXPECT_EQ(reader.annotations()[0].onset, 2ns);
+        }
+    }
+}
+
 TEST_F(NativeTest, AnnotationNanoseconds)
 {
     const auto path = temp.path() / "recording.dat";

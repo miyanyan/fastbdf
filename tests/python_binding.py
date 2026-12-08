@@ -487,7 +487,9 @@ def check_writer(path):
 
 def check_gap(path):
     info = fastbdf.RecordingInfo(
-        [fastbdf.Signal("EEG", 2)], format=fastbdf.Format.edf_plus
+        [fastbdf.Signal("EEG", 2)],
+        format=fastbdf.Format.edf_plus,
+        start=datetime(2024, 1, 1),
     )
     with fastbdf.Writer(path, info) as writer:
         writer.write_record(np.array([1, 2], dtype=np.int32))
@@ -554,6 +556,8 @@ def check_write_signals(path, file_format):
     rejects(writer.write_signals, [fast[:0], slow[:0]])
 
     with fastbdf.Reader(path) as reader:
+        plus = file_format in (fastbdf.Format.edf_plus, fastbdf.Format.bdf_plus)
+        assert reader.header.subsecond_ns == (info.subsecond_ns if plus else 0)
         for i, expected in enumerate(
             (
                 np.concatenate((fast, fast[:3], fast)),
@@ -567,7 +571,9 @@ def check_write_signals(path, file_format):
 
 def check_long_annotation(path, file_format):
     # The timekeeping TAL and event framing use five bytes each.
-    info = fastbdf.RecordingInfo([fastbdf.Signal("EEG", 1)], format=file_format)
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal("EEG", 1)], format=file_format, start=1_704_067_200_000_000_000
+    )
     record = np.zeros(1, dtype=np.int32)
     text = "开始" * 18 + "\n!"
     assert len(text.encode()) == 110
@@ -697,8 +703,11 @@ def check_bdf_status(path, fmt):
         if fmt == fastbdf.Format.bdf
         else fastbdf.Signal.bdf_status(sample_rate_hz=1000)
     )
+    start_ns = (
+        1_704_067_199_999_999_999  # One nanosecond before midnight on 2024-01-01.
+    )
     info = fastbdf.RecordingInfo(
-        [eeg, status], format=fmt, record_duration_ns=500_000_000
+        [eeg, status], format=fmt, record_duration_ns=500_000_000, start=start_ns
     )
     samples = np.zeros(1000, dtype=np.int32)
     samples[500:] = -(1 << 23)  # System status bit 23 is set.
@@ -711,6 +720,10 @@ def check_bdf_status(path, fmt):
             writer.add_event(0.5, "note")
 
     with fastbdf.Reader(path) as reader:
+        expected_start = (
+            start_ns if fmt == fastbdf.Format.bdf_plus else start_ns - 999_999_999
+        )
+        assert reader.header.start_ns == expected_start
         assert reader.sample_rate("Status") == 1000
         np.testing.assert_array_equal(reader.read_digital("Status"), samples)
         assert [event.text for event in reader.events] == (

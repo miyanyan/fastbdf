@@ -100,9 +100,9 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
         (info.record_duration.count() == 0 && (!layout.plus || !info.signals.empty())) ||
         format_seconds(info.record_duration, false).size() > fixed_header::record_duration.width)
         throw Error("invalid data record duration");
-    if (info.subsecond.count() < 0 || info.subsecond >= std::chrono::seconds{1} ||
-        (!layout.plus && info.subsecond.count() != 0))
-        throw Error("invalid subsecond start");
+    const auto year = std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(info.start)}.year();
+    if (int(year) < 1985 || int(year) > 2084) throw Error("EDF start year must be 1985 through 2084");
+    if (!layout.plus) info.start = std::chrono::floor<std::chrono::seconds>(info.start);
 
     if (layout.plus &&
         (!options.annotation_signals || options.annotation_signals > 64 || options.annotation_bytes_per_signal < 32 ||
@@ -163,8 +163,6 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     const auto& format = format_spec(info.format);
     const auto ns = info.signals.size() + options.annotation_signals;
     const std::chrono::year_month_day ymd{std::chrono::floor<std::chrono::days>(info.start)};
-    if (!ymd.ok() || int(ymd.year()) < 1985 || int(ymd.year()) > 2084)
-        throw Error("EDF start year must be 1985 through 2084");
     std::string h(layout.header_bytes, ' ');
     h.replace(fixed_header::version.offset, fixed_header::version.width,
               is_bdf(info.format) ? bdf_version : edf_version);
@@ -192,7 +190,7 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     put(fixed_header::patient, patient);
     put(fixed_header::recording, recording);
     put(fixed_header::start_date, std::format("{:%d.%m.%y}", ymd));
-    put(fixed_header::start_time, std::format("{:%H.%M.%S}", info.start));
+    put(fixed_header::start_time, std::format("{:%H.%M.%S}", std::chrono::floor<std::chrono::seconds>(info.start)));
     put(fixed_header::header_bytes, std::to_string(layout.header_bytes));
     put(fixed_header::reserved, layout.plus ? (is_bdf(info.format) ? "BDF+C" : "EDF+C") : "");
     put(fixed_header::record_count, "-1");

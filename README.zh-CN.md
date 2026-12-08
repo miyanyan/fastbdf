@@ -37,7 +37,7 @@
 python -m pip install .
 ```
 
-**C++20** · 将 `include/` 加入头文件搜索路径，或把 fastbdf 放到 `external/fastbdf` 后链接 CMake 目标。标准库需支持 chrono 时区和格式化，CMake 接入需要 3.25 或更高版本。
+**C++20** · 将 `include/` 加入头文件搜索路径，或把 fastbdf 放到 `external/fastbdf` 后链接 CMake 目标。标准库需支持 C++20 chrono 格式化，CMake 接入需要 3.25 或更高版本。
 
 ```cmake
 add_subdirectory(external/fastbdf)

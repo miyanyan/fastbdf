@@ -107,7 +107,7 @@ TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
     EXPECT_TRUE(r.discontinuous()) << "discontinuous metadata";
     EXPECT_EQ(r.record_onsets().size(), 2) << "discontinuous metadata";
     EXPECT_EQ(r.header().birthdate, "2000-01-01") << "structured metadata";
-    EXPECT_EQ(r.header().subsecond, 125ms) << "structured metadata";
+    EXPECT_EQ(r.header().subsecond(), 125ms) << "structured metadata";
 
     std::vector<std::vector<std::int32_t>> rows;
     r.read_digital_into(ids, {500ms, 2500ms}, rows);
@@ -255,7 +255,7 @@ TEST_F(ReaderTest, InitializesStartFromFileHeader)
     fixture(path);
     patch(path, 176, "13.45.12");
     Reader reader(path);
-    const auto expected = std::chrono::local_days{2024y / 1 / 1} + 13h + 45min + 12s;
+    const auto expected = std::chrono::sys_days{2024y / 1 / 1} + 13h + 45min + 12s + 125ms;
     EXPECT_EQ(reader.header().start, expected);
 }
 

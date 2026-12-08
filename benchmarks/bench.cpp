@@ -74,7 +74,7 @@ struct Dataset
         : records(count)
     {
         info.format = fastbdf::Format::bdf_plus;
-        info.start = std::chrono::local_days{std::chrono::year{2024} / 1 / 1};
+        info.start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1};
         for (unsigned c = 0; c < channels; ++c) {
             fastbdf::SignalSpec signal;
             signal.label = "ch" + std::to_string(c);

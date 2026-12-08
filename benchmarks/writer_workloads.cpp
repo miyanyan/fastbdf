@@ -75,7 +75,7 @@ void run(const Workload& w, const std::filesystem::path& directory)
     const unsigned width = bdf ? 3 : 2;
     const auto path = directory / (bdf ? "recording.bdf" : "recording.edf");
     fastbdf::RecordingInfo info{.format = w.format};
-    info.start = std::chrono::local_days{std::chrono::year{2024} / 1 / 1};
+    info.start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1};
     for (unsigned c = 0; c < w.channels; ++c)
         info.add_signal({.label = "ch" + std::to_string(c),
                          .unit = "uV",

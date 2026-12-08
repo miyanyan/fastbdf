@@ -37,7 +37,7 @@ Run the comparison suite with `pixi run --locked -e mne benchmark`. [Benchmark s
 python -m pip install .
 ```
 
-**C++20** · Add `include/` to your include path, or put fastbdf under `external/fastbdf` and link its CMake target. The standard library must support chrono time zones and formatting. CMake integration requires version 3.25 or later.
+**C++20** · Add `include/` to your include path, or put fastbdf under `external/fastbdf` and link its CMake target. The standard library must support C++20 chrono formatting. CMake integration requires version 3.25 or later.
 
 ```cmake
 add_subdirectory(external/fastbdf)
