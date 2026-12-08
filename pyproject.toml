@@ -47,6 +47,7 @@ pyedflib = ">=0.1.40,<0.2"
 
 [tool.pixi.feature.mne.tasks]
 install-binding = "python -m pip install --no-build-isolation --no-deps ."
+benchmark = { cmd = "ctest --preset benchmark", depends-on = ["install-binding", "build-mne-bench"], description = "Run the README library comparisons and collect their measurements" }
 test-binding = { cmd = "ctest --preset python-binding", depends-on = ["install-binding", "build-mne"] }
 bench-binding = { cmd = "python benchmarks/python_bench.py", depends-on = ["install-binding"] }
 bench-libraries = { cmd = "python benchmarks/library_reads.py", depends-on = ["install-binding"] }

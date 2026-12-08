@@ -1,0 +1,28 @@
+Python 3.12.16 | MNE 1.13.2 | NumPy 2.5.5 | Windows-11-10.0.26200-SP0
+Open + full float64 read + SI volts + close; warm-up + median of 5
+-------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                                     Time             CPU   Iterations UserCounters...
+-------------------------------------------------------------------------------------------------------------------------------
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time              9.34 ms        0.000 ms            1 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time              9.23 ms         15.6 ms            1 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time              8.91 ms        0.000 ms            1 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time              9.15 ms         15.6 ms            1 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time              9.00 ms         15.6 ms            1 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time_mean         9.13 ms         9.38 ms            5 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time_median       9.15 ms         15.6 ms            5 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time_stddev      0.175 ms         8.56 ms            5 channels=0 samples_per_channel=0
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time_cv           1.91 %         91.29 %             5 channels=0.00% samples_per_channel=0.00%
+EDF+: 16 x 262144 values; fastbdf 9.153 ms; MNE 14.047 ms; MNE/fastbdf 1.53x; all values verified
+-------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                                     Time             CPU   Iterations UserCounters...
+-------------------------------------------------------------------------------------------------------------------------------
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time              10.9 ms         15.6 ms            1 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time              11.6 ms         15.6 ms            1 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time              10.9 ms         15.6 ms            1 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time              10.3 ms        0.000 ms            1 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time              9.99 ms         15.6 ms            1 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time_mean         10.7 ms         12.5 ms            5 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time_median       10.9 ms         15.6 ms            5 channels=16 samples_per_channel=262.144k
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time_stddev      0.629 ms         6.99 ms            5 channels=0 samples_per_channel=0
+fastbdf/full_physical_window/iterations:1/repeats:5/real_time_cv           5.86 %         55.90 %             5 channels=0.00% samples_per_channel=0.00%
+BDF+: 16 x 262144 values; fastbdf 10.864 ms; MNE 26.936 ms; MNE/fastbdf 2.48x; all values verified

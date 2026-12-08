@@ -1,69 +1,10 @@
-# fastbdf
+# Python and NumPy
 
-[中文](README.md) · English
+[简体中文](python-usage.zh-CN.md) · [Project home](../README.md)
 
-[![Interoperability tests](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml/badge.svg?branch=main)](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml)
+`Reader(path)` and `Reader(path, mapped=False)` use positional I/O for every read. To opt in to a read-only memory mapping, use `with fastbdf.Reader(path, mapped=True) as reader:`. The reader maps the file at open and the operating system loads pages on demand. This can speed up repeated short reads from a finished recording. Keep the file unchanged until the reader closes. If the mapping cannot be created, opening raises an error.
 
-fastbdf is a header-only C++20 library for reading and writing EDF/BDF signals and EDF+/BDF+ events. Read by sample index or request a time window across channels with different sampling rates. Each channel keeps its original samples and physical unit. Both the C++ and Python APIs support reading and writing. The Python API works with NumPy arrays. [Apache-2.0 license](LICENSE)
-
-## Install for C++
-
-Use a C++20 compiler and standard library with chrono time-zone and formatting support. The library has no third-party runtime dependencies. You can add `include/` to your header search path directly. With CMake 3.25 or later, choose the setup that matches your project.
-
-**Vendored source** · Place the checkout at `external/fastbdf` and link your target.
-
-```cmake
-add_subdirectory(external/fastbdf)
-target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
-```
-
-**Installed package** · From the fastbdf source directory, install the headers and package configuration.
-
-```sh
-cmake -S . -B build/package -DCMAKE_INSTALL_PREFIX=build/install
-cmake --install build/package
-```
-
-Set your application's `CMAKE_PREFIX_PATH` to the absolute path of `build/install`. Then link the same target.
-
-```cmake
-find_package(fastbdf CONFIG REQUIRED)
-target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
-```
-
-## Example: one record, two sampling rates
-
-This program creates or overwrites `example.bdf` in the current directory. The record spans one second. It contains four digital codes for Fp1 followed by one for Temp. Reading the same time window returns two rows of physical values with lengths four and one.
-
-```cpp
-#include <array>
-#include <chrono>
-#include <cstdint>
-#include <optional>
-
-#include <fastbdf/fastbdf.hpp>
-
-int main()
-{
-    using namespace std::chrono_literals;
-    fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
-    info.record_duration = 1s;
-    info.add_signal({.label = "Fp1", .unit = "uV", .samples_per_record = 4});
-    info.add_signal({.label = "Temp", .unit = "C", .samples_per_record = 1});
-
-    auto writer = fastbdf::Writer::create("example.bdf", info);
-    writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
-    writer.add_annotation({250ms, std::nullopt, "stimulus"});
-    writer.finish();
-
-    fastbdf::Reader reader("example.bdf");
-    auto ids = reader.select_unique({"Fp1", "Temp"});
-    auto rows = reader.read_physical(ids, {0s, 1s});
-    return rows[0].size() == 4 && rows[1].size() == 1 ? 0 : 1;
-}
-```
-
-## Python / NumPy
+If your code passed `mapped=None` for automatic access, omit the argument or pass `mapped=False`.
 
 Run `python -m pip install .` from the source directory with Python 3.10+ and a C++20 compiler. This example writes two complete channel arrays at different sampling rates and reads back samples and an event. Physical values use the units in the file header, and annotation times are in nanoseconds.
 
@@ -122,7 +63,7 @@ Both `read_physical_window` and `read_physical_window_into` accept channel indic
 
 Use `enumerate(reader.signals)` to see waveform channel IDs and properties in file order. When reading a few channels across several records, requesting physically adjacent channels in ascending ID order can reduce I/O calls. Output rows always follow the requested order.
 
-### Specify rates in Hz and events in seconds
+## Specify rates in Hz and events in seconds
 
 Use the keyword `sample_rate_hz` when you know the sampling frequency. Each half-second record here contains 128 EEG samples and one temperature sample.
 
@@ -148,28 +89,3 @@ with fastbdf.Reader("events.edf") as reader:
 `RecordingInfo` resolves Hz against its record duration. Each channel must yield a positive whole sample count. For example, 2.5 Hz works with two-second records of five samples. `add_event()` takes seconds relative to the recording start and rounds to the nearest nanosecond. Omit `duration_s` for an unknown duration or pass zero for an explicit zero duration. `reader.events` decodes UTF-8 strictly and raises `UnicodeDecodeError` on invalid bytes. Use the existing `reader.annotations` and `writer.add_annotation()` for raw bytes or exact integer nanoseconds.
 
 EDF+ and BDF+ reserve 120 bytes per annotation channel in each record by default, including event text, timing and separators. For longer annotations, increase the capacity when creating the file, for example with `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`. If events do not fit, `finish()` or normal exit from `with` raises an error.
-
-## Formats and limits
-
-| Case | Behavior |
-|---|---|
-| Formats | Read and write classic EDF (16-bit), BDF (24-bit), and continuous EDF+/BDF+. Read discontinuous waveforms with positive record duration. Windows skip gaps. The writer produces continuous records. Zero-duration records are supported only in annotation-only files. |
-| Reading | Windows include the start and exclude the stop. Read digital codes or calibrated physical values. C++ `sample_time` preserves fractional nanoseconds. Position-based `read_at` supports concurrent reads, and each cursor has its own position. |
-| Annotations | C++ loads events lazily by default. Python loads them on open by default. Negative gain, subsecond starts and multiple annotation channels are supported. A missing duration is distinct from zero. Supply printable ASCII header fields and UTF-8 bytes for event text. |
-| Writing | Use each Writer on one thread. Supply one channel's samples for a record, or a complete record in file channel order. Integers are digital codes and floats are physical values. `write_packed_records` accepts batches of complete little-endian waveform records and inserts the annotation channels. |
-| Finalization and errors | Call `finish()` explicitly to validate records and finalize events and the record count. `flush()` flushes completed records through the output stream. Neither call guarantees power-loss durability. C++ reports errors through `fastbdf::Error`. |
-
-[Detailed C++ usage and format notes (Chinese)](docs/cpp-usage.md) · [Buildable installed-package example](tests/consumer/roundtrip.cpp)
-
-## Benchmarks
-
-On a Ryzen 7 9700X running Windows 11 with a warm file cache, opening a BioSemi BDF and reading all 65 channels as physical values from Python took a median of 35.61 ms with fastbdf, 172.52 ms with edfio and 964.89 ms with pyEDFlib. For random 64-sample digital reads from an already open synthetic BDF+, P95 was 9.6 µs, 7.2 µs and 14.7 µs respectively. The benchmark report includes inputs, units, timing boundaries and raw observations. [Read benchmark report](docs/benchmark-2026-12-02.md)
-
-## Project resources
-
-| Topic | Guide |
-|---|---|
-| C++ API | [Mixed-rate windows, cursors, annotations and writing (Chinese)](docs/cpp-usage.md) |
-| Interoperability | [Library comparison (Chinese)](docs/library-comparison.md) · [EDFlib 1.27 coverage (Chinese)](docs/edflib-1.27.md) |
-| Performance | [Reader workloads (Chinese)](docs/reader-performance.md) · [Writer batching (Chinese)](docs/writer-performance.md) · [Python and MNE (Chinese)](docs/python-benchmark.md) |
-| Contributing | [Build, test and check a change](CONTRIBUTING.md) |
