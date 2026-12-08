@@ -318,8 +318,8 @@ def check_window_buffers(reader, expected_physical):
         rejects(reader.read_physical_window_into, channels, start, stop, output)
 
 
-def check_file(path):
-    reader = fastbdf.Reader(str(path))
+def check_file(path, **reader_options):
+    reader = fastbdf.Reader(str(path), **reader_options)
     header = reader.header
     assert header.format == getattr(fastbdf.Format, path.stem)
     assert header.start == datetime(2000, 1, 1)
@@ -711,7 +711,12 @@ def main():
         subprocess.run([str(executable), "generate", directory], check=True)
         for stem in ["edf", "bdf", "edf_plus", "bdf_plus"]:
             suffix = ".bdf" if stem.startswith("bdf") else ".edf"
-            check_file(Path(directory) / (stem + suffix))
+            path = Path(directory) / (stem + suffix)
+            check_file(path)
+            check_file(path, mapped=False)
+            check_file(path, mapped=True)
+        with np.testing.assert_raises(TypeError):
+            fastbdf.Reader(path, mapped=None)
         duplicate = Path(directory) / "duplicate.edf"
         edfio.Edf(
             [
