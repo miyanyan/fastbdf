@@ -1,0 +1,23 @@
+Python 3.12.16 | fastbdf 0.1.0 | MNE 1.13.2 | NumPy 2.5.5 | Windows-11-10.0.26200-SP0
+Warm OS cache; float64 SI volts; both parse annotations on open; MNE preload=False; close included.
+Peak RSS: fresh process per engine/full read, includes imports and native allocations.
+
+C:\Users\11389\AppData\Local\Temp\fastbdf-python-s54od5jt\synthetic.bdf: 64 EEG channels x 61440 samples at 512 Hz
+Selected: EEG 001, EEG 002, EEG 003, EEG 004, EEG 005, EEG 006, EEG 007, EEG 008, EEG 009, EEG 010, EEG 011, EEG 012, EEG 013, EEG 014, EEG 015, EEG 016, EEG 017, EEG 018, EEG 019, EEG 020, EEG 021, EEG 022, EEG 023, EEG 024, EEG 025, EEG 026, EEG 027, EEG 028, EEG 029, EEG 030, EEG 031, EEG 032, EEG 033, EEG 034, EEG 035, EEG 036, EEG 037, EEG 038, EEG 039, EEG 040, EEG 041, EEG 042, EEG 043, EEG 044, EEG 045, EEG 046, EEG 047, EEG 048, EEG 049, EEG 050, EEG 051, EEG 052, EEG 053, EEG 054, EEG 055, EEG 056, EEG 057, EEG 058, EEG 059, EEG 060, EEG 061, EEG 062, EEG 063, EEG 064
+open+first10s: median fastbdf 0.611 ms; MNE 4.601 ms; MNE/fastbdf 7.53x
+random4ch4s: median fastbdf 0.151 ms; MNE 0.462 ms; MNE/fastbdf 3.05x
+  P95: fastbdf 0.216 ms; MNE 0.662 ms
+open+full: median fastbdf 7.054 ms; MNE 18.401 ms; MNE/fastbdf 2.61x
+All measured outputs verified in SI volts outside timing.
+open+full peak RSS fastbdf: 77.6 MiB
+open+full peak RSS MNE: 122.6 MiB
+
+D:\github\miyanyan\fastbdf\build\public-fixtures\sub-001_task-26ByBiosemi_eeg.bdf: 64 EEG channels x 335872 samples at 1024 Hz
+Selected: A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15, B16, B17, B18, B19, B20, B21, B22, B23, B24, B25, B26, B27, B28, B29, B30, B31, B32
+open+first10s: median fastbdf 0.919 ms; MNE 5.590 ms; MNE/fastbdf 6.08x
+random4ch4s: median fastbdf 0.162 ms; MNE 0.828 ms; MNE/fastbdf 5.12x
+  P95: fastbdf 0.190 ms; MNE 0.969 ms
+open+full: median fastbdf 30.292 ms; MNE 90.947 ms; MNE/fastbdf 3.00x
+All measured outputs verified in SI volts outside timing.
+open+full peak RSS fastbdf: 211.6 MiB
+open+full peak RSS MNE: 256.4 MiB

@@ -1,6 +1,6 @@
 # EDF/BDF read benchmarks · 2026-12-02
 
-[中文摘要](../README.md) · [English summary](../README.en.md) · [Python observations, inputs and hashes](results/2026-12-02/python-reads.json) · [Original native run](results/2026-12-02/native-reads.json) · [Shape-checked native full-window rerun](results/2026-12-02/native-full-window.json)
+[中文摘要](../README.zh-CN.md) · [English summary](../README.md) · [Python observations, inputs and hashes](results/2026-12-02/python-reads.json) · [Original native run](results/2026-12-02/native-reads.json) · [Shape-checked native full-window rerun](results/2026-12-02/native-full-window.json)
 
 On the public BioSemi recording, reading physical values for all 65 channels via Python took 35.61 ms with fastbdf, 172.52 ms with edfio, and 964.89 ms with pyEDFlib (medians). For a different task, reading 64 digital samples from an already open synthetic BDF+C, fastbdf had the lowest median (4.4 µs) and edfio the lowest P95 (7.2 µs). Opening the BDF and creating its in-memory representation are outside this second timer.
 

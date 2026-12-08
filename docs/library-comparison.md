@@ -1,5 +1,7 @@
 # EDF/BDF 跨库对照
 
+最新的[跨库基准报告](benchmark-2026-12-08.md)列出了默认 Reader、显式内存映射和第三方库在相同输入上的耗时，并附有两轮独立观测。
+
 ## 文件互读
 
 下表覆盖两个写入方向。fastbdf 分别用 C++ 和 Python Writer 生成文件，交给对应 Python 库读取。对照库也从数字样本新建文件，交给 fastbdf Reader 读取。

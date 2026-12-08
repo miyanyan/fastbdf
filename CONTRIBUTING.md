@@ -28,6 +28,34 @@ pixi run --locked -e mne test-binding
 pixi run --locked -e mne test-mne
 ```
 
+## Benchmarks
+
+Run the comparisons shown in the README from the repository root with the C++ prerequisites above. Pixi builds the Python binding and Release executables. CTest runs one benchmark process at a time.
+
+```sh
+pixi run --locked -e mne benchmark
+```
+
+The Python library comparison uses four generated EDF/BDF files by default (16 file/workload pairs). To reproduce all 24 pairs in the README, place the two public files below in one directory and set `FASTBDF_BENCHMARK_DATA` to its absolute path before running the same command.
+
+| Filename in that directory | Input |
+| --- | --- |
+| `SC4001E0-PSG-complete.edf` | [Sleep-EDF PSG](https://physionet.org/files/sleep-edfx/1.0.0/sleep-cassette/SC4001E0-PSG.edf) |
+| `sub-001_task-26ByBiosemi_eeg.bdf` | [BioSemi EEG](https://s3.amazonaws.com/openneuro.org/ds005284/sub-001/eeg/sub-001_task-26ByBiosemi_eeg.bdf) |
+
+For files in `build/public-fixtures/`, use `$env:FASTBDF_BENCHMARK_DATA = (Resolve-Path build/public-fixtures).Path` in PowerShell or `export FASTBDF_BENCHMARK_DATA="$PWD/build/public-fixtures"` in a POSIX shell.
+
+| CTest name | What it measures |
+| --- | --- |
+| `python_libraries_reads`, `python_libraries_repeat` | Two independent runs against edfio and pyEDFlib. Each uses nine repetitions for open and waveform reads and 240 individual requests for random-read P95. |
+| `native_edflib` | Google Benchmark compares C++ and EDFlib over seven interleaved repetitions. |
+| `python_mne` | Python fastbdf and MNE read EEG in volts. Reports window latency, full-read time and peak process memory. |
+| `mne_bench` | C++ fastbdf and MNE read the same generated EDF+ and BDF+ files and verify every sample in volts. |
+
+To run one comparison, append a CTest filter, for example `pixi run --locked -e mne benchmark -R '^native_edflib$'`. Each run writes a combined log to `build/mne-bench/results/benchmark.log`. The two Python library runs and Google Benchmark also save their raw JSON in that directory. Running a comparison again replaces its local output. Published measurements used by the README are linked in the [benchmark report](docs/benchmark-2026-12-08.md).
+
+For profiling a particular implementation change, the [reader workloads](docs/reader-performance.md) cover scrolling and concurrent reads, and the [writer workloads](docs/writer-performance.md) cover batching and finalization.
+
 ## Pull requests
 
 Run the pinned formatting and file checks with `pre-commit run --all-files`. The [project style notes](AGENTS.md) describe the include order. In your PR, describe the behavior you changed and the tests you ran. For performance changes, include the workload, input and measurement conditions so others can repeat the comparison.

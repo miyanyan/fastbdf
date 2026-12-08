@@ -1,5 +1,7 @@
 # Python 读取基准
 
+2026-12-08 的[复测报告](benchmark-2026-12-08.md#native-and-mne)给出了当前版本与 MNE 的配对耗时，并链接到含峰值内存的完整记录。
+
 对照入口为已安装的 fastbdf nanobind 扩展和 MNE 的 `read_raw_bdf(preload=False)` / `Raw.get_data()`。两端返回同一通道顺序、形状和单位的 C 连续 float64 矩阵。fastbdf 在计时段内分配数组、批量读取并把每通道的文件单位换算为伏特。比较计入各自的 Python 接口、文件打开和头部解析成本。这个实验测量两个独立 Python 读者；将扩展接入 MNE Raw 后需要重新测量。
 
 ## 输入与复现
