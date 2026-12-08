@@ -31,7 +31,7 @@ config-settings = { "cmake.define.XCLANG_VERSION" = "23.1.5.2", "cmake.version" 
 
 [tool.cibuildwheel.windows]
 test-requires = ["pefile"]
-environment = { CMAKE_GENERATOR = "Ninja", CMAKE_ARGS = '"-DXCLANG_TARGET=x86_64-pc-windows-msvc -DXCLANG_STDLIB=platform"' }
+environment = { CMAKE_GENERATOR = "Ninja", CMAKE_ARGS = "-DXCLANG_TARGET=x86_64-pc-windows-msvc -DXCLANG_STDLIB=platform" }
 
 [tool.cibuildwheel.linux]
 manylinux-x86_64-image = "manylinux_2_28"
