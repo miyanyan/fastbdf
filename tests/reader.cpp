@@ -1,8 +1,10 @@
 #include <array>
+#include <barrier>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <span>
 #include <tuple>
@@ -142,11 +144,18 @@ TEST_F(ReaderTest, ReadsFloatWindowsAndCursorAcrossGap)
     EXPECT_EQ(out, (std::array<float, 4>{1, -1, 1, 42}));
 }
 
-TEST_F(ReaderTest, ReadsLazyUtf8Annotation)
+TEST_F(ReaderTest, ReadsLazyUtf8AnnotationConcurrently)
 {
     fixture(path);
     Reader r(path);
+    std::barrier start(2);
+    auto other_onset = std::async(std::launch::async, [&] {
+        start.arrive_and_wait();
+        return r.annotations().at(0).onset;
+    });
+    start.arrive_and_wait();
     const auto& a = r.annotations();
+    EXPECT_EQ(other_onset.get(), 500ms);
     ASSERT_EQ(a.size(), 1) << "lazy UTF8 annotations";
     EXPECT_EQ(a[0].onset, 500ms) << "lazy UTF8 annotations";
     EXPECT_EQ(a[0].duration, 250ms) << "lazy UTF8 annotations";
@@ -443,6 +452,11 @@ TEST_F(ReaderTest, RejectsMalformedLazyAndEagerAnnotations)
     Reader lazy(path);
     EXPECT_ERROR_CODE(lazy.annotations(), Errc::invalid_file);
     EXPECT_ERROR_CODE((Reader{path, AnnotationMode::all}), Errc::invalid_file);
+
+    patch(path, 1024 + 70 + 6, "+");
+    const auto& annotations = lazy.annotations();
+    ASSERT_EQ(annotations.size(), 1);
+    EXPECT_EQ(annotations.front().onset, 500ms);
 }
 
 TEST_F(ReaderTest, PreservesRawAnnotationBytes)
