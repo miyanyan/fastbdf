@@ -1,5 +1,6 @@
 {
   "version": 6,
+  "include": [".cppkits/presets.json"],
   "configurePresets": [
     {
       "name": "dev",
@@ -12,6 +13,11 @@
         "FASTBDF_BENCHMARKS": "ON"
       }
     },
+    {"name": "xclang", "inherits": ["cppkits-xclang", "dev"],
+     "toolchainFile": "${sourceDir}/.cppkits/cmake/vcpkg.cmake",
+     "cacheVariables": {"CMAKE_BUILD_TYPE": "Release"}},
+    {"name": "xclang-linux", "inherits": "cppkits-xclang-linux",
+     "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "FASTBDF_TESTS": "ON"}},
     {"name": "mne", "binaryDir": "${sourceDir}/build/mne",
      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "FASTBDF_MNE": "ON",
                         "Python3_ROOT_DIR": "$env{CONDA_PREFIX}"}},
@@ -20,6 +26,8 @@
      "cacheVariables": {"FASTBDF_BENCHMARKS": "ON", "FASTBDF_BENCHMARK_DATA": "$env{FASTBDF_BENCHMARK_DATA}"}}
   ],
   "buildPresets": [{"name": "dev", "configurePreset": "dev", "configuration": "Release"},
+                   {"name": "xclang", "configurePreset": "xclang"},
+                   {"name": "xclang-linux", "configurePreset": "xclang-linux"},
                    {"name": "mne", "configurePreset": "mne", "configuration": "Release"},
                    {"name": "mne-bench", "configurePreset": "mne-bench", "configuration": "Release",
                     "targets": ["fastbdf_bench", "fastbdf_mne_bench"]}],
@@ -36,6 +44,7 @@
      "output": {"verbosity": "verbose", "outputLogFile": "${sourceDir}/build/mne-bench/results/benchmark.log"}},
     {"name": "dev", "configurePreset": "dev", "configuration": "Release",
      "filter": {"exclude": {"label": "benchmark"}}, "output": {"outputOnFailure": true}},
+    {"name": "xclang", "inherits": "dev", "configurePreset": "xclang"},
     {"name": "bench", "configurePreset": "dev", "configuration": "Release",
      "filter": {"include": {"label": "benchmark"}}, "output": {"verbosity": "verbose"}}
   ]

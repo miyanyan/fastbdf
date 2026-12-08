@@ -29,41 +29,30 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Read vcpkg baseline and prepare binary cache
+      - name: Prepare vcpkg binary cache
         id: vcpkg
         shell: pwsh
         run: |
-          $baseline = (Get-Content -Raw vcpkg.json | ConvertFrom-Json).'builtin-baseline'
-          "baseline=$baseline" >> $env:GITHUB_OUTPUT
           "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
           $cache = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'vcpkg-archives')
           "VCPKG_DEFAULT_BINARY_CACHE=$($cache.FullName)" >> $env:GITHUB_ENV
-      - name: Check out the vcpkg manifest baseline
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: microsoft/vcpkg
-          ref: ${{ steps.vcpkg.outputs.baseline }}
-          path: vcpkg-src
-      - name: Cache vcpkg tool and binary packages
+      - name: Cache vcpkg binary packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-            vcpkg-src/vcpkg${{ runner.os == 'Windows' && '.exe' || '' }}
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ steps.vcpkg.outputs.image }}-${{ hashFiles('vcpkg.json', 'CMakePresets.json', 'CMakeLists.txt') }}
-      - name: Bootstrap vcpkg
-        shell: pwsh
-        run: |
-          $root = (Resolve-Path vcpkg-src).Path
-          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
-          $tool = if ($IsWindows) { 'vcpkg.exe' } else { 'vcpkg' }
-          if (Test-Path (Join-Path $root $tool)) { exit 0 }
-          if ($IsWindows) { & "$root/bootstrap-vcpkg.bat" -disableMetrics }
-          else { & "$root/bootstrap-vcpkg.sh" -disableMetrics }
-          exit $LASTEXITCODE
-      - run: cmake --preset dev
-      - run: cmake --build --preset dev --parallel 2
-      - run: ctest --preset dev
+      - uses: prefix-dev/setup-pixi@82d477f15f3a381dbcc8adc1206ce643fe110fb7 # v0.9.3
+        with:
+          pixi-version: v0.76.2
+          manifest-path: pyproject.toml
+          environments: default
+          locked: true
+      - run: |
+          pixi run --locked init
+          pixi run --locked test
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: '2'
+          VCPKG_ROOT: ''
       - name: Build and run a downstream CMake project
         shell: bash
         env:

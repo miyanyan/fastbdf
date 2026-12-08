@@ -25,11 +25,20 @@ wheel.py-api = "cp312"
 channels = ["conda-forge"]
 platforms = ["win-64", "linux-64", "osx-arm64"]
 
+[tool.pixi.feature.cpp.target.win-64.activation]
+scripts = [".cppkits/tools/activate-vcpkg.bat"]
+
+[tool.pixi.feature.cpp.target.unix.activation]
+scripts = [".cppkits/tools/activate-vcpkg.sh"]
+
 [tool.pixi.feature.cpp.dependencies]
-cmake = ">=3.25,<5"
+python = "3.12.*"
+git = ">=2.47,<3"
+cmake = ">=3.31,<5"
 ninja = ">=1.11,<2"
 
 [tool.pixi.feature.cpp.tasks]
+init = "python .cppkits/tools/dev.py prepare"
 configure = "cmake --preset dev"
 build = { cmd = "cmake --build --preset dev", depends-on = ["configure"] }
 test = { cmd = "ctest --preset dev", depends-on = ["build"] }
@@ -58,7 +67,16 @@ configure-mne-bench = "cmake --preset mne-bench"
 build-mne-bench = { cmd = "cmake --build --preset mne-bench", depends-on = ["configure-mne-bench"] }
 bench-mne = { cmd = "ctest --preset mne-bench", depends-on = ["build-mne-bench"] }
 
+[tool.pixi.feature.native.target.win-64.activation]
+scripts = [".cppkits/tools/activate-msvc.bat"]
+
+[tool.pixi.feature.xclang]
+platforms = ["win-64"]
+channels = ["https://conda.clice.io"]
+dependencies = { xclang = "==23.1.5.2" }
+
 [tool.pixi.environments]
 # Keep the C++ environment independent of the Python package runtime.
-default = { features = ["cpp"], no-default-feature = true }
-mne = { features = ["cpp", "mne"], no-default-feature = true }
+default = { features = ["cpp", "native"], no-default-feature = true }
+mne = { features = ["cpp", "native", "mne"], no-default-feature = true }
+xclang = { features = ["cpp", "xclang"], no-default-feature = true }

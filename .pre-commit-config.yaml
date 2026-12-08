@@ -20,7 +20,9 @@ repos:
     rev: v0.17.6
     hooks:
       - id: ruff-check
+        exclude: ^\.cppkits/
         types_or: [python, pyi]
         args: [--fix]
       - id: ruff-format
+        exclude: ^\.cppkits/
         types_or: [python, pyi]

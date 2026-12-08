@@ -4,20 +4,43 @@ Run these commands from the repository root. Choose the suite that exercises you
 
 ## C++ and EDFlib
 
-Use a C++20 compiler and standard library with chrono formatting support. Install Pixi, bootstrap vcpkg and set `VCPKG_ROOT` to the vcpkg checkout. The `dev` preset installs GoogleTest, EDFlib and Google Benchmark from the project's vcpkg manifest.
+Use a C++20 compiler and standard library with chrono formatting support. Install Pixi and a native C++ toolchain. Run `init` once to prepare the vcpkg revision pinned in `vcpkg.json`, or set `VCPKG_ROOT` to use an existing checkout. The `dev` preset installs GoogleTest, EDFlib and Google Benchmark from the project's vcpkg manifest.
 
 ```sh
+pixi run --locked init
 pixi run --locked test
 ```
 
 For a shorter edit-and-test cycle after the first build, rebuild and filter CTest by test name. This example exercises the writer's annotation channel positions.
 
 ```sh
-cmake --build --preset dev --target fastbdf_tests
-ctest --preset dev -R AnnotationPositions
+pixi run --locked cmake --build --preset dev --target fastbdf_tests
+pixi run --locked ctest --preset dev -R AnnotationPositions
 ```
 
 To compare a local EDF or BDF recording sample by sample with EDFlib, set `FASTBDF_INTEROP_FILE` to its absolute path and run `ctest --preset dev -R InteropExternal`.
+
+On Windows, the xclang environment builds both targets. Choose the target
+with CMake. To run the Windows Release tests:
+
+```sh
+pixi run --locked -e xclang init
+pixi run --locked -e xclang cmake --preset xclang
+pixi run --locked -e xclang cmake --build --preset xclang
+pixi run --locked -e xclang ctest --preset xclang
+```
+
+To cross-compile the core tests for x86-64 Linux using xclang's bundled sysroot:
+
+```sh
+pixi run --locked -e xclang cmake --preset xclang-linux
+pixi run --locked -e xclang cmake --build --preset xclang-linux
+```
+
+Copy `build/xclang-linux/tests/fastbdf_tests` to an x86-64 glibc Linux
+machine and run `chmod +x fastbdf_tests && ./fastbdf_tests`.
+GoogleTest and the C++ runtime are linked into this executable.
+The native presets also build the EDFlib comparisons and benchmarks.
 
 ## Python and NumPy
 
