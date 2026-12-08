@@ -1,0 +1,61 @@
+"""Exercise the installed wheel and inspect the native extension's runtime dependencies."""
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import fastbdf
+import numpy as np
+
+
+def check_runtime():
+    extension = fastbdf.__file__
+    if sys.platform == "win32":
+        import pefile
+
+        with pefile.PE(extension) as image:
+            libraries = {
+                entry.dll.decode().lower() for entry in image.DIRECTORY_ENTRY_IMPORT
+            }
+        unexpected = {
+            lib
+            for lib in libraries
+            if lib
+            not in {
+                "kernel32.dll",
+                "python3.dll",
+                f"python3{sys.version_info.minor}.dll",
+            }
+            and not lib.startswith("api-ms-win-crt-")
+        }
+        assert not unexpected, unexpected
+    elif sys.platform == "linux":
+        linked = subprocess.check_output(["readelf", "-d", extension], text=True)
+        assert all(
+            name not in linked for name in ("libstdc++", "libc++", "libgcc_s")
+        ), linked
+    elif sys.platform == "darwin":
+        linked = subprocess.check_output(["otool", "-L", extension], text=True)
+        assert "libc++" not in linked, linked
+
+
+def check_recording(path):
+    start = 1_704_067_199_999_999_999
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal.bdf_status(4)], format=fastbdf.Format.bdf_plus, start=start
+    )
+    samples = np.array([0, 1, 65535, -(1 << 23)], dtype=np.int32)
+    with fastbdf.Writer(path, info) as writer:
+        writer.write_signals([samples])
+        writer.add_event(0.5, "trigger")
+    with fastbdf.Reader(path) as reader:
+        np.testing.assert_array_equal(reader.read_digital("Status"), samples)
+        assert reader.header.start_ns == start
+        assert reader.events == [(0.5, None, "trigger")]
+
+
+if __name__ == "__main__":
+    check_runtime()
+    with tempfile.TemporaryDirectory() as directory:
+        check_recording(Path(directory) / "status.bdf")
