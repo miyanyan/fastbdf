@@ -7,6 +7,11 @@ endif()
 find_package(nanobind CONFIG REQUIRED)
 add_subdirectory(.. fastbdf-core EXCLUDE_FROM_ALL)
 nanobind_add_module(fastbdf_python STABLE_ABI bindings.cpp writer.cpp)
+# nanobind 3.1 uses stderr in its public headers. Limited-API Python.h
+# and libc++ do not transitively include stdio.h.
+if(UNIX AND TARGET nanobind-static-abi3 AND nanobind_VERSION VERSION_EQUAL "3.1.0")
+    target_compile_options(nanobind-static-abi3 PUBLIC "SHELL:-include Python.h -include stdio.h")
+endif()
 target_link_libraries(fastbdf_python PRIVATE fastbdf::fastbdf)
 set_target_properties(fastbdf_python PROPERTIES OUTPUT_NAME fastbdf)
 install(TARGETS fastbdf_python LIBRARY DESTINATION . RUNTIME DESTINATION .)
