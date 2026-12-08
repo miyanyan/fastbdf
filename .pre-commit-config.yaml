@@ -1,0 +1,8 @@
+repos:
+  - repo: local
+    hooks:
+      - id: cpp-format
+        name: C++ format (clice)
+        language: system
+        entry: pixi run clice format --workspace . --configuration format
+        files: '^(src|include|tests)/.*\.(cpp|cc|cxx|h|hpp|hh|hxx)$'

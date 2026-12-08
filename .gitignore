@@ -1,0 +1,7 @@
+.pixi/
+.tools/
+build/
+dist/
+__pycache__/
+.clice/
+CMakeUserPresets.json

@@ -1,0 +1,42 @@
+default_configuration = "active"
+
+[[rules]]
+configuration = "active"
+compile_commands = ["build/${env:CPPKITS_PROFILE}"]
+
+[[rules]]
+patterns = [".tools/**", ".pixi/**", "build/**"]
+lint = false
+format = false
+background_index = false
+
+[[rules]]
+configuration = "dev"
+compile_commands = ["build/dev"]
+
+[[rules]]
+configuration = "msvc"
+compile_commands = ["build/msvc"]
+
+[[rules]]
+configuration = "xclang"
+compile_commands = ["build/xclang"]
+
+[[rules]]
+configuration = "msvc-dll"
+compile_commands = ["build/msvc-dll"]
+
+[[rules]]
+configuration = "xclang-dll"
+compile_commands = ["build/xclang-dll"]
+
+[[rules]]
+configuration = "xclang-linux"
+compile_commands = ["build/xclang-linux"]
+
+[[rules]]
+configuration = "native"
+compile_commands = ["build/native"]
+
+[[rules]]
+configuration = "format"

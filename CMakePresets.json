@@ -1,0 +1,15 @@
+{
+  "version": 6,
+  "include": [
+    ".cppkits/default-presets.json"
+  ],
+  "configurePresets": [
+    { "name": "dev", "inherits": "cppkits-base" }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" }
+  ],
+  "testPresets": [
+    { "name": "dev", "configurePreset": "dev", "inherits": "cppkits-test" }
+  ]
+}

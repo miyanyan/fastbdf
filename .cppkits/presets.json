@@ -1,0 +1,85 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "cppkits-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/.cppkits/cmake/vcpkg.cmake"
+      }
+    },
+    {
+      "name": "cppkits-native",
+      "inherits": "cppkits-base",
+      "condition": {
+        "type": "notEquals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "hidden": true
+    },
+    {
+      "name": "cppkits-msvc",
+      "inherits": "cppkits-base",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "hidden": true
+    },
+    {
+      "name": "cppkits-xclang",
+      "inherits": "cppkits-base",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-xclang",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/.cppkits/cmake/triplets",
+        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.cppkits/cmake/toolchains/xclang-windows.cmake",
+        "XCLANG_TARGET": "x86_64-w64-mingw32",
+        "VCPKG_HOST_TRIPLET": "x64-windows-xclang"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "hidden": true
+    },
+    {
+      "name": "cppkits-msvc-dll",
+      "inherits": "cppkits-msvc",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
+      },
+      "hidden": true
+    },
+    {
+      "name": "cppkits-xclang-dll",
+      "inherits": "cppkits-xclang",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-xclang-dynamic"
+      },
+      "hidden": true
+    },
+    {
+      "name": "cppkits-xclang-linux",
+      "inherits": "cppkits-xclang",
+      "cacheVariables": {
+        "CMAKE_BUILD_RPATH_USE_ORIGIN": "ON",
+        "VCPKG_TARGET_TRIPLET": "x64-linux-xclang-dynamic",
+        "XCLANG_TARGET": "x86_64-unknown-linux-gnu",
+        "CMAKE_CROSSCOMPILING_EMULATOR": "",
+        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.cppkits/cmake/toolchains/xclang-linux.cmake"
+      },
+      "hidden": true
+    }
+  ],
+  "testPresets": [
+    { "name": "cppkits-test", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error" } }
+  ]
+}

@@ -1,0 +1,53 @@
+[workspace]
+name = "modern-cpp-starter"
+version = "0.1.0"
+channels = ["conda-forge", "https://conda.clice.io", "https://prefix.dev/miyanyan/miyanyan"]
+platforms = ["win-64", "linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
+
+[dependencies]
+clice = { version = "==1.0.0", channel = "https://prefix.dev/miyanyan/miyanyan" }
+python = "3.13.*"
+cmake = ">=3.31,<5"
+ninja = ">=1.12,<2"
+git = ">=2.47,<3"
+pre-commit = ">=4,<5"
+
+# Project tasks. CMake presets define targets, build directories and test selection.
+[tasks]
+init = "python .cppkits/tools/init_project.py"
+setup = { cmd = "python .cppkits/tools/dev.py hooks", depends-on = ["configure"] }
+config = "python .cppkits/tools/dev.py configure"
+configure = "python .cppkits/tools/dev.py configure"
+build = { cmd = 'cmake --build --preset "$(python .cppkits/tools/dev.py preset)"', depends-on = ["configure"] }
+test = { cmd = 'ctest --preset "$(python .cppkits/tools/dev.py preset)"', depends-on = ["build"] }
+fmt = "python .cppkits/tools/format.py"
+_cppkits-format-check = "python .cppkits/tools/format.py --check"
+lint = { cmd = 'CPPKITS_PROFILE="$(python .cppkits/tools/dev.py preset)" clice lint --workspace . --configuration active', depends-on = ["configure"] }
+check = { depends-on = ["_cppkits-format-check", "lint"] }
+doctor = "python .cppkits/tools/dev.py doctor"
+
+# Initial preset in each environment, until the user runs the config task.
+[activation.env]
+CPPKITS_PROFILE = "dev"
+
+[feature.native.target.win-64.activation]
+scripts = [".cppkits/tools/activate-msvc.bat"]
+
+[feature.xclang]
+platforms = ["win-64"]
+
+[feature.xclang.activation.env]
+CPPKITS_PROFILE = "xclang"
+CPPKITS_XCLANG_TOOLCHAIN = "%CONDA_PREFIX%/opt/xclang/lib/cmake/xclang/toolchain.cmake"
+
+[feature.xclang.dependencies]
+xclang = "==23.1.5.2"
+
+[feature.xclang-linux.activation.env]
+CPPKITS_PROFILE = "xclang-linux"
+CPPKITS_LINUX_RUNTIME = "%PIXI_PROJECT_ROOT%/.tools/linux-runtime"
+
+[environments]
+default = { features = ["native"], solve-group = "default" }
+xclang = { features = ["xclang"], solve-group = "default" }
+xclang-linux = { features = ["xclang-linux", "xclang"], solve-group = "default" }
