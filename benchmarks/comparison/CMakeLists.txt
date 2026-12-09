@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.25)
+project(fastbdf_comparison LANGUAGES C)
+find_path(EDFLIB_INCLUDE edflib.h REQUIRED)
+find_library(EDFLIB_LIBRARY NAMES EDFlib edf REQUIRED)
+find_path(BIOSIG_INCLUDE biosig.h REQUIRED)
+find_library(BIOSIG_LIBRARY biosig REQUIRED)
+add_library(comparison_peers SHARED peers.c)
+target_include_directories(comparison_peers PRIVATE "${EDFLIB_INCLUDE}" "${BIOSIG_INCLUDE}")
+target_link_libraries(comparison_peers PRIVATE "${EDFLIB_LIBRARY}" "${BIOSIG_LIBRARY}")
+set_target_properties(comparison_peers PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
+include(CTest)
+if(BUILD_TESTING)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME waveform_comparison COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/run.py"
+        --peers $<TARGET_FILE:comparison_peers> --json "${CMAKE_CURRENT_BINARY_DIR}/comparison.json")
+    set_tests_properties(waveform_comparison PROPERTIES LABELS "benchmark;comparison")
+endif()

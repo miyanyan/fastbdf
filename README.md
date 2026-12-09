@@ -1,40 +1,28 @@
+<img src="docs/assets/fastbdf.svg" width="72" height="72" alt="fastbdf">
+
 # fastbdf
 
-**English** · [简体中文](README.zh-CN.md)
+**EDF and BDF recording I/O for C++20 and NumPy.** Read a time window from a multirate recording, stream new records to disk, and keep the original sample codes, calibration and event timing.
 
-[![Interoperability tests](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml/badge.svg?branch=main)](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml) · [Apache-2.0](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/fastbdf?label=PyPI)](https://pypi.org/project/fastbdf/)
+[![Python versions](https://img.shields.io/badge/Python-3.10%2B-315a70)](https://pypi.org/project/fastbdf/#files)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-315a70)](docs/cpp-usage.md)
+[![Interop CI](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml/badge.svg?branch=main)](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml)
+[![Wheels](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml/badge.svg?event=push)](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-315a70)](LICENSE)
 
-Read and write EDF and BDF physiological recordings from C++20 or Python. A single time-window request can return EEG at 256 Hz and temperature at 1 Hz, each on its own sample grid and in its original unit. The C++ library is header-only. The Python bindings return NumPy arrays.
+**English** · [简体中文](README.zh-CN.md) · [Python guide](docs/python-usage.md) · [C++ guide (中文)](docs/cpp-usage.md) · [Benchmarks](#benchmarks) · [Release notes](CHANGELOG.md)
 
-## Performance
-
-On Windows 11 with a Ryzen 7 9700X and a warm file cache, the default reader beat both edfio and pyEDFlib in **22 of 24** file/workload pairs in the first run and **21 of 24** in the repeat. With `mapped=True`, it led in **all 24** in both runs. The table shows the first run. Open/close, first-window and full reads use nine-run medians. Random reads use P95 over 240 requests on an open reader. Lower is better.
-
-| Python workload | fastbdf (default) | fastbdf (`mapped=True`) | edfio | pyEDFlib |
-| --- | ---: | ---: | ---: | ---: |
-| Synthetic BDF+C · open and close (ms) | 0.271 | **0.169** | 5.245 | 0.745 |
-| Synthetic BDF · random 64 samples, P95 (µs) | 12.31 | **2.51** | 6.70 | 17.10 |
-| Synthetic BDF+C · random 64 samples, P95 (µs) | 12.30 | **1.90** | 6.90 | 16.60 |
-| Sleep-EDF · random 64 samples, P95 (µs) | 17.50 | **5.00** | 19.41 | 31.91 |
-| Sleep-EDF · all 7 channels, full (ms) | **33.74** | 43.24 | 63.28 | 863.88 |
-| BioSemi · all 65 channels, first 10 s (ms) | **1.43** | 1.84 | 134.14 | 31.76 |
-| BioSemi · all 65 channels, full (ms) | **25.01** | 37.24 | 175.21 | 1,017.72 |
-
-| Other workloads | Compared with | fastbdf default (ms) | Peer (ms) |
-| --- | --- | ---: | ---: |
-| C++ · 16-channel BDF+ digital window | EDFlib 1.27 | **16.36** | 732.94 |
-| C++ · write and finalize BDF+ waveforms | EDFlib 1.27 | **27.49** | 80.38 |
-| C++ · 16-channel BDF+ physical window, in volts | MNE-Python 1.13.2 | **9.09** | 26.35 |
-| Python · all 64 BioSemi EEG channels, in volts | MNE-Python 1.13.2 | **30.17** | 91.11 |
-
-Run the comparison suite with `pixi run --locked -e mne benchmark`. [Benchmark setup and datasets](CONTRIBUTING.md#benchmarks) · [Full results and raw measurements](docs/benchmark-2026-12-08.md)
+- **Read on each channel’s sample grid.** A one-second window can return 256 EEG samples and one temperature sample in their original units. Select channels by label or index.
+- **Choose where samples go.** Read into NumPy arrays or reusable C++ buffers. Use positional I/O for individual windows or memory-map a finished file for repeated reads.
+- **Keep events with the recording.** Store UTF-8 labels and optional durations in EDF+/BDF+ annotations, or use a BioSemi Status channel for sample-aligned trigger codes.
 
 ## Installation
 
-**Python 3.10+** · Build from the checkout with a C++20 compiler.
+**Python 3.10+** · PyPI provides wheels for Windows x64, Linux x86-64 and AArch64, and macOS 13+ on Intel and Apple Silicon.
 
 ```sh
-python -m pip install .
+python -m pip install fastbdf
 ```
 
 **C++20** · Add `include/` to your include path, or put fastbdf under `external/fastbdf` and link its CMake target. The standard library must support C++20 chrono formatting. CMake integration requires version 3.25 or later.
@@ -134,6 +122,31 @@ C++ window reads require an output buffer. Use `read_physical_into` with `float`
 When every selected channel has the same number of samples, pass `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)` directly to `read_physical_into`. Use `column_major` for sample-interleaved storage or `strided(buffer, channels, samples, channel_stride, sample_stride)` for a padded matrix or subview. Both strides are in elements. For unequal sample counts, keep one output row per channel.
 
 In C++, the third constructor argument defaults to `fastbdf::FileAccess::positional`. To map a finished recording, use `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`. Call `finish()` on a writer to finalize the record count and events.
+
+## Benchmarks
+
+On the same 16-channel, 256 Hz recording, how much time does each library spend opening the file, returning samples, or writing a new file? These measurements use fastbdf 0.0.1 on a Ryzen 7 9700X running Ubuntu 24.04 under WSL2, with a warm file cache. Each file contains 120 seconds of data. Times are **milliseconds** except the single-request P95 in **microseconds**. Other rows show medians over seven runs.
+
+| Format | Workload | fastbdf | edfio | pyEDFlib | MNE | EDFlib | BioSig |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| EDF | Open + close | 0.016 | 0.148 | 0.023 | 0.818 | 0.040 | 0.141 |
+| EDF | First 10 s | 0.145 | 0.588 | 1.207 | 1.724 | 1.260 | 0.464 |
+| EDF | Full recording | 0.251 | 1.420 | 11.746 | 3.562 | 9.384 | 1.042 |
+| EDF | Random 64 samples, P95 (µs) | 2.31 | 12.42 | 6.34 | — | 5.43 | 4.56 |
+| EDF | Random session | 0.127 | 0.764 | 0.390 | — | 0.338 | 1.280 |
+| EDF | Plus annotations | 0.143 | 0.690 | 0.352 | 3.055 | 0.275 | 0.344 |
+| EDF | Write + finalize | 1.594 | 0.979 | 5.189 | 5.487 | 1.339 | 1.115 |
+| BDF | Open + close | 0.029 | 7.493 | 0.062 | 1.176 | 0.060 | 0.156 |
+| BDF | First 10 s | 0.065 | 8.167 | 1.224 | 1.448 | 1.187 | 0.285 |
+| BDF | Full recording | 0.540 | 9.590 | 13.541 | 3.538 | 13.407 | 1.278 |
+| BDF | Random 64 samples, P95 (µs) | 3.66 | 8.10 | 10.90 | — | 7.67 | 9.86 |
+| BDF | Random session | 0.182 | 8.725 | 0.534 | — | 0.471 | 3.174 |
+| BDF | Plus annotations | 0.140 | 8.384 | 0.510 | 4.348 | 0.291 | 0.345 |
+| BDF | Write + finalize | 1.970 | 2.576 | 5.664 | — | 1.831 | 1.385 |
+
+The Plus rows read 120 annotations, including their onsets and durations. The random session includes open, 64 requests and close. BioSig decodes the fixture on the first digital request. edfio loads BDF samples on open. MNE returns calibrated samples and supports EDF export through edfio. A dash marks the corresponding unsupported operations. The write rows include waveform encoding and file finalization. Every supported waveform result is checked sample by sample.
+
+[Run the benchmark and inspect its methodology](benchmarks/comparison/README.md) · [Raw observations and versions](docs/results/2026-12-09/comparison.json) · [Mixed-rate, public-recording and native C++ benchmarks](docs/benchmark-2026-12-08.md)
 
 ## Format support
 

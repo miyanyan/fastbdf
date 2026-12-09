@@ -75,8 +75,11 @@ pip = ">=26.2.2,<27"
 pyedflib = ">=0.1.40,<0.2"
 
 [tool.pixi.feature.mne.tasks]
+configure-comparison = { cmd = "cmake -S benchmarks/comparison -B build/comparison -DCMAKE_BUILD_TYPE=Release" }
+build-comparison = { cmd = "cmake --build build/comparison --config Release", depends-on = ["configure-comparison"] }
+bench-comparison = { cmd = "ctest --test-dir build/comparison -C Release --output-on-failure", depends-on = ["install-binding", "build-comparison"], description = "Benchmark the checkout against all five EDF/BDF libraries in the README" }
 install-binding = "python -m pip install --no-build-isolation --no-deps ."
-benchmark = { cmd = "ctest --preset benchmark", depends-on = ["install-binding", "build-mne-bench"], description = "Run the README library comparisons and collect their measurements" }
+benchmark = { cmd = "ctest --preset benchmark", depends-on = ["install-binding", "build-mne-bench"], description = "Run the larger-file and native C++ comparison suites" }
 test-binding = { cmd = "ctest --preset python-binding", depends-on = ["install-binding", "build-mne"] }
 bench-binding = { cmd = "python benchmarks/python_bench.py", depends-on = ["install-binding"] }
 bench-libraries = { cmd = "python benchmarks/library_reads.py", depends-on = ["install-binding"] }

@@ -83,13 +83,15 @@ PRs and manual workflow runs produce downloadable artifacts only.
 
 ## Benchmarks
 
-Run the comparisons shown in the README from the repository root with the C++ prerequisites above. Pixi builds the Python binding and Release executables. CTest runs one benchmark process at a time.
+The [six-library waveform benchmark](benchmarks/comparison/README.md) generates the English and Chinese README tables. With the EDFlib and BioSig development libraries installed, `pixi run --locked -e mne bench-comparison` builds the adapters, benchmarks the checkout and checks each supported result. The benchmark guide also shows how to reproduce the published wheel measurements.
+
+The larger-file and native C++ suites can also be run from the repository root with the C++ prerequisites above. Pixi builds the Python binding and Release executables. CTest runs one benchmark process at a time.
 
 ```sh
 pixi run --locked -e mne benchmark
 ```
 
-The Python library comparison uses four generated EDF/BDF files by default (16 file/workload pairs). To reproduce all 24 pairs in the README, place the two public files below in one directory and set `FASTBDF_BENCHMARK_DATA` to its absolute path before running the same command.
+The Python library comparison uses four generated EDF/BDF files by default (16 file/workload pairs). To reproduce all 24 pairs in the larger-file report, place the two public files below in one directory and set `FASTBDF_BENCHMARK_DATA` to its absolute path before running the same command.
 
 | Filename in that directory | Input |
 | --- | --- |
@@ -105,7 +107,7 @@ For files in `build/public-fixtures/`, use `$env:FASTBDF_BENCHMARK_DATA = (Resol
 | `python_mne` | Python fastbdf and MNE read EEG in volts. Reports window latency, full-read time and peak process memory. |
 | `mne_bench` | C++ fastbdf and MNE read the same generated EDF+ and BDF+ files and verify every sample in volts. |
 
-To run one comparison, append a CTest filter, for example `pixi run --locked -e mne benchmark -R '^native_edflib$'`. Each run writes a combined log to `build/mne-bench/results/benchmark.log`. The two Python library runs and Google Benchmark also save their raw JSON in that directory. Running a comparison again replaces its local output. Published measurements used by the README are linked in the [benchmark report](docs/benchmark-2026-12-08.md).
+To run one comparison, append a CTest filter, for example `pixi run --locked -e mne benchmark -R '^native_edflib$'`. Each run writes a combined log to `build/mne-bench/results/benchmark.log`. The two Python library runs and Google Benchmark also save their raw JSON in that directory. Running a comparison again replaces its local output. Published measurements from these suites are linked in the [benchmark report](docs/benchmark-2026-12-08.md).
 
 For profiling a particular implementation change, the [reader workloads](docs/reader-performance.md) cover scrolling and concurrent reads, and the [writer workloads](docs/writer-performance.md) cover batching and finalization.
 

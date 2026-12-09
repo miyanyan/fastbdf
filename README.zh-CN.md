@@ -1,40 +1,28 @@
+<img src="docs/assets/fastbdf.svg" width="72" height="72" alt="fastbdf">
+
 # fastbdf
 
-[English](README.md) · **简体中文**
+**面向 C++20 和 NumPy 的 EDF/BDF 生理信号读写库。** 按时间窗读取混合采样率的记录，按记录块写入新文件，并保留原始数字码、标定信息和事件时间。
 
-[![Interoperability tests](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml/badge.svg?branch=main)](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml) · [Apache-2.0 许可证](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/fastbdf?label=PyPI)](https://pypi.org/project/fastbdf/)
+[![Python versions](https://img.shields.io/badge/Python-3.10%2B-315a70)](https://pypi.org/project/fastbdf/#files)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-315a70)](docs/cpp-usage.md)
+[![Interop CI](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml/badge.svg?branch=main)](https://github.com/miyanyan/fastbdf/actions/workflows/interop.yml)
+[![Wheels](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml/badge.svg?event=push)](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-315a70)](LICENSE)
 
-用 C++20 或 Python 读写 EDF、BDF 生理信号文件。一次按时间窗读取，就能同时取得 256 Hz 的脑电和 1 Hz 的温度，各通道保留原始采样点和物理单位。C++ 库只需头文件，Python 接口返回 NumPy 数组。
+[English](README.md) · **简体中文** · [Python 指南](docs/python-usage.zh-CN.md) · [C++ 指南](docs/cpp-usage.md) · [基准测试](#基准测试) · [更新日志](CHANGELOG.md)
 
-## 性能对比
-
-在 Windows 11、Ryzen 7 9700X 的热缓存测试中，共比较了 24 组文件和工作负载。默认读取在首轮有 **22 组**快于 edfio 和 pyEDFlib，第二轮为 **21 组**。显式传入 `mapped=True` 时，两轮均在 **全部 24 组**中领先。下表为第一轮结果。打开关闭、前 10 秒和全量读取取 9 次中位数，随机短读取 240 次请求的 P95。耗时越低越好。
-
-| Python 工作负载 | fastbdf（默认） | fastbdf（`mapped=True`） | edfio | pyEDFlib |
-| --- | ---: | ---: | ---: | ---: |
-| 合成 BDF+C · 打开并关闭（ms） | 0.271 | **0.169** | 5.245 | 0.745 |
-| 合成 BDF · 随机 64 点 P95（µs） | 12.31 | **2.51** | 6.70 | 17.10 |
-| 合成 BDF+C · 随机 64 点 P95（µs） | 12.30 | **1.90** | 6.90 | 16.60 |
-| Sleep-EDF · 随机 64 点 P95（µs） | 17.50 | **5.00** | 19.41 | 31.91 |
-| Sleep-EDF · 全部 7 通道全量（ms） | **33.74** | 43.24 | 63.28 | 863.88 |
-| BioSemi · 全部 65 通道前 10 秒（ms） | **1.43** | 1.84 | 134.14 | 31.76 |
-| BioSemi · 全部 65 通道全量（ms） | **25.01** | 37.24 | 175.21 | 1,017.72 |
-
-| 其他工作负载 | 对照库 | fastbdf 默认（ms） | 对照库（ms） |
-| --- | --- | ---: | ---: |
-| C++ · 16 通道 BDF+ 全窗数字码 | EDFlib 1.27 | **16.36** | 732.94 |
-| C++ · 写入并完成 BDF+ 波形 | EDFlib 1.27 | **27.49** | 80.38 |
-| C++ · BDF+ 的 16 个通道，读取物理值并换算为伏特 | MNE-Python 1.13.2 | **9.09** | 26.35 |
-| Python · BioSemi 的 64 个 EEG 通道，换算为伏特 | MNE-Python 1.13.2 | **30.17** | 91.11 |
-
-运行 `pixi run --locked -e mne benchmark` 可执行整套跨库对比。[环境配置与数据集](CONTRIBUTING.md#benchmarks) · [完整结果与原始数据](docs/benchmark-2026-12-08.md)
+- **保留各通道的采样率。** 同一秒的时间窗可以返回 256 个脑电样本和 1 个温度样本，各自保留原始单位。支持按标签或索引选择通道。
+- **复用输出内存。** 直接读入 NumPy 数组或已有的 C++ 缓冲区。可以按文件偏移读取，也可以对已录完的文件建立内存映射，反复读取短片段。
+- **记录事件与触发码。** EDF+/BDF+ 注释可保存 UTF-8 标签和可选持续时间。BioSemi Status 通道可保存与采样点对齐的触发码。
 
 ## 安装
 
-**Python 3.10+** · 在源码目录执行以下命令，需要 C++20 编译器。
+**Python 3.10+** · PyPI 提供 Windows x64、Linux x86-64 和 AArch64，以及 macOS 13+（Intel 和 Apple Silicon）的预编译 wheel。
 
 ```sh
-python -m pip install .
+python -m pip install fastbdf
 ```
 
 **C++20** · 将 `include/` 加入头文件搜索路径，或把 fastbdf 放到 `external/fastbdf` 后链接 CMake 目标。标准库需支持 C++20 chrono 格式化，CMake 接入需要 3.25 或更高版本。
@@ -134,6 +122,31 @@ C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_i
 当各通道在窗口内的样本数相同，可向 `read_physical_into` 直接传入 `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)`。按采样点交错存储时用 `column_major`，有填充或需要写入子矩阵时用 `strided(buffer, channels, samples, channel_stride, sample_stride)`。两个步长均以元素为单位。各通道样本数不同时使用逐通道输出。
 
 在 C++ 中，第三个构造参数默认为 `fastbdf::FileAccess::positional`。要映射已录完的文件，使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。写入时调用 `finish()` 回填记录数和事件。
+
+## 基准测试
+
+在相同的 16 通道、256 Hz 记录上，分别测量打开文件、读取波形和写入新文件的耗时。以下是 fastbdf 0.0.1 在 Ryzen 7 9700X、Ubuntu 24.04（WSL2）下的热缓存结果，每个文件长 120 秒。除单次随机请求的 P95 使用**微秒**外，其余数据均为七轮测量的中位数，单位为**毫秒**。
+
+| 格式 | 场景 | fastbdf | edfio | pyEDFlib | MNE | EDFlib | BioSig |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| EDF | 打开并关闭 | 0.016 | 0.148 | 0.023 | 0.818 | 0.040 | 0.141 |
+| EDF | 前 10 秒 | 0.145 | 0.588 | 1.207 | 1.724 | 1.260 | 0.464 |
+| EDF | 全量读取 | 0.251 | 1.420 | 11.746 | 3.562 | 9.384 | 1.042 |
+| EDF | 随机 64 点 P95（µs） | 2.31 | 12.42 | 6.34 | — | 5.43 | 4.56 |
+| EDF | 完整随机读取会话 | 0.127 | 0.764 | 0.390 | — | 0.338 | 1.280 |
+| EDF | Plus 注释 | 0.143 | 0.690 | 0.352 | 3.055 | 0.275 | 0.344 |
+| EDF | 写入并关闭 | 1.594 | 0.979 | 5.189 | 5.487 | 1.339 | 1.115 |
+| BDF | 打开并关闭 | 0.029 | 7.493 | 0.062 | 1.176 | 0.060 | 0.156 |
+| BDF | 前 10 秒 | 0.065 | 8.167 | 1.224 | 1.448 | 1.187 | 0.285 |
+| BDF | 全量读取 | 0.540 | 9.590 | 13.541 | 3.538 | 13.407 | 1.278 |
+| BDF | 随机 64 点 P95（µs） | 3.66 | 8.10 | 10.90 | — | 7.67 | 9.86 |
+| BDF | 完整随机读取会话 | 0.182 | 8.725 | 0.534 | — | 0.471 | 3.174 |
+| BDF | Plus 注释 | 0.140 | 8.384 | 0.510 | 4.348 | 0.291 | 0.345 |
+| BDF | 写入并关闭 | 1.970 | 2.576 | 5.664 | — | 1.831 | 1.385 |
+
+Plus 注释场景读取 120 个事件的文本、起点和持续时间。完整随机读取会话包含打开、64 次请求和关闭。BioSig 在首次数字码请求时解码整个文件，edfio 在打开 BDF 时载入样本。MNE 提供标定后的波形，可通过 edfio 导出 EDF，表中用「—」标出其不支持的操作。写入耗时包含波形编码和文件收尾。所有参与计时的波形读写都逐样本校验。
+
+[复现步骤与计时方法](benchmarks/comparison/README.md) · [原始观测与库版本](docs/results/2026-12-09/comparison.json) · [混合采样率、公开数据集与原生 C++ 基准](docs/benchmark-2026-12-08.md)
 
 ## 格式支持
 
