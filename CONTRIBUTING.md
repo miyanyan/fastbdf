@@ -74,7 +74,7 @@ Use project `fastbdf`, owner `miyanyan`, repository `fastbdf`, workflow
 credential through GitHub OIDC.
 
 To release, push a tag named `v<project.version>` on the release commit
-(for example, `v0.1.0` for version `0.1.0` in `pyproject.toml`).
+(for example, `v0.0.1` for version `0.0.1` in `pyproject.toml`).
 CI checks the tag before starting the wheel builds. Once all builds, tests
 and the Twine check pass, the publish job uploads the checked artifact.
 PRs and manual workflow runs produce downloadable artifacts only.
