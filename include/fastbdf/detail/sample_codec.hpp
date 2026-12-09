@@ -189,7 +189,8 @@ template<class T>
 inline void validate_finite_samples(std::span<const T> samples)
 {
     if constexpr (PhysicalSample<T>) {
-        if (!std::ranges::all_of(samples, [](T x) { return (std::isfinite)(x); }))
+        // libstdc++ unrolls the iterator-based scan for random-access input.
+        if (!std::all_of(samples.begin(), samples.end(), [](T x) { return (std::isfinite)(x); }))
             throw Error("non-finite physical sample");
     }
 }

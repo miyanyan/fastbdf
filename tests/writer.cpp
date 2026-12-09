@@ -89,6 +89,38 @@ TEST_F(WriterTest, RejectsNegativeDurationAndEmptyFinish)
     EXPECT_FALSE(w.finished());
 }
 
+TEST_F(WriterTest, RejectsNonFiniteBatchBeforeWritingAnyOfItsRecords)
+{
+    info.format = Format::edf;
+    auto writer = Writer::create(path, info);
+    using Limits = std::numeric_limits<double>;
+    std::array<double, 9> samples{};
+    const std::array<std::int16_t, 9> digital{};
+    const std::array<Writer::SignalSamples, 2> batch{std::span(digital), std::span(samples)};
+    samples[0] = -(Limits::max)();
+    samples[1] = (Limits::max)();
+    samples[2] = Limits::denorm_min();
+    writer.write_signals(batch);
+    for (const auto invalid : {Limits::infinity(), -Limits::infinity(), Limits::quiet_NaN(), Limits::signaling_NaN()}) {
+        for (auto& value : samples) {
+            const auto saved = std::exchange(value, invalid);
+            try {
+                writer.write_signals(batch);
+                FAIL() << "Accepted a non-finite sample";
+            }
+            catch (const Error& e) {
+                EXPECT_EQ(e.code(), Errc::invalid_argument);
+                EXPECT_STREQ(e.what(), "non-finite physical sample");
+            }
+            EXPECT_EQ(writer.records_written(), 3u);
+            value = saved;
+        }
+    }
+    writer.write_signals(batch);
+    EXPECT_EQ(writer.records_written(), 6u);
+    writer.finish();
+}
+
 TEST_F(WriterTest, PacksInt32EdfBlocksAndTailInChannelRange)
 {
     info.format = Format::edf;
