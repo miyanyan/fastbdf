@@ -197,6 +197,11 @@ inline void validate_finite_samples(std::span<const T> samples)
 template<std::size_t Width, DigitalSample T>
 inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
+    if constexpr (Width == edf_spec.sample_bytes && std::same_as<T, std::int32_t>) {
+        const auto n = pack_edf_int32_blocks(samples, dest, *signal.digital_range);
+        samples = samples.subspan(n);
+        dest += n * Width;
+    }
     pack_samples<Width>(samples, dest, [&](T sample) {
         return std::clamp<std::int32_t>(sample, signal.digital_range->min, signal.digital_range->max);
     });

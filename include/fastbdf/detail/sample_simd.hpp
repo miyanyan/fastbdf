@@ -216,6 +216,28 @@ inline std::size_t decode_sample_blocks(const unsigned char* ptr, std::span<T> o
     return 0;
 }
 
+inline std::size_t pack_edf_int32_blocks(std::span<const std::int32_t> samples, char* dest, DigitalRange range)
+{
+#ifdef FASTBDF_DETAIL_SSE2
+    const auto lo = _mm_set1_epi16(static_cast<short>(range.min));
+    const auto hi = _mm_set1_epi16(static_cast<short>(range.max));
+    const auto count = samples.size() - samples.size() % 8;
+    for (std::size_t i = 0; i < count; i += 8) {
+        const auto a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(samples.data() + i));
+        const auto b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(samples.data() + i + 4));
+        // Every valid EDF digital range lies within the signed 16-bit saturation range.
+        const auto packed = _mm_min_epi16(_mm_max_epi16(_mm_packs_epi32(a, b), lo), hi);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dest + 2 * i), packed);
+    }
+    return count;
+#else
+    (void)samples;
+    (void)dest;
+    (void)range;
+    return 0;
+#endif
+}
+
 } // namespace fastbdf::detail
 
 #undef FASTBDF_DETAIL_BYTE_SHUFFLE

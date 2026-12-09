@@ -89,6 +89,26 @@ TEST_F(WriterTest, RejectsNegativeDurationAndEmptyFinish)
     EXPECT_FALSE(w.finished());
 }
 
+TEST_F(WriterTest, PacksInt32EdfBlocksAndTailInChannelRange)
+{
+    info.format = Format::edf;
+    info.signals.resize(1);
+    using Limits = std::numeric_limits<std::int32_t>;
+    const std::array<std::int32_t, 17> codes{
+        (Limits::min)(), -32769, -32768,          -101, -100, -99, -1, 0, 1, 98, 99, 100, 101,
+        32767,           32768,  (Limits::max)(), -102};
+    info.signals.front().samples_per_record = codes.size();
+    for (auto range : {DigitalRange{-32768, 32767}, DigitalRange{-100, 100}, DigitalRange{5, 123}}) {
+        info.signals.front().digital_range = range;
+        auto writer = Writer::create(path, info);
+        writer.write_record(codes);
+        writer.finish();
+        const auto bytes = contents(path);
+        for (std::size_t i = 0; i < codes.size(); ++i)
+            EXPECT_EQ(sample(bytes, 512 + i * 2), std::clamp(codes[i], range.min, range.max));
+    }
+}
+
 TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
 {
     info.format = Format::edf;

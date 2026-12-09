@@ -111,7 +111,7 @@ public:
         view_ = static_cast<char*>(address);
     }
 
-    void read_at(std::uint64_t offset, std::span<char> output) const
+    void read_at(std::uint64_t offset, std::span<char> output, std::uint64_t skipped_prefix = 0) const
     {
         if (offset > size_ || output.size() > size_ - offset)
             throw Error("Read exceeds file length at byte " + std::to_string(offset), Errc::invalid_file);
@@ -156,10 +156,21 @@ public:
                 fail("read", errno);
             }
 #endif
-            if (!transferred)
+            if (!transferred) {
+#ifndef _WIN32
+                // If EOF falls in an omitted prefix, report where the full read would have stopped.
+                if (skipped_prefix) {
+                    struct stat status{};
+                    if (::fstat(handle_, &status) == 0 && status.st_size >= 0)
+                        offset =
+                            std::clamp(static_cast<std::uint64_t>(status.st_size), offset - skipped_prefix, offset);
+                }
+#endif
                 throw Error("Unexpected end of file at byte " + std::to_string(offset), Errc::invalid_file);
+            }
             output = output.subspan(static_cast<std::size_t>(transferred));
             offset += static_cast<std::uint64_t>(transferred);
+            skipped_prefix = 0;
         }
     }
 

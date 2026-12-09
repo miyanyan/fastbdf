@@ -7,8 +7,10 @@
 #include <future>
 #include <limits>
 #include <span>
+#include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -467,6 +469,44 @@ TEST_F(ReaderTest, InferredCountsStillValidateHeadersAndCompleteRecords)
     EXPECT_ERROR_CODE(open(), Errc::invalid_file);
     fs::resize_file(path, 1023);
     EXPECT_ERROR_CODE(open(), Errc::invalid_file);
+}
+
+TEST_F(ReaderTest, DenseSingleRecordWindowKeepsRowOrderAndChecksRecordEnd)
+{
+    RecordingInfo info{.format = Format::edf};
+    for (const auto* label : {"prefix", "A", "B", "suffix"})
+        info.add_signal({.label = label, .samples_per_record = 4});
+    auto writer = Writer::create(path, info);
+    const std::array<std::int32_t, 16> samples{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    writer.write_record(samples);
+    writer.write_record(samples);
+    writer.finish();
+
+    Reader reader(path);
+    const auto ids = reader.select_unique({"B", "A", "B"});
+    const TimeRange range{1250ms, 1750ms};
+    std::vector<std::vector<std::int32_t>> rows;
+    reader.read_digital_into(ids, range, rows);
+    const std::vector<std::int32_t> a{5, 6}, b{9, 10};
+    EXPECT_EQ(rows, (std::vector{b, a, b}));
+
+    const auto all = reader.select_unique({"prefix", "A", "B", "suffix"});
+    const auto failure = [&](const auto& channels) {
+        try {
+            reader.read_digital_into(channels, range, rows);
+        }
+        catch (const Error& e) {
+            return std::pair{e.code(), std::string(e.what())};
+        }
+        ADD_FAILURE() << "Expected a truncated record error";
+        return std::pair{Errc::invalid_state, std::string{}};
+    };
+    const auto size = fs::file_size(path);
+    // EOF after the selected channels, inside the skipped prefix, and before the record.
+    for (const auto missing : {1, 25, 64}) {
+        fs::resize_file(path, size - missing);
+        EXPECT_EQ(failure(ids), failure(all));
+    }
 }
 
 TEST_F(ReaderTest, RejectsInvalidDate)

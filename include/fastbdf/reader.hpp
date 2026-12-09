@@ -689,13 +689,18 @@ private:
 
         const bool grouped = strategy == WindowRead::adjacent_channels;
         const auto batch = grouped ? 1 : records_per_batch();
-        const auto block_offset = grouped ? channel(signals.front()).offset : 0;
-        const auto block_bytes = grouped ? selected_bytes : header_.record_bytes;
+        auto block_offset = grouped ? channel(signals.front()).offset : 0;
+        if (!grouped && end_record - first_record == 1 && signals.front() != 0 && !file_.mapped()) {
+            // Waveform IDs follow file order. Keep the original read end so truncation is still detected.
+            block_offset = channel(std::ranges::min(signals)).offset;
+        }
+        const auto block_bytes = grouped ? selected_bytes : header_.record_bytes - block_offset;
         std::vector<char> buffer;
         for (auto r = first_record; r < end_record;) {
             const auto n = (std::min)(batch, end_record - r);
             buffer.resize(static_cast<std::size_t>(detail::product(n, block_bytes)));
-            file_.read_at(header_.header_bytes + r * header_.record_bytes + block_offset, buffer);
+            file_.read_at(header_.header_bytes + r * header_.record_bytes + block_offset, buffer,
+                          grouped ? 0 : block_offset);
 
             for (std::size_t i = 0; i < signals.size(); ++i) {
                 const auto& ch = channel(signals[i]);
