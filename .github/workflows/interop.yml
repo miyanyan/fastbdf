@@ -77,11 +77,6 @@ jobs:
           manifest-path: pyproject.toml
           environments: xclang
           locked: true
-      - name: Check the public clice exports
-        if: matrix.simd == 'ON'
-        run: |
-          python -m pip install clice==1.0.0.2
-          python modules/generate.py .pixi/envs/xclang/opt/xclang/bin/clang++.exe --check
       - name: Build and consume the relocated module package
         shell: bash
         run: |

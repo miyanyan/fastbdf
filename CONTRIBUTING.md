@@ -44,13 +44,14 @@ The native presets also build the EDFlib comparisons and benchmarks.
 
 ### Updating the C++20 module
 
-The wrapper in `modules/fastbdf.cppm` exports the public names from the umbrella header. After changing the public API, regenerate it with clice and a configured Clang compiler. With the Windows Pixi xclang environment installed:
+After changing the public C++ API, run clice from the repository root with a compilation database that includes a translation unit using `<fastbdf/fastbdf.hpp>`.
 
 ```sh
-uv run --no-project --with clice==1.0.0.2 python modules/generate.py .pixi/envs/xclang/opt/xclang/bin/clang++.exe
+clice index
+clice modularize --partition modules/partition.json --out build/module-wrap --no-mirrors
 ```
 
-Pass `--check` to compare the generated interface with the checked-in file.
+Compare `build/module-wrap/fastbdf.cppm` with `modules/fastbdf.cppm` and apply the public API changes to the checked-in interface. Keep the exports from `fastbdf` and `fastbdf::bdf_status`. Omit `fastbdf::detail`, which includes helpers that depend on the platform and SIMD configuration.
 
 ## Python and NumPy
 
