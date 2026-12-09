@@ -65,6 +65,20 @@ imports and writes and reads a BDF+ recording with Status samples and an event.
 Download the wheels and source archive from the `fastbdf-distributions`
 artifact after the workflow passes its strict Twine check.
 
+### Publishing to PyPI
+
+Before the first release, register a GitHub pending publisher in the
+[PyPI account publishing settings](https://pypi.org/manage/account/publishing/).
+Use project `fastbdf`, owner `miyanyan`, repository `fastbdf`, workflow
+`wheels.yml` and environment `pypi`. The publish job requests a short-lived
+credential through GitHub OIDC.
+
+To release, push a tag named `v<project.version>` on the release commit
+(for example, `v0.1.0` for version `0.1.0` in `pyproject.toml`).
+CI checks the tag before starting the wheel builds. Once all builds, tests
+and the Twine check pass, the publish job uploads the checked artifact.
+PRs and manual workflow runs produce downloadable artifacts only.
+
 ## Benchmarks
 
 Run the comparisons shown in the README from the repository root with the C++ prerequisites above. Pixi builds the Python binding and Release executables. CTest runs one benchmark process at a time.

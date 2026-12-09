@@ -1,17 +1,40 @@
 name: Python distributions
 on:
   pull_request:
+    branches: [main]
+  push:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: wheels-${{ github.ref }}
-  cancel-in-progress: true
+  group: wheels-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  version:
+    if: github.event_name != 'push' || github.event.deleted == false
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check distribution version
+        shell: python
+        run: |
+          import os
+          import tomllib
+
+          with open("pyproject.toml", "rb") as project:
+              version = tomllib.load(project)["project"]["version"]
+          print(f"Building fastbdf {version}")
+          if os.environ["GITHUB_EVENT_NAME"] == "push":
+              tag = os.environ["GITHUB_REF_NAME"]
+              if tag != f"v{version}":
+                  raise SystemExit(f"Tag {tag} does not match project version {version}")
+
   wheels:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -42,3 +65,19 @@ jobs:
         with:
           name: fastbdf-distributions
           path: dist/
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: distributions
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/fastbdf/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fastbdf-distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
