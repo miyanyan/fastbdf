@@ -21,6 +21,17 @@ On Debian/Ubuntu the development packages are called `libedf-dev` and `libbiosig
 
 CTest runs [run.py](run.py) and saves all observations, versions, input hashes, percentiles and unsupported operations to `build/comparison/comparison.json`. To change the seed, repetitions or number of requests, run the script directly with `--peers` pointing to the built shared library and `--json` pointing to an output file. Render the README matrix with `python benchmarks/comparison/table.py build/comparison/comparison.json` (add `--language zh` for Chinese). The [larger-file suite](../../CONTRIBUTING.md#benchmarks) also exercises mixed sampling rates, Plus events, Sleep-EDF and BioSemi recordings.
 
+### Render the comparison charts
+
+From the repository root, render both README figures from the same JSON used for the tables. Each cell divides the measured time by the fastest supported result for that format and workload. The tables retain the absolute timings.
+
+```sh
+python benchmarks/comparison/plot.py docs/results/2026-12-09/comparison.json docs/assets/benchmark-en.png
+python benchmarks/comparison/plot.py docs/results/2026-12-09/comparison.json docs/assets/benchmark-zh.png --language zh
+```
+
+The renderer uses Matplotlib. For Chinese labels, install Noto Sans CJK SC or pass a CJK font file with `--font`. To visualize a new run, use `build/comparison/comparison.json` as the input.
+
 ## Workloads
 
 Each input has 16 EEG channels at 256 Hz for 120 seconds, with one-second records. A seeded generator creates the same physical waveforms for EDF and BDF. edfio encodes each input once before timing. Every implementation reads identical bytes for a given format. One warm-up is discarded per workload and the engine order rotates over seven measured repetitions. All runs use warm filesystem caches.

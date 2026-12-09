@@ -127,6 +127,8 @@ In C++, the third constructor argument defaults to `fastbdf::FileAccess::positio
 
 On the same 16-channel, 256 Hz recording, how much time does each library spend opening the file, returning samples, or writing a new file? These measurements use fastbdf 0.0.1 on a Ryzen 7 9700X running Ubuntu 24.04 under WSL2, with a warm file cache. Each file contains 120 seconds of data. Times are **milliseconds** except the single-request P95 in **microseconds**. Other rows show medians over seven runs.
 
+![Relative elapsed time for six libraries across seven EDF and BDF workloads. Each row uses its fastest result as 1×.](docs/assets/benchmark-en.png)
+
 | Format | Workload | fastbdf | edfio | pyEDFlib | MNE | EDFlib | BioSig |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | EDF | Open + close | 0.016 | 0.148 | 0.023 | 0.818 | 0.040 | 0.141 |
