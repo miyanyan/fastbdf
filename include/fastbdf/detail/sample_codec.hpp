@@ -224,7 +224,9 @@ inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, 
     Endpoint high{physical.max, digital.max};
     if (low.physical > high.physical) std::swap(low, high);
 
-    const double codes = double(digital.max) - digital.min;
+    const double digital_min = digital.min;
+    const double digital_max = digital.max;
+    const double codes = digital_max - digital_min;
     const double bitvalue = (physical.max - physical.min) / codes;
     const bool normal_gain = std::isnormal(bitvalue);
     const double offset = normal_gain ? physical.max / bitvalue - digital.max : 0;
@@ -248,14 +250,13 @@ inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, 
         if (normal_gain) {
             // Keep division before subtraction: rounding at a code boundary affects truncation.
             const double value = x / bitvalue - offset;
-            if ((std::isfinite)(value))
-                return static_cast<std::int32_t>(std::clamp(value, double(digital.min), double(digital.max)));
+            if ((std::isfinite)(value)) return static_cast<std::int32_t>(std::clamp(value, digital_min, digital_max));
         }
 
         const double scale = (std::max)(std::abs(physical.min), std::abs(physical.max));
         const double fraction = (x / scale - physical.min / scale) / (physical.max / scale - physical.min / scale);
         const double value = fraction * codes + digital.min;
-        return static_cast<std::int32_t>(std::clamp(value, double(digital.min), double(digital.max)));
+        return static_cast<std::int32_t>(std::clamp(value, digital_min, digital_max));
     });
 }
 
