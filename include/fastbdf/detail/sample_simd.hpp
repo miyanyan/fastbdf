@@ -60,6 +60,14 @@ struct SampleBlock
     __m128i second;
 };
 
+inline __m128i clamp_codes(__m128i raw, __m128i lo, __m128i hi)
+{
+    const auto below = _mm_cmpgt_epi32(lo, raw);
+    const auto above = _mm_cmpgt_epi32(raw, hi);
+    const auto inside = _mm_andnot_si128(_mm_or_si128(below, above), raw);
+    return _mm_or_si128(inside, _mm_or_si128(_mm_and_si128(below, lo), _mm_and_si128(above, hi)));
+}
+
 template<std::size_t Width, bool FullRange>
 inline SampleBlock load_sample_block(const unsigned char* ptr, DigitalRange digital)
 {
@@ -78,12 +86,7 @@ inline SampleBlock load_sample_block(const unsigned char* ptr, DigitalRange digi
         const auto last = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr + 8));
         const auto clip = [&](const __m128i raw) {
             if constexpr (FullRange) return raw;
-            const auto lo = _mm_set1_epi32(digital.min);
-            const auto hi = _mm_set1_epi32(digital.max);
-            const auto below = _mm_cmpgt_epi32(lo, raw);
-            const auto above = _mm_cmpgt_epi32(raw, hi);
-            const auto inside = _mm_andnot_si128(_mm_or_si128(below, above), raw);
-            return _mm_or_si128(inside, _mm_or_si128(_mm_and_si128(below, lo), _mm_and_si128(above, hi)));
+            return clamp_codes(raw, _mm_set1_epi32(digital.min), _mm_set1_epi32(digital.max));
         };
         return {clip(unpack_four_bdf<0>(bytes)), clip(unpack_four_bdf<4>(last))};
     }
@@ -135,6 +138,17 @@ inline void store_physical_four(T* out, __m128i codes, DigitalRange digital, Phy
     }
 #    endif
 }
+
+inline void store_four_bdf(char* dest, __m128i codes)
+{
+    // Pack two consecutive 24-bit codes into each 64-bit lane.
+    const auto even = _mm_and_si128(codes, _mm_set1_epi64x(0xffffff));
+    const auto odd = _mm_slli_epi64(_mm_srli_epi64(codes, 32), 24);
+    const auto pairs = _mm_or_si128(even, odd);
+    _mm_storel_epi64(reinterpret_cast<__m128i*>(dest), pairs);
+    const auto last = _mm_cvtsi128_si64(_mm_srli_si128(pairs, 8));
+    std::memcpy(dest + 6, &last, 6);
+}
 #endif
 
 template<std::size_t Width, PhysicalSample T>
@@ -163,13 +177,7 @@ inline std::size_t encode_linear_blocks(std::span<const T> samples, char* dest, 
             _mm_storel_epi64(reinterpret_cast<__m128i*>(dest), _mm_packs_epi32(codes, codes));
         }
         else {
-            // Pack two consecutive 24-bit codes into each 64-bit lane.
-            const auto even = _mm_and_si128(codes, _mm_set1_epi64x(0xffffff));
-            const auto odd = _mm_slli_epi64(_mm_srli_epi64(codes, 32), 24);
-            const auto pairs = _mm_or_si128(even, odd);
-            _mm_storel_epi64(reinterpret_cast<__m128i*>(dest), pairs);
-            const auto last = _mm_cvtsi128_si64(_mm_srli_si128(pairs, 8));
-            std::memcpy(dest + 6, &last, 6);
+            store_four_bdf(dest, codes);
         }
     }
     return n;
@@ -256,6 +264,25 @@ inline std::size_t pack_edf_blocks(std::span<const T> samples, char* dest, Digit
         }
         const auto packed = _mm_min_epi16(_mm_max_epi16(values, lo), hi);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(dest + 2 * i), packed);
+    }
+    return count;
+#else
+    (void)samples;
+    (void)dest;
+    (void)range;
+    return 0;
+#endif
+}
+
+inline std::size_t pack_bdf_blocks(std::span<const std::int32_t> samples, char* dest, DigitalRange range)
+{
+#ifdef FASTBDF_DETAIL_SSE2
+    const auto lo = _mm_set1_epi32(range.min);
+    const auto hi = _mm_set1_epi32(range.max);
+    const auto count = samples.size() - samples.size() % 4;
+    for (std::size_t i = 0; i < count; i += 4) {
+        const auto codes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(samples.data() + i));
+        store_four_bdf(dest + 3 * i, clamp_codes(codes, lo, hi));
     }
     return count;
 #else

@@ -201,6 +201,11 @@ inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, 
         samples = samples.subspan(n);
         dest += n * Width;
     }
+    else if constexpr (std::same_as<T, std::int32_t>) {
+        const auto n = pack_bdf_blocks(samples, dest, *signal.digital_range);
+        samples = samples.subspan(n);
+        dest += n * Width;
+    }
     pack_samples<Width>(samples, dest, [&](T sample) {
         return std::clamp<std::int32_t>(sample, signal.digital_range->min, signal.digital_range->max);
     });
