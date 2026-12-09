@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <type_traits>
 
@@ -129,6 +130,53 @@ inline void store_physical_four(T* out, __m128i codes, DigitalRange digital, Phy
 #    endif
 }
 #endif
+
+template<std::size_t Width, PhysicalSample T>
+inline std::size_t encode_linear_blocks(std::span<const T> samples, char* dest, double low, double high, double gain,
+                                        double offset)
+{
+#ifdef FASTBDF_DETAIL_SSE2
+    const auto convert = [&](const __m128d x) {
+        const auto clipped = _mm_min_pd(_mm_max_pd(x, _mm_set1_pd(low)), _mm_set1_pd(high));
+        return _mm_cvttpd_epi32(_mm_sub_pd(_mm_div_pd(clipped, _mm_set1_pd(gain)), _mm_set1_pd(offset)));
+    };
+    const auto n = samples.size() - samples.size() % 4;
+    for (std::size_t i = 0; i < n; i += 4, dest += 4 * Width) {
+        __m128d a, b;
+        if constexpr (std::is_same_v<T, float>) {
+            const auto four = _mm_loadu_ps(samples.data() + i);
+            a = _mm_cvtps_pd(four);
+            b = _mm_cvtps_pd(_mm_movehl_ps(four, four));
+        }
+        else {
+            a = _mm_loadu_pd(samples.data() + i);
+            b = _mm_loadu_pd(samples.data() + i + 2);
+        }
+        const auto codes = _mm_unpacklo_epi64(convert(a), convert(b));
+        if constexpr (Width == edf_spec.sample_bytes) {
+            _mm_storel_epi64(reinterpret_cast<__m128i*>(dest), _mm_packs_epi32(codes, codes));
+        }
+        else {
+            // Pack two consecutive 24-bit codes into each 64-bit lane.
+            const auto even = _mm_and_si128(codes, _mm_set1_epi64x(0xffffff));
+            const auto odd = _mm_slli_epi64(_mm_srli_epi64(codes, 32), 24);
+            const auto pairs = _mm_or_si128(even, odd);
+            _mm_storel_epi64(reinterpret_cast<__m128i*>(dest), pairs);
+            const auto last = _mm_cvtsi128_si64(_mm_srli_si128(pairs, 8));
+            std::memcpy(dest + 6, &last, 6);
+        }
+    }
+    return n;
+#else
+    (void)samples;
+    (void)dest;
+    (void)low;
+    (void)high;
+    (void)gain;
+    (void)offset;
+    return 0;
+#endif
+}
 
 template<std::size_t Width, bool FullRange, bool ExactEndpoints, class T>
 inline std::size_t decode_sample_blocks(const unsigned char* ptr, std::span<T> out, const SignalSpec& signal,

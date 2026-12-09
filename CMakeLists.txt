@@ -4,7 +4,7 @@ option(FASTBDF_INTEROP "Build EDFlib differential tests" OFF)
 option(FASTBDF_BIOSIG "Build BioSig differential tests" OFF)
 option(FASTBDF_BENCHMARKS "Build native Google Benchmark workloads" OFF)
 option(FASTBDF_MNE "Build Python/MNE comparison tools" OFF)
-option(FASTBDF_USE_SIMD "Use SIMD sample decoding instructions available on the compilation target" ON)
+option(FASTBDF_USE_SIMD "Use SIMD sample codec instructions available on the compilation target" ON)
 
 # The vcpkg toolchain reads manifest features during project().
 if(FASTBDF_TESTS OR FASTBDF_INTEROP OR FASTBDF_BIOSIG)
