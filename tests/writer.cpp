@@ -160,6 +160,55 @@ class WriterFormats : public WriterTest, public ::testing::WithParamInterface<Fo
 {
 };
 
+TEST_P(WriterFormats, SignalBatchesMatchIndividualWritesAcrossChunksAndCalls)
+{
+    info.format = GetParam();
+    constexpr std::size_t fast_rate = 257, slow_rate = 3, records = 173;
+    info.signals[0].samples_per_record = fast_rate;
+    std::vector<std::int16_t> fast(records * fast_rate);
+    std::vector<double> slow(records * slow_rate);
+    for (std::size_t i = 0; i < fast.size(); ++i)
+        fast[i] = static_cast<std::int16_t>(static_cast<int>(i % 201) - 100);
+    for (std::size_t i = 0; i < slow.size(); ++i)
+        slow[i] = (static_cast<int>(i % 17) - 8) / 8.0;
+    const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
+    const auto reference = temp.path() / "reference";
+    for (const auto position : {AnnotationPosition::start, AnnotationPosition::middle, AnnotationPosition::end}) {
+        WriterOptions options;
+        options.annotation_position = position;
+        options.annotation_signals = 2;
+        auto single = Writer::create(reference, info, options);
+        auto batch = Writer::create(path, info, options);
+        const auto write_one = [&](Writer& writer, std::size_t i) {
+            writer.write_samples(std::span{fast}.subspan(i * fast_rate, fast_rate));
+            writer.write_samples(std::span{slow}.subspan(i * slow_rate, slow_rate));
+        };
+        const auto write_batch = [&](std::size_t i, std::size_t count) {
+            batch.write_signals(
+                std::array<Writer::SignalSamples, 2>{std::span{fast}.subspan(i * fast_rate, count * fast_rate),
+                                                     std::span{slow}.subspan(i * slow_rate, count * slow_rate)});
+            ASSERT_EQ(batch.records_written(), i + count);
+        };
+        for (std::size_t i = 0; i < records; ++i)
+            write_one(single, i);
+        write_batch(0, 1);
+        write_batch(1, records - 3);
+        write_one(batch, records - 2);
+        write_batch(records - 1, 1);
+        single.flush();
+        batch.flush();
+        EXPECT_EQ(contents(reference), contents(path));
+        if (plus) {
+            const Annotation event{std::chrono::seconds{2}, {}, "event"};
+            single.add_annotation(event);
+            batch.add_annotation(event);
+        }
+        single.finish();
+        batch.finish();
+        EXPECT_EQ(contents(reference), contents(path));
+    }
+}
+
 TEST_P(WriterFormats, PackedBatchMatchesIndividualRecords)
 {
     info.format = GetParam();
@@ -220,6 +269,30 @@ TEST_F(WriterTest, RejectsInvalidPackedBatchBeforeWriting)
     writer.finish();
     EXPECT_EQ(writer.records_written(), 3);
     EXPECT_THROW(writer.write_packed_records({}), Error);
+}
+
+TEST_F(WriterTest, ValidatesSignalBatchBeforeWritingOversizedRecords)
+{
+    info.format = Format::edf;
+    info.signals.resize(1);
+    constexpr std::size_t samples = 40000;
+    info.signals[0].samples_per_record = samples;
+    std::vector<double> data(2 * samples, 0.25);
+    const std::array<Writer::SignalSamples, 1> channels{std::span{data}};
+    auto writer = Writer::create(path, info);
+    data.back() = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(writer.write_signals(channels), Error);
+    EXPECT_EQ(writer.records_written(), 0u);
+    data.back() = -0.5;
+    writer.write_signals(channels);
+    EXPECT_EQ(writer.records_written(), 2u);
+    writer.finish();
+    const auto reference = temp.path() / "reference";
+    auto single = Writer::create(reference, info);
+    single.write_record(std::span{data}.first(samples));
+    single.write_record(std::span{data}.last(samples));
+    single.finish();
+    EXPECT_EQ(contents(path), contents(reference));
 }
 
 TEST_F(WriterTest, RejectsBatchWithUnrepresentableFinalOnset)
