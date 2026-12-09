@@ -1,2 +1,0 @@
-Checks: '-*,bugprone-*,performance-*'
-WarningsAsErrors: '*'

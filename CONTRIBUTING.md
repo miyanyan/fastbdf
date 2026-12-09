@@ -11,6 +11,8 @@ pixi run --locked init
 pixi run --locked test
 ```
 
+The default C++ environment starts with the `dev` preset. Use `pixi run config <preset>` to select another preset for that environment. Subsequent `build`, `test`, `fmt` and `lint` tasks use the selection. The C++ development presets export their compilation database under `build/<preset>`. When switching an existing `build/dev` checkout to Ninja, run `pixi run config dev --fresh` once.
+
 For a shorter edit-and-test cycle after the first build, rebuild and filter CTest by test name. This example exercises the writer's annotation channel positions.
 
 ```sh
@@ -25,16 +27,15 @@ with CMake. To run the Windows Release tests:
 
 ```sh
 pixi run --locked -e xclang init
-pixi run --locked -e xclang cmake --preset xclang
-pixi run --locked -e xclang cmake --build --preset xclang
-pixi run --locked -e xclang ctest --preset xclang
+pixi run --locked -e xclang config xclang
+pixi run --locked -e xclang test
 ```
 
 To cross-compile the core tests for x86-64 Linux using xclang's bundled sysroot:
 
 ```sh
-pixi run --locked -e xclang cmake --preset xclang-linux
-pixi run --locked -e xclang cmake --build --preset xclang-linux
+pixi run --locked -e xclang config xclang-linux
+pixi run --locked -e xclang build
 ```
 
 Copy `build/xclang-linux/tests/fastbdf_tests` to an x86-64 glibc Linux
@@ -113,4 +114,4 @@ For profiling a particular implementation change, the [reader workloads](docs/re
 
 ## Pull requests
 
-Run the pinned formatting and file checks with `pre-commit run --all-files`. The [project style notes](AGENTS.md) describe the include order. In your PR, describe the behavior you changed and the tests you ran. For performance changes, include the workload, input and measurement conditions so others can repeat the comparison.
+Run `pixi run --locked check` for the selected build's C++ formatting and lint checks. Run `pixi run --locked pre-commit run --all-files` for all tracked files, including Python and configuration files. The C++ hook uses clice with the project's `.clang-format`. The [project style notes](AGENTS.md) describe the include order. In your PR, describe the behavior you changed and the tests you ran. For performance changes, include the workload, input and measurement conditions so others can repeat the comparison.

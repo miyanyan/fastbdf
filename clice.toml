@@ -1,8 +1,8 @@
-default_configuration = "dev"
+default_configuration = "active"
 
 [[rules]]
-configuration = "dev"
-compile_commands = ["build/clice"]
+configuration = "active"
+compile_commands = ["build/${env:CPPKITS_PROFILE}"]
 
 [[rules]]
 patterns = [".tools/**", ".pixi/**", "build/**"]
