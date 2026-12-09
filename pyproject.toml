@@ -93,6 +93,15 @@ bench-mne = { cmd = "ctest --preset mne-bench", depends-on = ["build-mne-bench"]
 [tool.pixi.feature.native.target.win-64.activation]
 scripts = [".cppkits/tools/activate-msvc.bat"]
 
+[tool.pixi.feature.clice]
+channels = ["https://prefix.dev/miyanyan/miyanyan"]
+dependencies = { clice = { version = "==1.0.0", channel = "https://prefix.dev/miyanyan/miyanyan" } }
+
+[tool.pixi.feature.clice.tasks]
+configure-clice = "cmake --preset dev -G Ninja -B build/clice -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+fmt = { cmd = "clice format", depends-on = ["configure-clice"] }
+lint = { cmd = "clice lint", depends-on = ["configure-clice"] }
+
 [tool.pixi.feature.xclang]
 platforms = ["win-64"]
 channels = ["https://conda.clice.io"]
@@ -100,6 +109,6 @@ dependencies = { xclang = "==23.1.5.2" }
 
 [tool.pixi.environments]
 # Keep the C++ environment independent of the Python package runtime.
-default = { features = ["cpp", "native"], no-default-feature = true }
+default = { features = ["cpp", "native", "clice"], no-default-feature = true }
 mne = { features = ["cpp", "native", "mne"], no-default-feature = true }
 xclang = { features = ["cpp", "xclang"], no-default-feature = true }

@@ -1,0 +1,14 @@
+default_configuration = "dev"
+
+[[rules]]
+configuration = "dev"
+compile_commands = ["build/clice"]
+
+[[rules]]
+patterns = [".tools/**", ".pixi/**", "build/**"]
+lint = false
+format = false
+background_index = false
+
+[[rules]]
+configuration = "format"

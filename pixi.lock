@@ -19,6 +19,7 @@ environments:
   default:
     channels:
     - url: https://conda.anaconda.org/conda-forge/
+    - url: https://prefix.dev/miyanyan/miyanyan/
     packages:
       linux-64:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
@@ -62,6 +63,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.5.7-hb78ec9c_7.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
+      - conda: https://prefix.dev/miyanyan/miyanyan/linux-64/clice-1.0.0-hcc556be_0.conda
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
@@ -97,6 +99,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/rhash-1.4.6-h84a0fba_2.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/tk-8.6.13-hbeba79b_4.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-hf451053_7.conda
+      - conda: https://prefix.dev/miyanyan/miyanyan/osx-arm64/clice-1.0.0-h41cfa24_0.conda
       win-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-h4c7d964_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
@@ -124,6 +127,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/vc14_runtime-14.52.37029-hfcedb63_45.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/vcomp14-14.52.37029-h54d7a3b_45.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/zstd-1.5.7-h534d264_7.conda
+      - conda: https://prefix.dev/miyanyan/miyanyan/win-64/clice-1.0.0-h9490d1a_0.conda
   mne:
     channels:
     - url: https://conda.anaconda.org/conda-forge/
@@ -4993,3 +4997,28 @@ packages:
   license: Apache-2.0 WITH LLVM-exception AND LGPL-2.1-or-later AND GPL-2.0-only WITH Linux-syscall-note AND MPL-2.0 AND ZPL-2.1 AND MIT AND Zlib AND BSD-3-Clause
   size: 109423297
   timestamp: 1794529805581
+- conda: https://prefix.dev/miyanyan/miyanyan/linux-64/clice-1.0.0-hcc556be_0.conda
+  sha256: c212e165693d7401bd0042c608f90603779a627b54604c246ad47ed0eefd8f76
+  md5: aa2cf9f626edc279a6ac62315089a080
+  depends:
+  - __glibc >=2.17
+  license: Apache-2.0
+  run_exports: {}
+  size: 21661001
+  timestamp: 1796528894536
+- conda: https://prefix.dev/miyanyan/miyanyan/osx-arm64/clice-1.0.0-h41cfa24_0.conda
+  sha256: dcafe2113049dd65271f841c033921859e38e2b8ffb216f559e5337c9cd8b6d5
+  md5: 8abe0f87e80a2a151fe9b4646da76ca2
+  depends:
+  - __osx >=13.0
+  license: Apache-2.0
+  run_exports: {}
+  size: 19742533
+  timestamp: 1796528892757
+- conda: https://prefix.dev/miyanyan/miyanyan/win-64/clice-1.0.0-h9490d1a_0.conda
+  sha256: aa3817aaacc93023136c5c43e30f64a864258f43b2067169b7457c7070255a26
+  md5: 39d33ba4f7f589d445307fc3b7fb0f49
+  license: Apache-2.0
+  run_exports: {}
+  size: 22559728
+  timestamp: 1796528954067
