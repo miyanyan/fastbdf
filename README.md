@@ -146,7 +146,7 @@ On the same 16-channel, 256 Hz recording, how much time does each library spend 
 | BDF | Plus annotations | 0.140 | 8.384 | 0.510 | 4.348 | 0.291 | 0.345 |
 | BDF | Write + finalize | 1.970 | 2.576 | 5.664 | — | 1.831 | 1.385 |
 
-The Plus rows read 120 annotations, including their onsets and durations. The random session includes open, 64 requests and close. BioSig decodes the fixture on the first digital request. edfio loads BDF samples on open. MNE returns calibrated samples and supports EDF export through edfio. A dash marks the corresponding unsupported operations. The write rows include waveform encoding and file finalization. Every supported waveform result is checked sample by sample.
+The Plus rows read 120 annotations, including their onsets and durations. The random session includes open, 64 requests and close. BioSig decodes the fixture on the first digital request. edfio loads BDF samples on open. MNE returns calibrated samples, so its digital-code timings are unavailable. The dash for MNE BDF writing marks an omission in this archived run. MNE 1.13.2 supports BDF export and the current benchmark exercises it. The write rows include waveform encoding and file finalization. Every supported waveform result is checked sample by sample.
 
 [Run the benchmark and inspect its methodology](benchmarks/comparison/README.md) · [Raw observations and versions](docs/results/2026-12-09/comparison.json) · [Mixed-rate, public-recording and native C++ benchmarks](docs/benchmark-2026-12-08.md)
 
