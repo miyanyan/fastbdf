@@ -212,12 +212,20 @@ public:
             record = static_cast<std::uint64_t>(next - record_onsets_.begin() - 1);
         }
         else {
+#if defined(__GNUC__) || defined(__clang__)
+            // On a continuous grid a checked multiply gives the absolute sample directly.
+            std::uint64_t scaled;
+            if (!__builtin_mul_overflow(static_cast<std::uint64_t>(time.count()), spr, &scaled)) {
+                const auto period = static_cast<std::uint64_t>(duration);
+                const auto index = scaled / period + (scaled % period != 0);
+                return (std::min)(index, detail::product(header_.records, spr));
+            }
+#endif
             record = static_cast<std::uint64_t>(time.count() / duration);
         }
         if (record >= header_.records) return sample_count(id);
 
-        // In a continuous recording the same division gives the record and its elapsed time.
-        const auto delta = header_.discontinuous ? time - record_start(record) : time % header_.info.record_duration;
+        const auto delta = time - record_start(record);
         if (delta >= header_.info.record_duration) return (record + 1) * spr;
         return record * spr + sample_offset_at_or_after(delta, spr, static_cast<std::uint64_t>(duration));
     }
