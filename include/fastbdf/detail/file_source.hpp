@@ -156,18 +156,8 @@ public:
                 fail("read", errno);
             }
 #endif
-            if (!transferred) {
-#ifndef _WIN32
-                // If EOF falls in an omitted prefix, report where the full read would have stopped.
-                if (skipped_prefix) {
-                    struct stat status{};
-                    if (::fstat(handle_, &status) == 0 && status.st_size >= 0)
-                        offset =
-                            std::clamp(static_cast<std::uint64_t>(status.st_size), offset - skipped_prefix, offset);
-                }
-#endif
-                throw Error("Unexpected end of file at byte " + std::to_string(offset), Errc::invalid_file);
-            }
+            if (static_cast<std::size_t>(transferred) == output.size()) return;
+            if (!transferred) unexpected_eof(offset, skipped_prefix);
             output = output.subspan(static_cast<std::size_t>(transferred));
             offset += static_cast<std::uint64_t>(transferred);
             skipped_prefix = 0;
@@ -175,6 +165,22 @@ public:
     }
 
 private:
+#if __has_cpp_attribute(gnu::cold)
+    [[gnu::cold, gnu::noinline]]
+#endif
+    [[noreturn]] void unexpected_eof(std::uint64_t offset, [[maybe_unused]] std::uint64_t skipped_prefix) const
+    {
+#ifndef _WIN32
+        // If EOF falls in an omitted prefix, report where the full read would have stopped.
+        if (skipped_prefix) {
+            struct stat status{};
+            if (::fstat(handle_, &status) == 0 && status.st_size >= 0)
+                offset = std::clamp(static_cast<std::uint64_t>(status.st_size), offset - skipped_prefix, offset);
+        }
+#endif
+        throw Error("Unexpected end of file at byte " + std::to_string(offset), Errc::invalid_file);
+    }
+
 #ifdef _WIN32
     using Native = HANDLE;
 

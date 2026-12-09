@@ -437,16 +437,26 @@ private:
             last_record - first_record <= min_record_bytes_for_split_read / header_.record_bytes;
         if (first_record == last_record ||
             (!nearby_records && channel_bytes * sparse_read_divisor < header_.record_bytes) || short_boundary_read) {
-            std::vector<char> bytes;
+            // At most the first fragment and the following record determine the largest read.
+            const auto first_part = (std::min<std::size_t>)(count, spr - offset);
+            const auto largest = (std::max)(first_part, (std::min<std::size_t>)(spr, count - first_part));
+            const auto capacity = largest * header_.width;
+            std::unique_ptr<char[]> heap;
+            auto* bytes = small_buffer.data();
+            if (capacity > small_buffer.size()) {
+                heap = std::make_unique_for_overwrite<char[]>(capacity);
+                bytes = heap.get();
+            }
             std::size_t written = 0;
-            for (auto r = first_record; r <= last_record; ++r) {
-                const auto lo = r == first_record ? first % spr : 0;
-                const auto hi = r == last_record ? (first + count - 1) % spr + 1 : spr;
-                bytes.resize(static_cast<std::size_t>(hi - lo) * header_.width);
-                file_.read_at(header_.header_bytes + r * header_.record_bytes + ch.offset + lo * header_.width, bytes);
-                detail::decode(header_.width, reinterpret_cast<const unsigned char*>(bytes.data()),
-                               out.subspan(written, static_cast<std::size_t>(hi - lo)), ch.spec);
-                written += static_cast<std::size_t>(hi - lo);
+            auto lo = offset;
+            for (auto r = first_record; written < count; ++r) {
+                const auto n = (std::min<std::size_t>)(count - written, spr - lo);
+                file_.read_at(header_.header_bytes + r * header_.record_bytes + ch.offset + lo * header_.width,
+                              {bytes, n * header_.width});
+                detail::decode(header_.width, reinterpret_cast<const unsigned char*>(bytes), out.subspan(written, n),
+                               ch.spec);
+                written += n;
+                lo = 0;
             }
             return written;
         }
