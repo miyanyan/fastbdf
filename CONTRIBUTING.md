@@ -73,10 +73,12 @@ Use project `fastbdf`, owner `miyanyan`, repository `fastbdf`, workflow
 `wheels.yml` and environment `pypi`. The publish job requests a short-lived
 credential through GitHub OIDC.
 
-To release, push a tag named `v<project.version>` on the release commit
+To release, add a `## <project.version>` section to [CHANGELOG.md](CHANGELOG.md)
+with the user-facing changes in English. Push a tag named `v<project.version>` on the release commit
 (for example, `v0.0.1` for version `0.0.1` in `pyproject.toml`).
 CI checks the tag before starting the wheel builds. Once all builds, tests
-and the Twine check pass, the publish job uploads the checked artifact.
+and the Twine check pass, the publish job uploads the checked artifact to PyPI.
+The next job publishes the matching changelog section as the GitHub Release notes.
 PRs and manual workflow runs produce downloadable artifacts only.
 
 ## Benchmarks
