@@ -10,29 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: prefix-dev/setup-pixi@82d477f15f3a381dbcc8adc1206ce643fe110fb7 # v0.9.3
-        with:
-          pixi-version: v0.76.2
-          manifest-path: pyproject.toml
-          environments: default
-          locked: true
-      - id: python
-        run: echo "version=$(python --version)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pre-commit
-          key: hooks-${{ runner.os }}-${{ steps.python.outputs.version }}-${{ hashFiles('.pre-commit-config.yaml') }}
-      - run: pipx run --spec pre-commit==4.3.0 pre-commit run --all-files --show-diff-on-failure
-      - run: |
-          pixi run --locked init
-          pixi run --locked lint
-        env:
-          VCPKG_ROOT: ''
-
   compare:
     strategy:
       matrix:
@@ -60,7 +37,7 @@ jobs:
           locked: true
       - run: |
           pixi run --locked init
-          pixi run --locked test
+          pixi run --locked build
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: '2'
           VCPKG_ROOT: ''

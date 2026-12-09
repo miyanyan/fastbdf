@@ -59,6 +59,7 @@ ninja = ">=1.11,<2"
 
 [tool.pixi.feature.cpp.tasks]
 init = "python .cppkits/tools/dev.py prepare"
+_cppkits-prepare = { depends-on = ["init"] }
 configure = "cmake --preset dev"
 build = { cmd = "cmake --build --preset dev", depends-on = ["configure"] }
 test = { cmd = "ctest --preset dev", depends-on = ["build"] }
@@ -95,7 +96,10 @@ scripts = [".cppkits/tools/activate-msvc.bat"]
 
 [tool.pixi.feature.clice]
 channels = ["https://prefix.dev/miyanyan/miyanyan"]
-dependencies = { clice = { version = "==1.0.0", channel = "https://prefix.dev/miyanyan/miyanyan" } }
+
+[tool.pixi.feature.clice.dependencies]
+clice = { version = "==1.0.0", channel = "https://prefix.dev/miyanyan/miyanyan" }
+pre-commit = "==4.3.0"
 
 [tool.pixi.feature.clice.tasks]
 configure-clice = "cmake --preset dev -G Ninja -B build/clice -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
