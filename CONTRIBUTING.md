@@ -42,6 +42,16 @@ machine and run `chmod +x fastbdf_tests && ./fastbdf_tests`.
 GoogleTest and the C++ runtime are linked into this executable.
 The native presets also build the EDFlib comparisons and benchmarks.
 
+### Updating the C++20 module
+
+The wrapper in `modules/fastbdf.cppm` exports the public names from the umbrella header. After changing the public API, regenerate it with clice and a configured Clang compiler. With the Windows Pixi xclang environment installed:
+
+```sh
+uv run --no-project --with clice==1.0.0.2 python modules/generate.py .pixi/envs/xclang/opt/xclang/bin/clang++.exe
+```
+
+Pass `--check` to compare the generated interface with the checked-in file.
+
 ## Python and NumPy
 
 The locked `mne` environment includes NumPy, edfio, pyEDFlib and MNE. The binding task builds and installs fastbdf from the current checkout before running the Python tests.

@@ -64,6 +64,38 @@ jobs:
           cmake --build build/consumer --config Release
           ctest --test-dir build/consumer -C Release --output-on-failure
 
+  modules:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        simd: ['ON', 'OFF']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: prefix-dev/setup-pixi@82d477f15f3a381dbcc8adc1206ce643fe110fb7 # v0.9.3
+        with:
+          pixi-version: v0.76.2
+          manifest-path: pyproject.toml
+          environments: xclang
+          locked: true
+      - name: Check the public clice exports
+        if: matrix.simd == 'ON'
+        run: |
+          python -m pip install clice==1.0.0.2
+          python modules/generate.py .pixi/envs/xclang/opt/xclang/bin/clang++.exe --check
+      - name: Build and consume the relocated module package
+        shell: bash
+        run: |
+          toolchain="$PWD/.pixi/envs/xclang/opt/xclang/lib/cmake/xclang/toolchain.cmake"
+          args=(-G Ninja --toolchain "$toolchain" -DCMAKE_BUILD_TYPE=Release)
+          cmake -S . -B build/package "${args[@]}" -DFASTBDF_BUILD_MODULES=ON -DFASTBDF_USE_SIMD=${{ matrix.simd }}
+          cmake --build build/package
+          cmake --install build/package --prefix build/staging
+          cmake -E rename build/staging "build/relocated package"
+          cmake -S tests/consumer -B build/consumer "${args[@]}" -DTEST_FASTBDF_MODULE=ON \
+            -DCMAKE_PREFIX_PATH="$PWD/build/relocated package"
+          cmake --build build/consumer
+          ctest --test-dir build/consumer --output-on-failure
+
   biosig:
     runs-on: ubuntu-24.04
     steps:
