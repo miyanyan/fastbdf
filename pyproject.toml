@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "fastbdf"
-version = "0.1.0"
+version = "0.0.1"
 description = "Native EDF and BDF signal reader and writer for NumPy"
 readme = "README.md"
 license = "Apache-2.0"
@@ -13,6 +13,7 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.26"]
 
 [project.urls]
+Changelog = "https://github.com/miyanyan/fastbdf/releases"
 Repository = "https://github.com/miyanyan/fastbdf"
 Issues = "https://github.com/miyanyan/fastbdf/issues"
 
@@ -20,6 +21,25 @@ Issues = "https://github.com/miyanyan/fastbdf/issues"
 cmake.source-dir = "python"
 wheel.packages = []
 wheel.py-api = "cp312"
+
+[tool.cibuildwheel]
+archs = ["native"]
+# cibuildwheel reuses the cp312-abi3 wheel when testing newer CPython versions.
+build = "cp31{0,1,2,3,4,5}-*"
+skip = "*-musllinux*"
+test-command = "python {project}/tests/wheel.py"
+config-settings = { "cmake.define.XCLANG_VERSION" = "23.1.5.2", "cmake.version" = ">=3.28" }
+
+[tool.cibuildwheel.windows]
+test-requires = ["pefile"]
+environment = { CMAKE_GENERATOR = "Ninja", CMAKE_ARGS = "-DXCLANG_TARGET=x86_64-pc-windows-msvc -DXCLANG_STDLIB=platform" }
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "13.0" }
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]

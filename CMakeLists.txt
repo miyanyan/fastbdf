@@ -17,7 +17,7 @@ if(FASTBDF_BENCHMARKS)
     list(APPEND VCPKG_MANIFEST_FEATURES benchmarks)
 endif()
 
-project(fastbdf VERSION 0.1.0 LANGUAGES CXX)
+project(fastbdf VERSION 0.0.1 LANGUAGES CXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 

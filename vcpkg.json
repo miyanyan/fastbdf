@@ -1,6 +1,6 @@
 {
   "name": "fastbdf",
-  "version-semver": "0.1.0",
+  "version-semver": "0.0.1",
   "description": "Header-only C++20 EDF and BDF signal I/O",
   "license": "Apache-2.0",
   "homepage": "https://github.com/miyanyan/fastbdf",

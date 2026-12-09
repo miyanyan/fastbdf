@@ -51,6 +51,36 @@ pixi run --locked -e mne test-binding
 pixi run --locked -e mne test-mne
 ```
 
+### Distribution builds
+
+The **Python distributions** workflow builds and tests wheels on Windows x64,
+Linux x86-64 and AArch64 (manylinux_2_28), and macOS Intel and Apple Silicon
+(macOS 13+). Each platform produces CPython 3.10 and 3.11 wheels and a
+`cp312-abi3` wheel for standard CPython 3.12 and later.
+
+Wheel builds use xclang. On Windows its `x86_64-pc-windows-msvc` target
+links Microsoft's STL statically and uses the system UCRT. Linux and macOS
+link xclang's libc++ into the extension. The wheel test checks the runtime
+imports and writes and reads a BDF+ recording with Status samples and an event.
+Download the wheels and source archive from the `fastbdf-distributions`
+artifact after the workflow passes its strict Twine check.
+
+### Publishing to PyPI
+
+Before the first release, register a GitHub pending publisher in the
+[PyPI account publishing settings](https://pypi.org/manage/account/publishing/).
+Use project `fastbdf`, owner `miyanyan`, repository `fastbdf`, workflow
+`wheels.yml` and environment `pypi`. The publish job requests a short-lived
+credential through GitHub OIDC.
+
+To release, add a `## <project.version>` section to [CHANGELOG.md](CHANGELOG.md)
+with the user-facing changes in English. Push a tag named `v<project.version>` on the release commit
+(for example, `v0.0.1` for version `0.0.1` in `pyproject.toml`).
+CI checks the tag before starting the wheel builds. Once all builds, tests
+and the Twine check pass, the publish job uploads the checked artifact to PyPI.
+The next job publishes the matching changelog section as the GitHub Release notes.
+PRs and manual workflow runs produce downloadable artifacts only.
+
 ## Benchmarks
 
 Run the comparisons shown in the README from the repository root with the C++ prerequisites above. Pixi builds the Python binding and Release executables. CTest runs one benchmark process at a time.
