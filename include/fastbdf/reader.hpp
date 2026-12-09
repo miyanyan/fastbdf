@@ -687,20 +687,31 @@ private:
             return;
         }
 
+        if (strategy == WindowRead::whole_records && end_record - first_record == 1 && !file_.mapped()) {
+            // Waveform IDs follow file order. Keep the original read end so truncation is still detected.
+            const auto first_id = signals.front() == 0 ? 0 : std::ranges::min(signals);
+            const auto prefix = channel(first_id).offset;
+            const auto size = static_cast<std::size_t>(header_.record_bytes - prefix);
+            auto buffer = std::make_unique_for_overwrite<char[]>(size);
+            file_.read_at(header_.header_bytes + first_record * header_.record_bytes + prefix, {buffer.get(), size},
+                          prefix);
+            for (std::size_t i = 0; i < signals.size(); ++i) {
+                const auto& ch = channel(signals[i]);
+                decode_window_record(ch, bounds[i], first_record, buffer.get() + (ch.offset - prefix),
+                                     window_row(result, i));
+            }
+            return;
+        }
+
         const bool grouped = strategy == WindowRead::adjacent_channels;
         const auto batch = grouped ? 1 : records_per_batch();
-        auto block_offset = grouped ? channel(signals.front()).offset : 0;
-        if (!grouped && end_record - first_record == 1 && signals.front() != 0 && !file_.mapped()) {
-            // Waveform IDs follow file order. Keep the original read end so truncation is still detected.
-            block_offset = channel(std::ranges::min(signals)).offset;
-        }
-        const auto block_bytes = grouped ? selected_bytes : header_.record_bytes - block_offset;
+        const auto block_offset = grouped ? channel(signals.front()).offset : 0;
+        const auto block_bytes = grouped ? selected_bytes : header_.record_bytes;
         std::vector<char> buffer;
         for (auto r = first_record; r < end_record;) {
             const auto n = (std::min)(batch, end_record - r);
             buffer.resize(static_cast<std::size_t>(detail::product(n, block_bytes)));
-            file_.read_at(header_.header_bytes + r * header_.record_bytes + block_offset, buffer,
-                          grouped ? 0 : block_offset);
+            file_.read_at(header_.header_bytes + r * header_.record_bytes + block_offset, buffer);
 
             for (std::size_t i = 0; i < signals.size(); ++i) {
                 const auto& ch = channel(signals[i]);
