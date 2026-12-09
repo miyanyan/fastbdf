@@ -216,7 +216,8 @@ public:
         }
         if (record >= header_.records) return sample_count(id);
 
-        const auto delta = time - record_start(record);
+        // In a continuous recording the same division gives the record and its elapsed time.
+        const auto delta = header_.discontinuous ? time - record_start(record) : time % header_.info.record_duration;
         if (delta >= header_.info.record_duration) return (record + 1) * spr;
         return record * spr + sample_offset_at_or_after(delta, spr, static_cast<std::uint64_t>(duration));
     }
