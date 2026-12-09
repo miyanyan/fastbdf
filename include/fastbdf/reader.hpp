@@ -406,21 +406,21 @@ private:
     std::size_t read_at_impl(std::size_t signal, std::uint64_t first, Row out) const
     {
         const auto& ch = channel(signal);
-        const auto total = sample_count(signal);
+        const auto spr = ch.spec.samples_per_record;
+        const auto total = detail::product(header_.records, spr);
         if (first > total) throw Error("Sample offset out of range");
         auto count = static_cast<std::size_t>(std::min<std::uint64_t>(out.size(), total - first));
         if (!count) return 0;
 
-        const auto spr = ch.spec.samples_per_record;
         const auto first_record = first / spr;
-        const auto last_record = (first + count - 1) / spr;
+        const auto offset = first % spr;
 
         std::array<char, 1024> small_buffer;
         const auto channel_bytes = detail::product(spr, header_.width);
         const bool small_read = count <= small_buffer.size() / header_.width;
-        if (small_read && (first_record == last_record || channel_bytes == header_.record_bytes)) {
+        if (small_read && (count <= spr - offset || channel_bytes == header_.record_bytes)) {
             file_.read_at(
-                header_.header_bytes + first_record * header_.record_bytes + ch.offset + (first % spr) * header_.width,
+                header_.header_bytes + first_record * header_.record_bytes + ch.offset + offset * header_.width,
                 std::span<char>(small_buffer).first(count * header_.width));
             detail::decode(header_.width, reinterpret_cast<const unsigned char*>(small_buffer.data()),
                            out.subspan(0, count), ch.spec);
@@ -428,6 +428,7 @@ private:
         }
 
         // Coalesce short reads across nearby records, including low-rate channels in mixed-rate files.
+        const auto last_record = (first + count - 1) / spr;
         constexpr std::size_t min_record_bytes_for_split_read = 64 * 1024;
         const bool short_boundary_read =
             small_read && last_record - first_record == 1 && header_.record_bytes >= min_record_bytes_for_split_read;
@@ -713,6 +714,23 @@ private:
             for (std::size_t i = 0; i < signals.size(); ++i) {
                 const auto& ch = channel(signals[i]);
                 const auto row = window_row(result, i);
+                if constexpr (requires { row.data(); }) {
+                    const auto spr = ch.spec.samples_per_record;
+                    const auto base = r * spr;
+                    if (n > 1 && bounds[i].first <= base && bounds[i].second >= (r + n) * spr) {
+                        const auto* first = reinterpret_cast<const unsigned char*>(buffer.get() + (ch.offset - offset));
+                        const auto blocks = [&](auto decode_block) {
+                            for (std::size_t j = 0; j < n; ++j)
+                                decode_block(first + j * stride, row.subspan(base - bounds[i].first + j * spr, spr));
+                        };
+                        using T = typename decltype(row)::value_type;
+                        if (header_.width == detail::edf_spec.sample_bytes)
+                            detail::with_sample_decoder<detail::edf_spec.sample_bytes, T>(ch.spec, spr, blocks);
+                        else
+                            detail::with_sample_decoder<detail::bdf_spec.sample_bytes, T>(ch.spec, spr, blocks);
+                        continue;
+                    }
+                }
                 for (auto rec = r; rec < r + n; ++rec) {
                     const auto* data = buffer.get() + (rec - r) * stride + (ch.offset - offset);
                     decode_window_record(ch, bounds[i], rec, data, row);
