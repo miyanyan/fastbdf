@@ -609,6 +609,48 @@ TEST(SampleCodec, PreservesEndpointsInBlocksAndTail)
     }
 }
 
+TEST(SampleCodec, QuantizedBytesMatchScalarAtCodeBoundaries)
+{
+    for (unsigned width : {2u, 3u}) {
+        const auto full = width == 2 ? detail::edf_spec.digital_range : detail::bdf_spec.digital_range;
+        for (const auto digital : {full, DigitalRange{-100, 200}, DigitalRange{11, 249}}) {
+            for (const auto physical : {PhysicalRange{-100, 100}, PhysicalRange{100, -100}, PhysicalRange{19, -7}}) {
+                const SignalSpec signal{.physical_range = physical, .digital_range = digital};
+                const double gain = (physical.max - physical.min) / (digital.max - digital.min);
+                const double offset = physical.max / gain - digital.max;
+                const auto check = [&]<class T>() {
+                    const auto largest = (std::numeric_limits<T>::max)();
+                    std::vector<T> samples{-largest, largest, T(physical.min), T(physical.max), -T(0), T(0)};
+                    for (const int code : {digital.min + 1, (digital.min + digital.max) / 2, digital.max - 1}) {
+                        const T boundary = static_cast<T>((code + offset) * gain);
+                        samples.push_back(std::nextafter(boundary, -largest));
+                        samples.push_back(boundary);
+                        samples.push_back(std::nextafter(boundary, largest));
+                    }
+                    // Independent scalar reference, with the original endpoint overrides and truncation.
+                    std::vector<char> expected(1, '!');
+                    for (double x : samples) {
+                        auto code = digital.min;
+                        if (gain > 0 ? x >= physical.max : x <= physical.max)
+                            code = digital.max;
+                        else if (gain > 0 ? x > physical.min : x < physical.min)
+                            code = static_cast<std::int32_t>(
+                                std::clamp(x / gain - offset, double(digital.min), double(digital.max)));
+                        for (unsigned j = 0; j < width; ++j)
+                            expected.push_back(static_cast<char>(static_cast<std::uint32_t>(code) >> (8 * j)));
+                    }
+                    expected.push_back('!');
+                    std::vector<char> encoded(expected.size(), '!');
+                    detail::encode_finite_channel(width, std::span<const T>(samples), signal, encoded.data() + 1);
+                    EXPECT_EQ(encoded, expected);
+                };
+                check.template operator()<float>();
+                check.template operator()<double>();
+            }
+        }
+    }
+}
+
 TEST_F(NativeTest, RejectsNonAsciiSignalLabel)
 {
     RecordingInfo invalid_header;
@@ -645,4 +687,4 @@ TEST_F(NativeTest, BdfEndpointsAndSanitizedAnnotationRoundTrip)
 
 INSTANTIATE_TEST_SUITE_P(EdfAndBdf, ClassicFormats, ::testing::Bool(),
                          [](const ::testing::TestParamInfo<bool>& info) { return info.param ? "Bdf" : "Edf"; });
-} // namespace
+}  // namespace

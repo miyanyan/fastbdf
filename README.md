@@ -125,30 +125,46 @@ In C++, the third constructor argument defaults to `fastbdf::FileAccess::positio
 
 ## Benchmarks
 
-On the same 16-channel, 256 Hz recording, how much time does each library spend opening the file, returning samples, or writing a new file? These measurements use fastbdf 0.0.1 on a Ryzen 7 9700X running Ubuntu 24.04 under WSL2, with a warm file cache. Each file contains 120 seconds of data. Times are **milliseconds** except the single-request P95 in **microseconds**. Other rows show medians over seven runs.
+Writing 491,520 float64 samples took **0.80 ms for EDF** and **1.01 ms for BDF** with fastbdf, compared with 1.00 ms and 2.58 ms with edfio. All six libraries wrote the same 16-channel, 256 Hz, 120-second recording. Timing includes channel setup, encoding and closing the file. These results use the source build at `f38c255` on a Ryzen 7 9700X running Ubuntu 24.04 under WSL2.
 
-![Relative elapsed time for six libraries across seven EDF and BDF workloads. Each row uses its fastest result as 1×.](docs/assets/benchmark-en.png)
+![Median write times for six libraries and the effect of quantization optimization on fastbdf, in milliseconds.](docs/assets/benchmark-en.png)
+
+In a separate comparison, the two fastbdf builds alternated on each repetition. Both already batched records within `write_signals`. Quantization sped up **EDF / BDF writes by 2.31× / 1.90× on Linux** and **1.47× / 1.50× on Windows** (30 timings per build and format). For C++ callers writing one record per call, the Linux native benchmark measured EDF at 9.85 → 7.46 ms and BDF at 10.61 → 8.79 ms for 1,024 records. [Paired Python timings](docs/results/2026-12-09/quantization/write-pairs.json) · [Native C++ timings](docs/results/2026-12-09/quantization/native-write.json)
+
+<details>
+<summary>Opening and reading recordings · six workloads</summary>
+
+![EDF and BDF read times by library for opening, first 10 seconds, full recording, random requests, random sessions and annotations.](docs/assets/benchmark-reads-en.png)
+
+Each random session opens the file, reads 64 windows of 64 digital samples, then closes it. BioSig decodes the recording on the first digital request. edfio loads BDF samples on open. MNE exposes calibrated samples, so its two digital-code cells are empty. The Plus workload reads the text, onset and duration of 120 annotations.
+
+</details>
+
+<details>
+<summary>All six libraries · detailed timings</summary>
+
+The table shows warm-cache medians over 30 repetitions in **milliseconds**. Random-request P95 is in **microseconds**, pooled across 1,920 requests per library and format. All supported waveform results are checked sample by sample.
 
 | Format | Workload | fastbdf | edfio | pyEDFlib | MNE | EDFlib | BioSig |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| EDF | Open + close | 0.016 | 0.148 | 0.023 | 0.818 | 0.040 | 0.141 |
-| EDF | First 10 s | 0.145 | 0.588 | 1.207 | 1.724 | 1.260 | 0.464 |
-| EDF | Full recording | 0.251 | 1.420 | 11.746 | 3.562 | 9.384 | 1.042 |
-| EDF | Random 64 samples, P95 (µs) | 2.31 | 12.42 | 6.34 | — | 5.43 | 4.56 |
-| EDF | Random session | 0.127 | 0.764 | 0.390 | — | 0.338 | 1.280 |
-| EDF | Plus annotations | 0.143 | 0.690 | 0.352 | 3.055 | 0.275 | 0.344 |
-| EDF | Write + finalize | 1.594 | 0.979 | 5.189 | 5.487 | 1.339 | 1.115 |
-| BDF | Open + close | 0.029 | 7.493 | 0.062 | 1.176 | 0.060 | 0.156 |
-| BDF | First 10 s | 0.065 | 8.167 | 1.224 | 1.448 | 1.187 | 0.285 |
-| BDF | Full recording | 0.540 | 9.590 | 13.541 | 3.538 | 13.407 | 1.278 |
-| BDF | Random 64 samples, P95 (µs) | 3.66 | 8.10 | 10.90 | — | 7.67 | 9.86 |
-| BDF | Random session | 0.182 | 8.725 | 0.534 | — | 0.471 | 3.174 |
-| BDF | Plus annotations | 0.140 | 8.384 | 0.510 | 4.348 | 0.291 | 0.345 |
-| BDF | Write + finalize | 1.970 | 2.576 | 5.664 | — | 1.831 | 1.385 |
+| EDF | Open + close | 0.023 | 0.134 | 0.021 | 0.770 | 0.040 | 0.138 |
+| EDF | First 10 s | 0.161 | 0.490 | 1.080 | 1.370 | 1.142 | 0.356 |
+| EDF | Full recording | 0.566 | 1.706 | 12.238 | 3.815 | 9.630 | 1.166 |
+| EDF | Random 64 samples, P95 (µs) | 2.11 | 9.92 | 5.42 | — | 5.62 | 3.55 |
+| EDF | Random session | 0.143 | 0.646 | 0.351 | — | 0.328 | 1.222 |
+| EDF | Plus annotations | 0.127 | 0.526 | 0.352 | 2.639 | 0.202 | 0.279 |
+| EDF | Write + finalize | 0.796 | 1.000 | 5.397 | 5.612 | 1.402 | 1.184 |
+| BDF | Open + close | 0.039 | 7.462 | 0.067 | 1.196 | 0.061 | 0.189 |
+| BDF | First 10 s | 0.111 | 7.913 | 1.282 | 1.620 | 1.200 | 0.281 |
+| BDF | Full recording | 0.902 | 9.801 | 14.229 | 3.448 | 13.647 | 1.388 |
+| BDF | Random 64 samples, P95 (µs) | 3.28 | 6.13 | 6.90 | — | 6.30 | 4.37 |
+| BDF | Random session | 0.175 | 7.254 | 0.447 | — | 0.414 | 2.683 |
+| BDF | Plus annotations | 0.150 | 7.372 | 0.458 | 4.208 | 0.271 | 0.324 |
+| BDF | Write + finalize | 1.007 | 2.580 | 6.018 | 7.796 | 1.954 | 1.347 |
 
-The Plus rows read 120 annotations, including their onsets and durations. The random session includes open, 64 requests and close. BioSig decodes the fixture on the first digital request. edfio loads BDF samples on open. MNE returns calibrated samples and supports EDF export through edfio. A dash marks the corresponding unsupported operations. The write rows include waveform encoding and file finalization. Every supported waveform result is checked sample by sample.
+</details>
 
-[Run the benchmark and inspect its methodology](benchmarks/comparison/README.md) · [Raw observations and versions](docs/results/2026-12-09/comparison.json) · [Mixed-rate, public-recording and native C++ benchmarks](docs/benchmark-2026-12-08.md)
+[Benchmark method and reproduction steps](benchmarks/comparison/README.md) · [Raw observations and library versions](docs/results/2026-12-09/quantization/comparison.json) · [Mixed-rate, public-recording and native C++ benchmarks](docs/benchmark-2026-12-08.md)
 
 ## Format support
 

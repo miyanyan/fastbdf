@@ -73,11 +73,12 @@ public:
         if (next_signal_ || samples.size() != layout_.data_bytes / layout_.sample_bytes)
             throw Error("record sample count or channel order mismatch");
 
+        detail::validate_finite_samples(samples);
         record_buffer_.resize(layout_.data_bytes);
         std::size_t pos = 0;
         for (const auto& signal : info_.signals) {
-            detail::encode_channel(layout_.sample_bytes, samples.subspan(pos, signal.samples_per_record), signal,
-                                   record_buffer_.data() + pos * layout_.sample_bytes);
+            detail::encode_finite_channel(layout_.sample_bytes, samples.subspan(pos, signal.samples_per_record), signal,
+                                          record_buffer_.data() + pos * layout_.sample_bytes);
             pos += signal.samples_per_record;
         }
         emit_record(record_buffer_.data());
@@ -109,23 +110,16 @@ public:
         }
         check_record_batch_size(records);
 
-        for (const auto& channel : channels) {
-            std::visit(
-                [](auto values) {
-                    using T = typename decltype(values)::value_type;
-                    if constexpr (PhysicalSample<T>) {
-                        if (!std::ranges::all_of(values, [](T x) { return (std::isfinite)(x); }))
-                            throw Error("non-finite physical sample");
-                    }
-                },
-                channel);
-        }
+        for (const auto& channel : channels)
+            std::visit([](auto values) { detail::validate_finite_samples(values); }, channel);
 
-        for (std::size_t record = 0; record < records; ++record) {
-            for (std::size_t i = 0; i < channels.size(); ++i) {
-                const auto n = info_.signals[i].samples_per_record;
-                std::visit([&](auto values) { write_channel(i, values.subspan(record * n, n)); }, channels[i]);
-            }
+        // Submit every chunk, including the tail, before this call returns.
+        const auto per_write = (std::max)(std::size_t{1}, chunk_bytes / layout_.record_bytes);
+        for (std::size_t first = 0; first < records;) {
+            const auto count = (std::min)(per_write, records - first);
+            encode_signal_chunk(channels, first, count);
+            write_record_chunk(record_buffer_.data(), count);
+            first += count;
         }
     }
 
@@ -152,7 +146,7 @@ public:
         // Classic records already have the on-disk layout. Plus records need
         // space for the timekeeping and annotation channels during this call.
         const std::size_t max_bytes =
-            layout_.plus ? 64 * 1024 : static_cast<std::size_t>((std::numeric_limits<std::streamsize>::max)());
+            layout_.plus ? chunk_bytes : static_cast<std::size_t>((std::numeric_limits<std::streamsize>::max)());
         const auto per_write = (std::max)(std::size_t{1}, max_bytes / layout_.record_bytes);
         while (!bytes.empty()) {
             const auto n = (std::min)(bytes.size() / layout_.data_bytes, per_write);
@@ -228,6 +222,8 @@ public:
     }
 
 private:
+    static constexpr std::size_t chunk_bytes = 64 * 1024;
+
     RecordingInfo info_;
     WriterOptions options_;
     std::ofstream output_;
@@ -298,8 +294,9 @@ private:
         const auto& s = info_.signals[channel];
         if (samples.size() != s.samples_per_record) throw Error("channel sample count mismatch");
 
+        detail::validate_finite_samples(samples);
         record_buffer_.resize(layout_.data_bytes);
-        detail::encode_channel(layout_.sample_bytes, samples, s, record_buffer_.data() + channel_offset_);
+        detail::encode_finite_channel(layout_.sample_bytes, samples, s, record_buffer_.data() + channel_offset_);
 
         if (channel + 1 == info_.signals.size()) {
             emit_record(record_buffer_.data());
@@ -326,11 +323,44 @@ private:
 
     void write_bytes(const char* data, std::size_t size) { output_.write(data, static_cast<std::streamsize>(size)); }
 
+    std::string annotation_block(std::uint64_t record) const
+    {
+        auto block = detail::timekeeping(info_, record);
+        block.resize(layout_.record_bytes - layout_.data_bytes, '\0');
+        return block;
+    }
+
+    void encode_signal_chunk(std::span<const SignalSamples> channels, std::size_t first, std::size_t count)
+    {
+        record_buffer_.resize(count * layout_.record_bytes);
+        std::size_t offset = 0;
+        for (std::size_t i = 0; i < channels.size(); ++i) {
+            if (i == layout_.annotation_index) offset += layout_.record_bytes - layout_.data_bytes;
+            const auto& signal = info_.signals[i];
+            const auto n = signal.samples_per_record;
+            std::visit(
+                [&](auto values) {
+                    for (std::size_t j = 0; j < count; ++j) {
+                        auto* dest = record_buffer_.data() + j * layout_.record_bytes + offset;
+                        detail::encode_finite_channel(layout_.sample_bytes, values.subspan((first + j) * n, n), signal,
+                                                      dest);
+                    }
+                },
+                channels[i]);
+            offset += n * layout_.sample_bytes;
+        }
+        if (layout_.plus) {
+            for (std::size_t j = 0; j < count; ++j) {
+                auto* dest = record_buffer_.data() + j * layout_.record_bytes + layout_.annotation_offset;
+                std::ranges::copy(annotation_block(records_ + j), dest);
+            }
+        }
+    }
+
     template<class Append>
     void write_record_parts(const char* data, std::uint64_t record, Append append) const
     {
-        auto block = layout_.plus ? detail::timekeeping(info_, record) : std::string{};
-        if (layout_.plus) block.resize(options_.annotation_bytes_per_signal * options_.annotation_signals, '\0');
+        auto block = layout_.plus ? annotation_block(record) : std::string{};
 
         if (layout_.annotation_offset) append(data, layout_.annotation_offset);
         if (layout_.plus) append(block.data(), block.size());
@@ -359,6 +389,11 @@ private:
             data = record_buffer_.data();
         }
 
+        write_record_chunk(data, count);
+    }
+
+    void write_record_chunk(const char* data, std::size_t count)
+    {
         write_bytes(data, count * layout_.record_bytes);
         check_io();
         records_ += count;

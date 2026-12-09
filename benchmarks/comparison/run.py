@@ -195,7 +195,7 @@ def write(name, path, data, lib):
         with mne.io.RawArray(data * 1e-6, info, verbose="ERROR") as raw:
             raw.export(
                 path,
-                fmt="edf",
+                fmt=path.suffix[1:],
                 physical_range=(-100, 100),
                 overwrite=True,
                 verbose="ERROR",
@@ -246,10 +246,6 @@ def run_format(directory, suffix, data, lib, args):
         if work == "digital64":
             unavailable["MNE"] = (
                 "Raw exposes calibrated samples, without a public digital-code read."
-            )
-        if work == "write" and suffix == "bdf":
-            unavailable["MNE"] = (
-                "Raw.export supports EDF export through edfio, without a BDF exporter."
             )
         engines = [name for name in LIBRARIES if name not in unavailable]
         for run in range(args.repeats + 1):

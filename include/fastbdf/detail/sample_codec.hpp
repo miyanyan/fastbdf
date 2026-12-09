@@ -185,8 +185,17 @@ inline void pack_samples(std::span<const T> samples, char* dest, Convert convert
     }
 }
 
+template<class T>
+inline void validate_finite_samples(std::span<const T> samples)
+{
+    if constexpr (PhysicalSample<T>) {
+        if (!std::ranges::all_of(samples, [](T x) { return (std::isfinite)(x); }))
+            throw Error("non-finite physical sample");
+    }
+}
+
 template<std::size_t Width, DigitalSample T>
-inline void encode(std::span<const T> samples, const SignalSpec& signal, char* dest)
+inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
     pack_samples<Width>(samples, dest, [&](T sample) {
         return std::clamp<std::int32_t>(sample, signal.digital_range->min, signal.digital_range->max);
@@ -194,7 +203,7 @@ inline void encode(std::span<const T> samples, const SignalSpec& signal, char* d
 }
 
 template<std::size_t Width, PhysicalSample T>
-inline void encode(std::span<const T> samples, const SignalSpec& signal, char* dest)
+inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
     const auto digital = *signal.digital_range;
     const auto physical = signal.physical_range;
@@ -214,8 +223,19 @@ inline void encode(std::span<const T> samples, const SignalSpec& signal, char* d
     const bool normal_gain = std::isnormal(bitvalue);
     const double offset = normal_gain ? physical.max / bitvalue - digital.max : 0;
 
+    // When truncation reproduces both endpoint codes, monotonicity keeps
+    // every interior code in range. Clamp the input before dividing so even
+    // very large finite samples cannot overflow the conversion.
+    if (normal_gain && std::trunc(physical.min / bitvalue - offset) == digital.min &&
+        std::trunc(physical.max / bitvalue - offset) == digital.max) {
+        const auto n = encode_linear_blocks<Width>(samples, dest, low.physical, high.physical, bitvalue, offset);
+        pack_samples<Width>(samples.subspan(n), dest + n * Width, [&](double x) {
+            return static_cast<std::int32_t>(std::clamp(x, low.physical, high.physical) / bitvalue - offset);
+        });
+        return;
+    }
+
     pack_samples<Width>(samples, dest, [&](double x) {
-        if (!(std::isfinite)(x)) throw Error("non-finite physical sample");
         if (x <= low.physical) return low.code;
         if (x >= high.physical) return high.code;
 
@@ -234,12 +254,12 @@ inline void encode(std::span<const T> samples, const SignalSpec& signal, char* d
 }
 
 template<class T>
-inline void encode_channel(std::size_t width, std::span<const T> samples, const SignalSpec& signal, char* dest)
+inline void encode_finite_channel(std::size_t width, std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
     if (width == bdf_spec.sample_bytes)
-        encode<bdf_spec.sample_bytes>(samples, signal, dest);
+        encode_finite<bdf_spec.sample_bytes>(samples, signal, dest);
     else
-        encode<edf_spec.sample_bytes>(samples, signal, dest);
+        encode_finite<edf_spec.sample_bytes>(samples, signal, dest);
 }
 
 } // namespace fastbdf::detail
