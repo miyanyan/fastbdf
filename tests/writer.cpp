@@ -89,12 +89,13 @@ TEST_F(WriterTest, RejectsNegativeDurationAndEmptyFinish)
     EXPECT_FALSE(w.finished());
 }
 
-TEST_F(WriterTest, RejectsNonFiniteBatchBeforeWritingAnyOfItsRecords)
+template<PhysicalSample T>
+void check_nonfinite_batch(const std::filesystem::path& path, RecordingInfo info)
 {
     info.format = Format::edf;
     auto writer = Writer::create(path, info);
-    using Limits = std::numeric_limits<double>;
-    std::array<double, 9> samples{};
+    using Limits = std::numeric_limits<T>;
+    std::array<T, 9> samples{};
     const std::array<std::int16_t, 9> digital{};
     const std::array<Writer::SignalSamples, 2> batch{std::span(digital), std::span(samples)};
     samples[0] = -(Limits::max)();
@@ -121,7 +122,13 @@ TEST_F(WriterTest, RejectsNonFiniteBatchBeforeWritingAnyOfItsRecords)
     writer.finish();
 }
 
-TEST_F(WriterTest, PacksInt32EdfBlocksAndTailInChannelRange)
+TEST_F(WriterTest, RejectsNonFiniteBatchBeforeWritingAnyOfItsRecords)
+{
+    check_nonfinite_batch<float>(path, info);
+    check_nonfinite_batch<double>(path, info);
+}
+
+TEST_F(WriterTest, PacksEdfDigitalBlocksAndTailInChannelRange)
 {
     info.format = Format::edf;
     info.signals.resize(1);
@@ -134,10 +141,17 @@ TEST_F(WriterTest, PacksInt32EdfBlocksAndTailInChannelRange)
         info.signals.front().digital_range = range;
         auto writer = Writer::create(path, info);
         writer.write_record(codes);
+        std::array<std::int16_t, codes.size()> narrow;
+        std::ranges::transform(codes, narrow.begin(), [](std::int32_t code) {
+            return static_cast<std::int16_t>(std::clamp(code, -32768, 32767));
+        });
+        writer.write_record(narrow);
         writer.finish();
         const auto bytes = contents(path);
-        for (std::size_t i = 0; i < codes.size(); ++i)
+        for (std::size_t i = 0; i < codes.size(); ++i) {
             EXPECT_EQ(sample(bytes, 512 + i * 2), std::clamp(codes[i], range.min, range.max));
+            EXPECT_EQ(sample(bytes, 512 + (codes.size() + i) * 2), std::clamp<int>(narrow[i], range.min, range.max));
+        }
     }
 }
 

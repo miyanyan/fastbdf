@@ -471,7 +471,7 @@ TEST_F(ReaderTest, InferredCountsStillValidateHeadersAndCompleteRecords)
     EXPECT_ERROR_CODE(open(), Errc::invalid_file);
 }
 
-TEST_F(ReaderTest, DenseSingleRecordWindowKeepsRowOrderAndChecksRecordEnd)
+TEST_F(ReaderTest, DenseWindowsKeepRowOrderAndCheckRecordEnd)
 {
     RecordingInfo info{.format = Format::edf};
     for (const auto* label : {"prefix", "A", "B", "suffix"})
@@ -490,10 +490,14 @@ TEST_F(ReaderTest, DenseSingleRecordWindowKeepsRowOrderAndChecksRecordEnd)
     const std::vector<std::int32_t> a{5, 6}, b{9, 10};
     EXPECT_EQ(rows, (std::vector{b, a, b}));
 
+    const TimeRange across{750ms, 1250ms};
+    reader.read_digital_into(ids, across, rows);
+    EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{11, 8}, {7, 4}, {11, 8}}));
+
     const auto all = reader.select_unique({"prefix", "A", "B", "suffix"});
-    const auto failure = [&](const auto& channels) {
+    const auto failure = [&](const auto& channels, TimeRange window) {
         try {
-            reader.read_digital_into(channels, range, rows);
+            reader.read_digital_into(channels, window, rows);
         }
         catch (const Error& e) {
             return std::pair{e.code(), std::string(e.what())};
@@ -503,9 +507,10 @@ TEST_F(ReaderTest, DenseSingleRecordWindowKeepsRowOrderAndChecksRecordEnd)
     };
     const auto size = fs::file_size(path);
     // EOF after the selected channels, inside the skipped prefix, and before the record.
-    for (const auto missing : {1, 25, 64}) {
+    for (const auto missing : {1, 25, 60, 64}) {
         fs::resize_file(path, size - missing);
-        EXPECT_EQ(failure(ids), failure(all));
+        EXPECT_EQ(failure(ids, range), failure(all, range));
+        EXPECT_EQ(failure(ids, across), failure(all, across));
     }
 }
 

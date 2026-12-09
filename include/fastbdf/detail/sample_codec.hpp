@@ -189,17 +189,15 @@ template<class T>
 inline void validate_finite_samples(std::span<const T> samples)
 {
     if constexpr (PhysicalSample<T>) {
-        // libstdc++ unrolls the iterator-based scan for random-access input.
-        if (!std::all_of(samples.begin(), samples.end(), [](T x) { return (std::isfinite)(x); }))
-            throw Error("non-finite physical sample");
+        if (!all_finite(samples)) throw Error("non-finite physical sample");
     }
 }
 
 template<std::size_t Width, DigitalSample T>
 inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
-    if constexpr (Width == edf_spec.sample_bytes && std::same_as<T, std::int32_t>) {
-        const auto n = pack_edf_int32_blocks(samples, dest, *signal.digital_range);
+    if constexpr (Width == edf_spec.sample_bytes) {
+        const auto n = pack_edf_blocks(samples, dest, *signal.digital_range);
         samples = samples.subspan(n);
         dest += n * Width;
     }

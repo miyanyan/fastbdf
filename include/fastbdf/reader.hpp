@@ -696,37 +696,26 @@ private:
             return;
         }
 
-        if (strategy == WindowRead::whole_records && end_record - first_record == 1 && !file_.mapped()) {
-            // Waveform IDs follow file order. Keep the original read end so truncation is still detected.
-            const auto first_id = signals.front() == 0 ? 0 : std::ranges::min(signals);
-            const auto prefix = channel(first_id).offset;
-            const auto size = static_cast<std::size_t>(header_.record_bytes - prefix);
-            auto buffer = std::make_unique_for_overwrite<char[]>(size);
-            file_.read_at(header_.header_bytes + first_record * header_.record_bytes + prefix, {buffer.get(), size},
-                          prefix);
-            for (std::size_t i = 0; i < signals.size(); ++i) {
-                const auto& ch = channel(signals[i]);
-                decode_window_record(ch, bounds[i], first_record, buffer.get() + (ch.offset - prefix),
-                                     window_row(result, i));
-            }
-            return;
-        }
-
         const bool grouped = strategy == WindowRead::adjacent_channels;
-        const auto batch = grouped ? 1 : records_per_batch();
-        const auto block_offset = grouped ? channel(signals.front()).offset : 0;
-        const auto block_bytes = grouped ? selected_bytes : header_.record_bytes;
-        std::vector<char> buffer;
+        const auto batch = grouped ? 1 : (std::min)(records_per_batch(), end_record - first_record);
+        const auto stride = grouped ? selected_bytes : header_.record_bytes;
+        // Start at the first selected channel, retaining the original end of every read.
+        const auto first_id = grouped || signals.front() == 0 ? signals.front() : std::ranges::min(signals);
+        const auto offset = channel(first_id).offset;
+        const auto prefix = grouped ? 0 : offset;
+        const auto capacity = detail::product(batch, stride) - prefix;
+        auto buffer = std::make_unique_for_overwrite<char[]>(static_cast<std::size_t>(capacity));
         for (auto r = first_record; r < end_record;) {
             const auto n = (std::min)(batch, end_record - r);
-            buffer.resize(static_cast<std::size_t>(detail::product(n, block_bytes)));
-            file_.read_at(header_.header_bytes + r * header_.record_bytes + block_offset, buffer);
+            const auto size = static_cast<std::size_t>(n * stride - prefix);
+            file_.read_at(header_.header_bytes + r * header_.record_bytes + offset, {buffer.get(), size}, prefix);
 
             for (std::size_t i = 0; i < signals.size(); ++i) {
                 const auto& ch = channel(signals[i]);
+                const auto row = window_row(result, i);
                 for (auto rec = r; rec < r + n; ++rec) {
-                    const auto* data = buffer.data() + (rec - r) * block_bytes + (ch.offset - block_offset);
-                    decode_window_record(ch, bounds[i], rec, data, window_row(result, i));
+                    const auto* data = buffer.get() + (rec - r) * stride + (ch.offset - offset);
+                    decode_window_record(ch, bounds[i], rec, data, row);
                 }
             }
             r += n;
