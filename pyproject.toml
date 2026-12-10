@@ -99,10 +99,10 @@ scripts = [".cppkits/tools/activate-msvc.bat"]
 CPPKITS_PROFILE = "dev"
 
 [tool.pixi.feature.clice]
-channels = ["https://prefix.dev/miyanyan/miyanyan"]
+channels = ["https://conda.clice.io"]
 
 [tool.pixi.feature.clice.dependencies]
-clice = { version = "==1.0.0", channel = "https://prefix.dev/miyanyan/miyanyan" }
+clice = { version = "==1.2.0", channel = "https://conda.clice.io" }
 pre-commit = "==4.3.0"
 
 [tool.pixi.feature.clice.tasks]
