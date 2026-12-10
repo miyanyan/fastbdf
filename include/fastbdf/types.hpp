@@ -33,10 +33,10 @@ enum class AnnotationMode
     until_recording_ends
 };
 
-enum class RecoveryMode
+enum class RecordCountPolicy
 {
-    strict,
-    complete_records ///< Ignore a partial final record only when the header declares an unknown count (-1).
+    strict, ///< Require whole records and agreement with any known header count.
+    infer   ///< Read all complete records based on file length and skip a partial final record.
 };
 
 enum class AnnotationPosition

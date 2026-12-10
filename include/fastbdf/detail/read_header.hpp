@@ -29,6 +29,7 @@ struct ReadHeader
     std::vector<Channel> channels;
     std::vector<std::size_t> data_channels;
     std::uint64_t records{};
+    std::int64_t declared_records{};
     std::uint64_t header_bytes{};
     std::uint64_t record_bytes{};
     std::uint64_t ignored_tail_bytes{};
@@ -157,7 +158,7 @@ inline std::chrono::sys_seconds parse_start_time(std::string_view date, std::str
     return std::chrono::sys_days{d} + std::chrono::hours{hh} + std::chrono::minutes{mm} + std::chrono::seconds{ss};
 }
 
-inline ReadHeader read_header(const FileSource& file, RecoveryMode recovery)
+inline ReadHeader read_header(const FileSource& file, RecordCountPolicy count_policy)
 {
     ReadHeader header;
     std::array<char, fixed_header::size> fixed{};
@@ -189,8 +190,8 @@ inline ReadHeader read_header(const FileSource& file, RecoveryMode recovery)
     if (hb < 0 || static_cast<std::uint64_t>(hb) != header_size(static_cast<std::size_t>(ns)))
         throw Error("Invalid header length");
     header.header_bytes = static_cast<std::uint64_t>(hb);
-    const auto declared = integer(fixed_header::record_count.read(f), "record count");
-    if (declared < -1) throw Error("Invalid record count");
+    header.declared_records = integer(fixed_header::record_count.read(f), "record count");
+    if (header.declared_records < -1) throw Error("Invalid record count");
     header.info.record_duration = parse_seconds(fixed_header::record_duration.read(f), "record duration");
     if (header.info.record_duration.count() < 0) throw Error("Record duration must be nonnegative");
 
@@ -243,11 +244,12 @@ inline ReadHeader read_header(const FileSource& file, RecoveryMode recovery)
     if (size < header.header_bytes) throw Error("Incomplete header");
     const auto data_bytes = size - header.header_bytes;
     header.ignored_tail_bytes = data_bytes % header.record_bytes;
-    if (header.ignored_tail_bytes && (declared != -1 || recovery != RecoveryMode::complete_records))
-        throw Error("Incomplete data record");
     header.records = data_bytes / header.record_bytes;
-    if (declared >= 0 && static_cast<std::uint64_t>(declared) != header.records)
-        throw Error("Record count does not match file size");
+    if (count_policy == RecordCountPolicy::strict) {
+        if (header.ignored_tail_bytes) throw Error("Incomplete data record");
+        if (header.declared_records >= 0 && static_cast<std::uint64_t>(header.declared_records) != header.records)
+            throw Error("Record count does not match file size");
+    }
 
     parse_identification(header.info);
     return header;

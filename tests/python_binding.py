@@ -739,28 +739,44 @@ def check_bdf_status(path, fmt):
         np.testing.assert_array_equal(events[:, 2], codes)
 
 
-def check_recovery(path):
+def check_record_count_policy(path):
     with fastbdf.Reader(path) as reader:
         header = reader.header
-        assert header.ignored_tail_bytes == 0
-        expected = reader.read_digital(0)[: -reader.signals[0].samples_per_record]
+        count = header.record_count
+        assert header.declared_record_count == count and header.ignored_tail_bytes == 0
+        samples = reader.read_digital(0)
+        per_record = reader.signals[0].samples_per_record
 
-    # Simulate an unfinished recording with one byte missing from its last record.
-    raw = bytearray(path.read_bytes()[:-1])
-    header_bytes = int(raw[184:192])
-    record_bytes = (len(raw) + 1 - header_bytes) // header.record_count
-    raw[236:244] = b"-1      "
-    interrupted = path.with_stem(path.stem + "-interrupted")
-    interrupted.write_bytes(raw)
-    with np.testing.assert_raises_regex(RuntimeError, "Incomplete data record"):
-        fastbdf.Reader(interrupted)
-    for mapped in (False, True):
-        with fastbdf.Reader(interrupted, recover=True, mapped=mapped) as reader:
-            recovered = reader.header
-            np.testing.assert_array_equal(reader.read_digital(0), expected)
-        assert recovered.record_count == header.record_count - 1
-        assert recovered.ignored_tail_bytes == record_bytes - 1
-    assert interrupted.read_bytes() == raw
+    with np.testing.assert_raises_regex(ValueError, "record_count_policy"):
+        fastbdf.Reader(path, record_count_policy="loose")
+
+    original = path.read_bytes()
+    record_bytes = (len(original) - int(original[184:192])) // count
+    copy = path.with_stem(path.stem + "-record-count")
+    for trimmed, actual, tail in ((0, count, 0), (1, count - 1, record_bytes - 1)):
+        for declared in (-1, actual - 1, actual, actual + 1):
+            raw = bytearray(original[: len(original) - trimmed])
+            raw[236:244] = f"{declared:<8}".encode("ascii")
+            copy.write_bytes(raw)
+            if trimmed or declared not in (-1, actual):
+                with np.testing.assert_raises(RuntimeError):
+                    fastbdf.Reader(copy)
+            else:
+                with fastbdf.Reader(copy, record_count_policy="strict") as reader:
+                    assert reader.header.record_count == actual
+                    assert reader.header.declared_record_count == declared
+            for mapped in (False, True):
+                with fastbdf.Reader(
+                    copy, record_count_policy="infer", mapped=mapped
+                ) as reader:
+                    inferred = reader.header
+                    np.testing.assert_array_equal(
+                        reader.read_digital(0), samples[: actual * per_record]
+                    )
+                assert inferred.declared_record_count == declared
+                assert inferred.record_count == actual
+                assert inferred.ignored_tail_bytes == tail
+            assert copy.read_bytes() == raw
 
 
 def main():
@@ -790,7 +806,7 @@ def main():
             check_file(path)
             check_file(path, mapped=False)
             check_file(path, mapped=True)
-            check_recovery(path)
+            check_record_count_policy(path)
         with np.testing.assert_raises(TypeError):
             fastbdf.Reader(path, mapped=None)
         duplicate = Path(directory) / "duplicate.edf"

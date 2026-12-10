@@ -6,7 +6,9 @@
 
 If your code passed `mapped=None` for automatic access, omit the argument or pass `mapped=False`.
 
-For an interrupted recording, open `fastbdf.Reader(path, recover=True)`. If the header is valid and its record count is `-1`, the reader skips an incomplete final record. `reader.header.record_count` gives the number of complete records and `reader.header.ignored_tail_bytes` gives the number of bytes skipped (zero for an aligned file). Samples and annotations come from complete records only. Recovery opens the source read-only. The default reader rejects a partial record.
+The default `record_count_policy="strict"` requires the file to end on a record boundary and checks the number of complete records against the header. A declared count of `-1` means the count is unknown, so the reader derives it from the file length.
+
+Open `fastbdf.Reader(path, record_count_policy="infer")` to read every complete record by file length, even when the file contains more or fewer records than declared. The header snapshot exposes `declared_record_count` (the original value), `record_count` (readable records), and `ignored_tail_bytes` (bytes skipped at the end). For example, a file declaring three records but ending halfway through the third yields two readable records. Both policies open the file read-only and use the same header and annotation parsing rules.
 
 Run `python -m pip install .` from the source directory with Python 3.10+ and a C++20 compiler. This example writes two complete channel arrays at different sampling rates and reads back samples and an event. Physical values use the units in the file header, and annotation times are in nanoseconds.
 
