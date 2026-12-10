@@ -6,6 +6,8 @@
 
 如果旧代码传入了 `mapped=None` 来自动选择读取方式，请省略该参数或改传 `mapped=False`。
 
+异常中断的录制可以用 `fastbdf.Reader(path, recover=True)` 打开。仅当文件头有效、记录数为 `-1` 时，Reader 才会跳过末尾的残缺记录。`reader.header.record_count` 是可读的完整记录数，`reader.header.ignored_tail_bytes` 是跳过的字节数（末尾对齐时为零）。恢复过程只读源文件，样本和注释只取自完整记录。默认模式遇到残缺记录会报错。
+
 在源码目录运行 `python -m pip install .`，需要 Python 3.10+ 和 C++20 编译器。下面用 Python 一次写入两个通道各自的整段数组，再回读样本和事件。物理值保留文件头标明的单位，事件时间以纳秒表示。
 
 ```python

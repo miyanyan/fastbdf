@@ -83,6 +83,7 @@ TimeRange window_range(std::int64_t start_ns, std::int64_t stop_ns)
 struct RecordingHeader : RecordingInfo
 {
     std::uint64_t record_count;
+    std::uint64_t ignored_tail_bytes;
     bool discontinuous;
 
     nb::object start_datetime() const
@@ -102,10 +103,11 @@ class PythonReader
     std::shared_ptr<const Reader> reader_;
 
 public:
-    PythonReader(const std::filesystem::path& path, AnnotationMode mode, bool mapped)
+    PythonReader(const std::filesystem::path& path, AnnotationMode mode, bool mapped, bool recover)
     {
         nb::gil_scoped_release release;
-        reader_ = std::make_shared<Reader>(path, mode, mapped ? FileAccess::mapped : FileAccess::positional);
+        reader_ = std::make_shared<Reader>(path, mode, mapped ? FileAccess::mapped : FileAccess::positional,
+                                           recover ? RecoveryMode::complete_records : RecoveryMode::strict);
     }
 
     std::shared_ptr<const Reader> get() const
@@ -355,6 +357,7 @@ NB_MODULE(fastbdf, m)
             "Full fractional part of the start time, in nanoseconds.")
         .def_prop_ro("record_duration_ns", [](const RecordingHeader& h) { return h.record_duration.count(); })
         .def_ro("record_count", &RecordingHeader::record_count)
+        .def_ro("ignored_tail_bytes", &RecordingHeader::ignored_tail_bytes)
         .def_ro("discontinuous", &RecordingHeader::discontinuous)
         .def_ro("patient", &RecordingHeader::patient)
         .def_ro("recording", &RecordingHeader::recording)
@@ -370,10 +373,11 @@ NB_MODULE(fastbdf, m)
         .def_prop_ro("signals", [](const RecordingHeader& h) { return h.signals; });
 
     nb::class_<PythonReader> cls(m, "Reader");
-    cls.def(nb::init<const std::filesystem::path&, AnnotationMode, bool>(), "path"_a,
-            "annotation_mode"_a = AnnotationMode::all, nb::kw_only(), "mapped"_a = false,
+    cls.def(nb::init<const std::filesystem::path&, AnnotationMode, bool, bool>(), "path"_a,
+            "annotation_mode"_a = AnnotationMode::all, nb::kw_only(), "mapped"_a = false, "recover"_a = false,
             "mapped=False (default) reads by file offset. Set mapped=True to create a read-only memory mapping "
-            "at open. Keep the file unchanged until close().")
+            "at open. Keep the file unchanged until close(). With recover=True, ignore a partial final record "
+            "when the header record count is -1. header.ignored_tail_bytes reports its size.")
         .def("close", &PythonReader::close)
         .def(
             "__enter__",
@@ -387,7 +391,8 @@ NB_MODULE(fastbdf, m)
             "header",
             [](const PythonReader& self) {
                 auto reader = self.get();
-                return RecordingHeader{reader->header(), reader->record_count(), reader->discontinuous()};
+                return RecordingHeader{reader->header(), reader->record_count(), reader->ignored_tail_bytes(),
+                                       reader->discontinuous()};
             },
             "Read-only snapshot of the file header, available after the reader closes.")
         .def_prop_ro(

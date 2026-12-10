@@ -739,6 +739,30 @@ def check_bdf_status(path, fmt):
         np.testing.assert_array_equal(events[:, 2], codes)
 
 
+def check_recovery(path):
+    with fastbdf.Reader(path) as reader:
+        header = reader.header
+        assert header.ignored_tail_bytes == 0
+        expected = reader.read_digital(0)[: -reader.signals[0].samples_per_record]
+
+    # Simulate an unfinished recording with one byte missing from its last record.
+    raw = bytearray(path.read_bytes()[:-1])
+    header_bytes = int(raw[184:192])
+    record_bytes = (len(raw) + 1 - header_bytes) // header.record_count
+    raw[236:244] = b"-1      "
+    interrupted = path.with_stem(path.stem + "-interrupted")
+    interrupted.write_bytes(raw)
+    with np.testing.assert_raises_regex(RuntimeError, "Incomplete data record"):
+        fastbdf.Reader(interrupted)
+    for mapped in (False, True):
+        with fastbdf.Reader(interrupted, recover=True, mapped=mapped) as reader:
+            recovered = reader.header
+            np.testing.assert_array_equal(reader.read_digital(0), expected)
+        assert recovered.record_count == header.record_count - 1
+        assert recovered.ignored_tail_bytes == record_bytes - 1
+    assert interrupted.read_bytes() == raw
+
+
 def main():
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="fastbdf-python-") as directory:
@@ -766,6 +790,7 @@ def main():
             check_file(path)
             check_file(path, mapped=False)
             check_file(path, mapped=True)
+            check_recovery(path)
         with np.testing.assert_raises(TypeError):
             fastbdf.Reader(path, mapped=None)
         duplicate = Path(directory) / "duplicate.edf"

@@ -4,6 +4,8 @@
 
 `Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。第三个参数选择文件访问方式，第二个参数独立控制注释的加载时机。映射模式在构造时建立只读内存映射，若失败会抛出异常。请在 Reader 存续期间保持文件内容和长度不变。
 
+`fastbdf::Reader file(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::positional, fastbdf::RecoveryMode::complete_records);` 可读取异常中断的录制。仅当文件头有效、记录数为 `-1` 时，恢复模式才会忽略末尾的残缺记录。`file.record_count()` 返回完整记录数，`file.ignored_tail_bytes()` 返回忽略的字节数（末尾对齐时为零）。恢复过程只读源文件，样本和注释的读取范围限于完整记录。
+
 ```cpp
 #include <chrono>
 #include <vector>

@@ -33,6 +33,12 @@ enum class AnnotationMode
     until_recording_ends
 };
 
+enum class RecoveryMode
+{
+    strict,
+    complete_records ///< Ignore a partial final record only when the header declares an unknown count (-1).
+};
+
 enum class AnnotationPosition
 {
     start,

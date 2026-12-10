@@ -422,6 +422,52 @@ TEST_F(ReaderTest, RejectsTruncatedFile)
     fixture(path);
     fs::resize_file(path, fs::file_size(path) - 1);
     EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
+    EXPECT_ERROR_CODE((Reader{path, AnnotationMode::all, FileAccess::positional, RecoveryMode::complete_records}),
+                      Errc::invalid_file);
+}
+
+TEST_F(ReaderTest, RecoversOnlyCompleteRecordsFromAnUnfinishedRecording)
+{
+    fixture(path);
+    patch(path, 236, "-1      ");
+    EXPECT_EQ(Reader(path).ignored_tail_bytes(), 0);
+    fs::resize_file(path, fs::file_size(path) - 1);
+    EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
+    for (auto access : {FileAccess::positional, FileAccess::mapped}) {
+        Reader reader(path, AnnotationMode::lazy, access, RecoveryMode::complete_records);
+        EXPECT_EQ(reader.ignored_tail_bytes(), 69);
+        EXPECT_EQ(reader.record_count(), 1);
+        EXPECT_EQ(reader.record_onsets().size(), 1);
+        EXPECT_EQ(reader.sample_count(0), 2);
+        std::array<std::int32_t, 3> samples{};
+        EXPECT_EQ(reader.read_at(0, 0, samples), 2);
+        EXPECT_EQ(samples, (std::array<std::int32_t, 3>{-10, 10, 0}));
+        ASSERT_EQ(reader.annotations().size(), 1);
+        EXPECT_EQ(reader.annotations().front().onset, 500ms);
+    }
+
+    fs::resize_file(path, 1025); // Complete header and one byte of the first record.
+    Reader empty(path, AnnotationMode::all, FileAccess::positional, RecoveryMode::complete_records);
+    EXPECT_EQ(empty.record_count(), 0);
+    EXPECT_EQ(empty.ignored_tail_bytes(), 1);
+    EXPECT_EQ(empty.sample_count(0), 0);
+    EXPECT_TRUE(empty.annotations().empty());
+}
+
+TEST_F(ReaderTest, RecoveryStillValidatesHeadersAndCompleteRecords)
+{
+    fixture(path);
+    auto open = [&] {
+        return Reader(path, AnnotationMode::all, FileAccess::positional, RecoveryMode::complete_records);
+    };
+    patch(path, 236, "1       ");
+    EXPECT_ERROR_CODE(open(), Errc::invalid_file);
+    patch(path, 236, "-1      ");
+    fs::resize_file(path, fs::file_size(path) - 1);
+    patch(path, 1024 + 6, "x"); // Invalid timekeeping in the complete record.
+    EXPECT_ERROR_CODE(open(), Errc::invalid_file);
+    fs::resize_file(path, 1023);
+    EXPECT_ERROR_CODE(open(), Errc::invalid_file);
 }
 
 TEST_F(ReaderTest, RejectsInvalidDate)

@@ -31,6 +31,7 @@ struct ReadHeader
     std::uint64_t records{};
     std::uint64_t header_bytes{};
     std::uint64_t record_bytes{};
+    std::uint64_t ignored_tail_bytes{};
     unsigned width{};
     bool discontinuous{};
 };
@@ -156,7 +157,7 @@ inline std::chrono::sys_seconds parse_start_time(std::string_view date, std::str
     return std::chrono::sys_days{d} + std::chrono::hours{hh} + std::chrono::minutes{mm} + std::chrono::seconds{ss};
 }
 
-inline ReadHeader read_header(const FileSource& file)
+inline ReadHeader read_header(const FileSource& file, RecoveryMode recovery)
 {
     ReadHeader header;
     std::array<char, fixed_header::size> fixed{};
@@ -239,9 +240,12 @@ inline ReadHeader read_header(const FileSource& file)
         throw Error("Data record exceeds the EDFlib size limit");
 
     const auto size = file.size();
-    if (size < header.header_bytes || (size - header.header_bytes) % header.record_bytes)
+    if (size < header.header_bytes) throw Error("Incomplete header");
+    const auto data_bytes = size - header.header_bytes;
+    header.ignored_tail_bytes = data_bytes % header.record_bytes;
+    if (header.ignored_tail_bytes && (declared != -1 || recovery != RecoveryMode::complete_records))
         throw Error("Incomplete data record");
-    header.records = (size - header.header_bytes) / header.record_bytes;
+    header.records = data_bytes / header.record_bytes;
     if (declared >= 0 && static_cast<std::uint64_t>(declared) != header.records)
         throw Error("Record count does not match file size");
 
