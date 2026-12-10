@@ -94,10 +94,11 @@ public:
 
     /// FileAccess::mapped requires a stable file for the lifetime of the reader.
     explicit Reader(const std::filesystem::path& path, AnnotationMode mode = AnnotationMode::lazy,
-                    FileAccess access = FileAccess::positional)
+                    FileAccess access = FileAccess::positional,
+                    RecordCountPolicy count_policy = RecordCountPolicy::strict)
     try
         : file_(path, access)
-        , header_(detail::read_header(file_)) {
+        , header_(detail::read_header(file_, count_policy)) {
         initialize_annotations(mode);
     }
     catch (const Error& error) {
@@ -156,6 +157,10 @@ public:
     const std::vector<std::chrono::nanoseconds>& record_onsets() const noexcept { return record_onsets_; }
 
     std::uint64_t record_count() const noexcept { return header_.records; }
+
+    std::int64_t declared_record_count() const noexcept { return header_.declared_records; }
+
+    std::uint64_t ignored_tail_bytes() const noexcept { return header_.ignored_tail_bytes; }
 
     bool discontinuous() const noexcept { return header_.discontinuous; }
 

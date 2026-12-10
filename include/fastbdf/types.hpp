@@ -33,6 +33,12 @@ enum class AnnotationMode
     until_recording_ends
 };
 
+enum class RecordCountPolicy
+{
+    strict, ///< Require whole records and agreement with any known header count.
+    infer   ///< Read all complete records based on file length and skip a partial final record.
+};
+
 enum class AnnotationPosition
 {
     start,

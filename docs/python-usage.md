@@ -6,6 +6,10 @@
 
 If your code passed `mapped=None` for automatic access, omit the argument or pass `mapped=False`.
 
+The default `record_count_policy="strict"` requires the file to end on a record boundary and checks the number of complete records against the header. A declared count of `-1` means the count is unknown, so the reader derives it from the file length.
+
+Open `fastbdf.Reader(path, record_count_policy="infer")` to read every complete record by file length, even when the file contains more or fewer records than declared. The header snapshot exposes `declared_record_count` (the original value), `record_count` (readable records), and `ignored_tail_bytes` (bytes skipped at the end). For example, a file declaring three records but ending halfway through the third yields two readable records. Both policies open the file read-only and use the same header and annotation parsing rules.
+
 Run `python -m pip install .` from the source directory with Python 3.10+ and a C++20 compiler. This example writes two complete channel arrays at different sampling rates and reads back samples and an event. Physical values use the units in the file header, and annotation times are in nanoseconds.
 
 ```python

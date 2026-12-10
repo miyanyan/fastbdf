@@ -6,6 +6,10 @@
 
 如果旧代码传入了 `mapped=None` 来自动选择读取方式，请省略该参数或改传 `mapped=False`。
 
+默认的 `record_count_policy="strict"` 要求文件在完整记录边界结束，并校验文件头声明的记录数。声明为 `-1` 表示数量未知，此时按文件长度推算。
+
+使用 `fastbdf.Reader(path, record_count_policy="infer")` 可按文件长度读取全部完整记录，即使其数量多于或少于声明值。`reader.header.declared_record_count` 保留声明值，`record_count` 是实际可读条数，`ignored_tail_bytes` 是跳过的末尾字节数。例如，文件头声明有 3 条、数据区只有 2 条半时，Reader 会读出前 2 条，并报告第 3 条已写入的字节数。两个策略都只读源文件，使用相同的文件头和注释解析规则。
+
 在源码目录运行 `python -m pip install .`，需要 Python 3.10+ 和 C++20 编译器。下面用 Python 一次写入两个通道各自的整段数组，再回读样本和事件。物理值保留文件头标明的单位，事件时间以纳秒表示。
 
 ```python
