@@ -722,7 +722,7 @@ private:
         const auto batch = grouped ? 1 : (std::min)(records_per_batch(), end_record - first_record);
         const auto stride = grouped ? selected_bytes : header_.record_bytes;
         // Start at the first selected channel, retaining the original end of every read.
-        const auto first_id = grouped || signals.front() == 0 ? signals.front() : std::ranges::min(signals);
+        const auto first_id = grouped || signals.front() == 0 ? signals.front() : (std::ranges::min)(signals);
         const auto offset = channel(first_id).offset;
         const auto prefix = grouped ? 0 : offset;
         const auto capacity = detail::product(batch, stride) - prefix;
