@@ -13,7 +13,7 @@ if(SKBUILD_SABI_COMPONENT STREQUAL "Development.SABIModule" AND NOT TARGET Pytho
 endif()
 find_package(nanobind CONFIG REQUIRED)
 add_subdirectory(.. fastbdf-core EXCLUDE_FROM_ALL)
-nanobind_add_module(fastbdf_python STABLE_ABI bindings.cpp writer.cpp)
+nanobind_add_module(fastbdf_python STABLE_ABI NOMINSIZE bindings.cpp writer.cpp)
 # nanobind 3.1 uses stderr in its public headers. Limited-API Python.h
 # and libc++ do not transitively include stdio.h.
 if(UNIX AND TARGET nanobind-static-abi3 AND nanobind_VERSION VERSION_EQUAL "3.1.0")
