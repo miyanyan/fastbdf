@@ -32,6 +32,15 @@ add_subdirectory(external/fastbdf)
 target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
 ```
 
+For the C++20 named module, use CMake 3.28+ and Ninja. With an installed package:
+
+```cmake
+find_package(fastbdf CONFIG REQUIRED COMPONENTS module)
+target_link_libraries(my_application PRIVATE fastbdf::module)
+```
+
+Use `import fastbdf;` in your C++ source. The package ships the module source and compiles it with your project's toolchain. With `add_subdirectory`, set `FASTBDF_BUILD_MODULES=ON` before adding fastbdf and link the same module target. Use the same C++ standard and extension mode for both targets. The module has been tested with xclang 23 on Windows x64 and Linux x86-64. MSVC 14.51 currently fails to compile the importer.
+
 <details>
 <summary>Install and use the CMake package</summary>
 

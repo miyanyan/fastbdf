@@ -5,6 +5,7 @@ option(FASTBDF_BIOSIG "Build BioSig differential tests" OFF)
 option(FASTBDF_BENCHMARKS "Build native Google Benchmark workloads" OFF)
 option(FASTBDF_MNE "Build Python/MNE comparison tools" OFF)
 option(FASTBDF_USE_SIMD "Use SIMD sample codec instructions available on the compilation target" ON)
+option(FASTBDF_BUILD_MODULES "Build the C++20 fastbdf module" OFF)
 
 # The vcpkg toolchain reads manifest features during project().
 if(FASTBDF_TESTS OR FASTBDF_INTEROP OR FASTBDF_BIOSIG)
@@ -32,10 +33,15 @@ target_include_directories(fastbdf INTERFACE
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 
 install(TARGETS fastbdf EXPORT fastbdfTargets)
+if(FASTBDF_BUILD_MODULES)
+    include(modules/fastbdf-module.cmake)
+endif()
 install(DIRECTORY include/fastbdf DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/fastbdf")
 set(fastbdf_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/fastbdf")
-install(EXPORT fastbdfTargets NAMESPACE fastbdf:: FILE fastbdfConfig.cmake
+install(EXPORT fastbdfTargets NAMESPACE fastbdf::
+    DESTINATION "${fastbdf_cmake_dir}")
+install(FILES modules/fastbdfConfig.cmake modules/fastbdf-module.cmake modules/fastbdf.cppm
     DESTINATION "${fastbdf_cmake_dir}")
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/fastbdfConfigVersion.cmake"
     COMPATIBILITY SameMajorVersion ARCH_INDEPENDENT)

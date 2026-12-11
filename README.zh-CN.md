@@ -32,6 +32,15 @@ add_subdirectory(external/fastbdf)
 target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
 ```
 
+使用 C++20 命名模块需要 CMake 3.28+ 和 Ninja。对于已安装的包：
+
+```cmake
+find_package(fastbdf CONFIG REQUIRED COMPONENTS module)
+target_link_libraries(my_application PRIVATE fastbdf::module)
+```
+
+在 C++ 源文件中写 `import fastbdf;`。安装包提供模块源码，由下游工程使用自己的工具链编译。通过 `add_subdirectory` 接入时，在添加 fastbdf 前设置 `FASTBDF_BUILD_MODULES=ON`，再链接同一个模块目标。模块和导入方应使用相同的 C++ 标准及扩展模式。已在 Windows x64 和 Linux x86-64 上用 xclang 23 验证。MSVC 14.51 目前在编译导入方时会报错。
+
 <details>
 <summary>安装并使用 CMake 包</summary>
 

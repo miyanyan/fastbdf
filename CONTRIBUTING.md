@@ -42,6 +42,17 @@ machine and run `chmod +x fastbdf_tests && ./fastbdf_tests`.
 GoogleTest and the C++ runtime are linked into this executable.
 The native presets also build the EDFlib comparisons and benchmarks.
 
+### Updating the C++20 module
+
+After changing the public C++ API, run clice from the repository root with a compilation database that includes a translation unit using `<fastbdf/fastbdf.hpp>`.
+
+```sh
+clice index
+clice modularize --partition modules/partition.json --out build/module-wrap --no-mirrors
+```
+
+Compare `build/module-wrap/fastbdf.cppm` with `modules/fastbdf.cppm` and apply the public API changes to the checked-in interface. Keep the exports from `fastbdf` and `fastbdf::bdf_status`. Omit `fastbdf::detail`, which includes helpers that depend on the platform and SIMD configuration.
+
 ## Python and NumPy
 
 The locked `mne` environment includes NumPy, edfio, pyEDFlib and MNE. The binding task builds and installs fastbdf from the current checkout before running the Python tests.
