@@ -33,16 +33,9 @@ namespace fastbdf::detail
 {
 
 #ifdef FASTBDF_DETAIL_SSE2
-// Keep the packed input and both decoded halves in registers in size-optimized builds.
-#    if defined(__OPTIMIZE_SIZE__) && __has_cpp_attribute(gnu::always_inline)
-#        define FASTBDF_DETAIL_SIMD_INLINE [[gnu::always_inline]] inline
-#    else
-#        define FASTBDF_DETAIL_SIMD_INLINE inline
-#    endif
-
 // Four consecutive 24-bit samples start at byte 0 or 4 of this load.
 template<int Start>
-FASTBDF_DETAIL_SIMD_INLINE __m128i unpack_four_bdf(__m128i bytes)
+inline __m128i unpack_four_bdf(__m128i bytes)
 {
 #    ifdef FASTBDF_DETAIL_BYTE_SHUFFLE
     if (FASTBDF_DETAIL_BYTE_SHUFFLE) {
@@ -76,7 +69,7 @@ inline __m128i clamp_codes(__m128i raw, __m128i lo, __m128i hi)
 }
 
 template<std::size_t Width, bool FullRange>
-FASTBDF_DETAIL_SIMD_INLINE SampleBlock load_sample_block(const unsigned char* ptr, DigitalRange digital)
+inline SampleBlock load_sample_block(const unsigned char* ptr, DigitalRange digital)
 {
     auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr));
     if constexpr (Width == edf_spec.sample_bytes) {
@@ -303,5 +296,4 @@ inline std::size_t pack_bdf_blocks(std::span<const std::int32_t> samples, char* 
 } // namespace fastbdf::detail
 
 #undef FASTBDF_DETAIL_BYTE_SHUFFLE
-#undef FASTBDF_DETAIL_SIMD_INLINE
 #undef FASTBDF_DETAIL_SSE2
