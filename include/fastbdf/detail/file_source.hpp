@@ -170,8 +170,9 @@ private:
 #endif
     [[noreturn]] void unexpected_eof(std::uint64_t offset, [[maybe_unused]] std::uint64_t skipped_prefix) const
     {
+        // Windows reports EOF as an I/O error without a byte offset. POSIX pread
+        // returns 0 even past EOF, so use the file length to locate EOF in a skipped prefix.
 #ifndef _WIN32
-        // If EOF falls in an omitted prefix, report where the full read would have stopped.
         if (skipped_prefix) {
             struct stat status{};
             if (::fstat(handle_, &status) == 0 && status.st_size >= 0)
