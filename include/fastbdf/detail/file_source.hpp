@@ -165,9 +165,6 @@ public:
     }
 
 private:
-#if __has_cpp_attribute(gnu::cold)
-    [[gnu::cold, gnu::noinline]]
-#endif
     [[noreturn]] void unexpected_eof(std::uint64_t offset, [[maybe_unused]] std::uint64_t skipped_prefix) const
     {
         // Windows reports EOF as an I/O error without a byte offset. POSIX pread
