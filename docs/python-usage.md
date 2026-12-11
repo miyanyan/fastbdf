@@ -25,7 +25,7 @@ with fastbdf.Writer("python-example.bdf", info) as writer:
     writer.add_annotation(250_000_000, "stimulus")
 
 with fastbdf.Reader("python-example.bdf") as reader:
-    fp1, temp = reader.read_physical_window(["Fp1", "Temp"], start_s=0, stop_s=1)
+    fp1, temp = reader.read_physical_window(["Fp1", "Temp"], start_s=0, stop_s=1, as_list=True)
     codes = reader.read_digital("Fp1", count=4)
     np.testing.assert_array_equal(codes, [-200, 0, 200, 400])
     assert (len(fp1), len(temp)) == (4, 1)
@@ -53,7 +53,9 @@ with fastbdf.Reader("physical.edf") as reader:
 
 `reader.read_physical("Fp1")` returns the whole channel as `float64` in file units. `reader.read_digital("Fp1", start=1, count=2)` returns two `int32` digital codes starting at sample index one. Both methods also accept a channel index. Omit `count` to read to the end. A request extending past the end returns the remaining samples. Starting at the end returns an empty array, and starting beyond it raises an error. The returned arrays remain usable after closing the reader.
 
-For a digital time window, use `reader.read_digital_window(["Fp1", "Temp"], start_s=0, stop_s=1)` to keep each channel on its native grid. Its `read_digital_window_into` counterpart fills a preallocated `int32` matrix. Both accept the same channel selectors and time bounds as physical windows. `reader.record_start_ns(i)` gives the elapsed nanoseconds from the first record, including acquisition gaps. Each signal exposes its transducer and prefilter descriptions as `signal.transducer` and `signal.prefilter`.
+`read_physical_window` and `read_digital_window` return a writable C-contiguous NumPy matrix with shape `(channels, samples)` in the requested channel order. One channel gives `(1, samples)` and an empty selection gives `(0, 0)`. The selected channels must have the same sampling rate. Pass `as_list=True` to return a list of independent one-dimensional arrays at their native rates. To reuse a matrix, pass `out=matrix`; the call fills and returns that same array. Its dtype sets the precision unless you explicitly specify a matching `dtype` for physical values.
+
+For a digital time window, use `reader.read_digital_window(["Fp1", "Temp"], start_s=0, stop_s=1, as_list=True)` to keep each channel on its native grid. Its `read_digital_window_into` counterpart fills a preallocated `int32` matrix. Both accept the same channel selectors and time bounds as physical windows. `reader.record_start_ns(i)` gives the elapsed nanoseconds from the first record, including acquisition gaps. Each signal exposes its transducer and prefilter descriptions as `signal.transducer` and `signal.prefilter`.
 
 Both `read_physical_window` and `read_physical_window_into` accept channel indices (`channels=[0]`) or unique names (`labels=["EEG"]`). With either selection, use `start_s` and `stop_s` for seconds rounded to the nearest nanosecond, or `start_ns` and `stop_ns` for integer nanoseconds. The start is inclusive and the stop is exclusive. Positional time bounds with channel indices still use nanoseconds.
 
@@ -63,7 +65,7 @@ Both `read_physical_window` and `read_physical_window_into` accept channel indic
 
 `read_physical("EEG", dtype=np.float32)` and `read_physical_window(..., dtype=np.float32)` calibrate in double precision and write single-precision samples directly. Both EDF and BDF support this option. The default is `float64`.
 
-`read_digital_into` fills a writable, aligned, contiguous `int32` array. For physical samples, `read_physical_into` and `read_physical_window_into` take the precision from the output array (`float32` or `float64`). For equal-length channels, `read_physical_window_into` fills a channels × samples matrix. A mixed-rate window returns one array per channel, in request order. Select by index if a label occurs more than once.
+`read_digital_into` fills a writable, aligned, contiguous `int32` array. For physical samples, `read_physical_into` and `read_physical_window_into` take the precision from the output array (`float32` or `float64`). For equal-length channels, `read_physical_window_into` fills a channels × samples matrix. Select by index if a label occurs more than once.
 
 Use `enumerate(reader.signals)` to see waveform channel IDs and properties in file order. When reading a few channels across several records, requesting physically adjacent channels in ascending ID order can reduce I/O calls. Output rows always follow the requested order.
 

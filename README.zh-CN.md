@@ -71,7 +71,7 @@ with fastbdf.Writer("example.bdf", info) as writer:
     writer.add_event(0.25, "stimulus")
 
 with fastbdf.Reader("example.bdf") as reader:
-    eeg, temp = reader.read_physical_window(["EEG", "Temp"], start_s=0, stop_s=1)
+    eeg, temp = reader.read_physical_window(["EEG", "Temp"], start_s=0, stop_s=1, as_list=True)
     assert (eeg.size, temp.size) == (4, 1)
     assert reader.events[0].text == "stimulus"
 ```

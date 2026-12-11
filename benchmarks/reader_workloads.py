@@ -15,16 +15,16 @@ import numpy as np
 SECOND = 1_000_000_000
 
 
-def timed(operation, *args):
+def timed(operation, *args, **kwargs):
     start = time.perf_counter_ns()
-    rows = operation(*args)
+    rows = operation(*args, **kwargs)
     elapsed = (time.perf_counter_ns() - start) / 1e6
     return elapsed, rows
 
 
 def open_window(path, ids, stop_ns):
     with fastbdf.Reader(path) as reader:
-        return reader.read_physical_window(ids, 0, stop_ns)
+        return reader.read_physical_window(ids, 0, stop_ns, as_list=True)
 
 
 def hash_rows(digest, rows):
@@ -44,7 +44,7 @@ def concurrent_reads(reader, ids, visible, jumps, scans):
         start = time.perf_counter_ns()
         try:
             for _ in range(scans):
-                reader.read_physical_window(ids, 0, 2**63 - 1)
+                reader.read_physical_window(ids, 0, 2**63 - 1, as_list=True)
             return (time.perf_counter_ns() - start) / 1e6 / scans
         finally:
             done.set()
@@ -56,7 +56,11 @@ def concurrent_reads(reader, ids, visible, jumps, scans):
         while not samples or not done.is_set():
             start = jumps[len(samples) % len(jumps)] * SECOND // 4
             elapsed, rows = timed(
-                reader.read_physical_window, visible, start, start + 8 * SECOND
+                reader.read_physical_window,
+                visible,
+                start,
+                start + 8 * SECOND,
+                as_list=True,
             )
             samples.append(elapsed)
             del rows
@@ -128,11 +132,16 @@ def measure(path, repeats, windows, concurrent):
             requests = [(s * SECOND // 4, (s + 32) * SECOND // 4) for s in starts]
             digest = hashlib.sha256()
             for start, end in requests:
-                hash_rows(digest, reader.read_physical_window(channels, start, end))
+                hash_rows(
+                    digest,
+                    reader.read_physical_window(channels, start, end, as_list=True),
+                )
             digests[name] = digest.hexdigest()
             samples = []
             for start, end in requests:
-                elapsed, rows = timed(reader.read_physical_window, channels, start, end)
+                elapsed, rows = timed(
+                    reader.read_physical_window, channels, start, end, as_list=True
+                )
                 samples.append(elapsed)
                 del rows
             timings[name] = samples
