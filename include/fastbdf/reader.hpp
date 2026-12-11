@@ -463,22 +463,27 @@ private:
 
         // Read contiguous slabs rather than issuing one seek per sample or record.
         // Bound temporary storage so enormous recordings remain streamable.
-        const auto batch_records = records_per_batch();
-        std::vector<char> buffer;
+        // A single-channel pass consumes one slice from each interleaved record.
+        // Keep its read/decode working set smaller than an all-channel batch.
+        constexpr std::uint64_t single_channel_batch_bytes = 1024 * 1024;
+        const auto records = (std::max)(std::uint64_t{1}, single_channel_batch_bytes / header_.record_bytes);
+        const auto batch_records = (std::min)(records, last_record - first_record + 1);
+        const auto capacity = detail::product(batch_records, header_.record_bytes);
+        if (capacity > std::vector<char>{}.max_size()) throw Error("Data record too large");
+        auto buffer = std::make_unique_for_overwrite<char[]>(static_cast<std::size_t>(capacity));
         std::size_t written = 0;
         for (auto r = first_record; r <= last_record;) {
             const auto n = (std::min)(batch_records, last_record - r + 1);
             const auto size = detail::product(n, header_.record_bytes);
-            if (size > buffer.max_size()) throw Error("Data record too large");
-            buffer.resize(static_cast<std::size_t>(size));
-            file_.read_at(header_.header_bytes + detail::product(r, header_.record_bytes), buffer);
+            file_.read_at(header_.header_bytes + detail::product(r, header_.record_bytes),
+                          {buffer.get(), static_cast<std::size_t>(size)});
 
             for (std::uint64_t j = 0; j < n; ++j) {
                 const auto record = r + j;
                 const auto lo = record == first_record ? first % spr : 0;
                 const auto hi = record == last_record ? (first + count - 1) % spr + 1 : spr;
-                auto* ptr = reinterpret_cast<const unsigned char*>(buffer.data() + j * header_.record_bytes +
-                                                                   ch.offset + lo * header_.width);
+                auto* ptr = reinterpret_cast<const unsigned char*>(buffer.get() + j * header_.record_bytes + ch.offset +
+                                                                   lo * header_.width);
                 detail::decode(header_.width, ptr, out.subspan(written, static_cast<std::size_t>(hi - lo)), ch.spec);
                 written += static_cast<std::size_t>(hi - lo);
             }
@@ -659,14 +664,21 @@ private:
         std::uint64_t selected_bytes = 0;
         std::uint64_t first_record = header_.records;
         std::uint64_t end_record = 0;
+        std::uint32_t previous_spr = 0;
         for (auto id : signals) {
             const auto spr = channel(id).spec.samples_per_record;
+            selected_bytes += detail::product(spr, header_.width);
+            // Equal sample rates share sample and record bounds, including across gaps.
+            if (!bounds.empty() && spr == previous_spr) {
+                bounds.push_back(bounds.back());
+                continue;
+            }
+            previous_spr = spr;
             const auto lo = sample_index_at_or_after(id, range.begin);
             const auto hi = sample_index_at_or_after(id, range.end);
             if (hi - lo > std::vector<T>{}.max_size()) throw Error("Requested window too large");
 
             bounds.emplace_back(lo, hi);
-            selected_bytes += detail::product(spr, header_.width);
             if (lo < hi) {
                 first_record = (std::min)(first_record, lo / spr);
                 end_record = (std::max)(end_record, (hi - 1) / spr + 1);
@@ -677,6 +689,11 @@ private:
         if (first_record >= end_record) return;
 
         const auto strategy = choose_window_read(signals, selected_bytes, end_record - first_record, result);
+        if (strategy == WindowRead::per_channel) {
+            for (std::size_t i = 0; i < signals.size(); ++i)
+                read_at_impl(signals[i], bounds[i].first, window_row(result, i));
+            return;
+        }
         if constexpr (std::same_as<Rows, MatrixView<T>>) {
             if (result.sample_stride() == 1) {
                 // Resolve each row once, including any padding between channels.
@@ -698,12 +715,6 @@ private:
     {
         if (strategy == WindowRead::file_order_groups) {
             read_sparse_groups(signals, bounds, result, first_record, end_record);
-            return;
-        }
-
-        if (strategy == WindowRead::per_channel) {
-            for (std::size_t i = 0; i < signals.size(); ++i)
-                read_at_impl(signals[i], bounds[i].first, window_row(result, i));
             return;
         }
 

@@ -353,6 +353,11 @@ def check_file(path, **reader_options):
     check_window_buffers(reader, expected_physical)
 
     retained = reader.read_physical_window(ids, 0, 2000000000)
+    digital_view = reader.read_digital_window([0], 0, NS_PER_SECOND)[0][::2]
+    digital_samples = reader.read_digital(0, 0, 2)[::2]
+    float_view = reader.read_physical_window([0], 0, NS_PER_SECOND, dtype=np.float32)[
+        0
+    ][::2]
     retained_signal = reader.read_physical("channel1")
     reader.close()
     reader.close()  # Closing twice is harmless.
@@ -393,6 +398,14 @@ def check_file(path, **reader_options):
     assert not np.shares_memory(retained[0], retained[2])
     retained[0][0] = 999
     assert retained[2][0] == expected_physical[1][0]
+    for view, dtype in (
+        (digital_view, np.int32),
+        (digital_samples, np.int32),
+        (float_view, np.float32),
+    ):
+        assert view.dtype == dtype and view.flags.aligned and view.flags.writeable
+        view[0] = 42
+        assert view[0] == 42
     print(f"PASS Python binding: {path.name}")
 
 

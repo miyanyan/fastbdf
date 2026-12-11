@@ -114,6 +114,8 @@ TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
     std::vector<std::vector<std::int32_t>> rows;
     r.read_digital_into(ids, {500ms, 2500ms}, rows);
     EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{10, -10}, {0}})) << "discontinuous window";
+    r.read_digital_into(r.select_unique({"A", "A", "B", "B", "A"}), {500ms, 2500ms}, rows);
+    EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{10, -10}, {10, -10}, {0}, {0}, {10, -10}}));
     const auto after_gap = r.sample_time(ids[0], 2);
     EXPECT_EQ(after_gap.whole_nanoseconds, 2s) << "sample time includes the discontinuity";
     EXPECT_EQ(after_gap.numerator, 0) << "sample time includes the discontinuity";

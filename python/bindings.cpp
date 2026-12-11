@@ -44,11 +44,11 @@ std::size_t channel_id(const Reader& reader, const Channel& channel)
     return reader.select_unique(std::get<std::string>(channel));
 }
 
-template<class T>
-Array<T> owned_array(std::unique_ptr<T[]> data, std::size_t size)
+template<class Framework = nb::numpy, class T>
+auto owned_array(std::unique_ptr<T[]> data, std::size_t size)
 {
     nb::capsule owner(data.get(), [](void* p) noexcept { delete[] static_cast<T*>(p); });
-    return Array<T>(data.release(), {size}, owner);
+    return nb::ndarray<Framework, T, nb::ndim<1>, nb::c_contig, nb::device::cpu>(data.release(), {size}, owner);
 }
 
 template<class T, class Output>
@@ -99,6 +99,31 @@ struct RecordingHeader : RecordingInfo
     }
 };
 
+class WindowArrays
+{
+    mutable nb::object from_buffer;
+
+public:
+    template<class T>
+    nb::list views(std::vector<std::unique_ptr<T[]>>& storage, const std::vector<std::span<T>>& rows) const
+    {
+        nb::list result;
+        if (rows.empty()) return result;
+        if (!from_buffer.is_valid()) from_buffer = nb::module_::import_("numpy").attr("frombuffer");
+        nb::object dtype;
+        if constexpr (!std::is_same_v<T, double>) dtype = nb::str(std::is_same_v<T, float> ? "f4" : "i4");
+        for (size_t i = 0; i < rows.size(); ++i) {
+            // The typed memoryview retains the native allocation independently for each row.
+            auto view = owned_array<nb::memview>(std::move(storage[i]), rows[i].size()).cast();
+            if constexpr (std::is_same_v<T, double>)
+                result.append(from_buffer(view));
+            else
+                result.append(from_buffer(view, dtype));
+        }
+        return result;
+    }
+};
+
 class PythonReader
 {
     std::shared_ptr<const Reader> reader_;
@@ -135,7 +160,7 @@ public:
     }
 
     template<class T>
-    Array<T> read_samples(const Channel& channel, std::uint64_t start, std::optional<std::uint64_t> count) const
+    auto read_samples(const Channel& channel, std::uint64_t start, std::optional<std::uint64_t> count) const
     {
         auto reader = get();
         const auto id = channel_id(*reader, channel);
@@ -145,12 +170,20 @@ public:
         if (length > std::vector<T>{}.max_size()) throw Error("Requested sample array too large");
 
         const auto size = static_cast<std::size_t>(length);
-        auto data = std::make_unique_for_overwrite<T[]>(size ? size : 1);
-        {
+        auto fill = [&](std::span<T> output) {
             nb::gil_scoped_release release;
-            reader->read_at(id, start, std::span<T>(data.get(), size));
+            reader->read_at(id, start, output);
+        };
+        if constexpr (std::is_same_v<T, std::int32_t>) {
+            nb::bytearray data(nullptr, size * sizeof(T));
+            fill({static_cast<T*>(data.data()), size});
+            return nb::memoryview(data).attr("cast")("i");
         }
-        return owned_array(std::move(data), size);
+        else {
+            auto data = std::make_unique_for_overwrite<T[]>(size ? size : 1);
+            fill({data.get(), size});
+            return owned_array(std::move(data), size);
+        }
     }
 
     template<class T>
@@ -178,7 +211,7 @@ public:
     }
 
     template<class T>
-    nb::list window(const std::vector<size_t>& channels, TimeRange range) const
+    nb::list window(const std::vector<size_t>& channels, TimeRange range, const WindowArrays& arrays) const
     {
         auto reader = get();
         std::vector<std::unique_ptr<T[]>> storage;
@@ -202,10 +235,7 @@ public:
             fill_window<T>(*reader, channels, range, rows);
         }
 
-        nb::list result;
-        for (size_t i = 0; i < rows.size(); ++i)
-            result.append(owned_array(std::move(storage[i]), rows[i].size()).cast());
-        return result;
+        return arrays.views(storage, rows);
     }
 };
 
@@ -230,19 +260,20 @@ void bind_windows(nb::class_<PythonReader>& cls, nb::arg selection, nb::arg star
     if constexpr (physical) {
         cls.def(
             "read_physical_window",
-            [](const PythonReader& self, const Channels& channels, Time begin, Time end, nb::object dtype) {
+            [arrays = WindowArrays{}](const PythonReader& self, const Channels& channels, Time begin, Time end,
+                                      nb::object dtype) {
                 const auto& ids = self.channel_ids(channels);
                 const auto range = window_range(begin, end);
-                if (use_float32(dtype)) return self.window<float>(ids, range);
-                return self.window<double>(ids, range);
+                if (use_float32(dtype)) return self.window<float>(ids, range, arrays);
+                return self.window<double>(ids, range, arrays);
             },
             selection, kw..., start, stop, "dtype"_a = nb::none(), doc);
     }
     else {
         cls.def(
             "read_digital_window",
-            [](const PythonReader& self, const Channels& channels, Time begin, Time end) {
-                return self.window<Sample>(self.channel_ids(channels), window_range(begin, end));
+            [arrays = WindowArrays{}](const PythonReader& self, const Channels& channels, Time begin, Time end) {
+                return self.window<Sample>(self.channel_ids(channels), window_range(begin, end), arrays);
             },
             selection, kw..., start, stop, doc);
     }
@@ -259,6 +290,26 @@ void bind_windows(nb::class_<PythonReader>& cls, nb::arg selection, nb::arg star
     bind_into.template operator()<Sample>();
     if constexpr (physical) bind_into.template operator()<float>();
 }
+
+struct ReadDigitalSamples
+{
+    mutable nb::object from_buffer;
+    mutable nb::object dtype;
+
+    auto operator()(const PythonReader& reader, const Channel& channel, std::uint64_t start,
+                    std::optional<std::uint64_t> count) const
+    {
+        auto view = reader.read_samples<std::int32_t>(channel, start, count);
+        if (!dtype.is_valid()) {
+            const auto numpy = nb::module_::import_("numpy");
+            from_buffer = numpy.attr("frombuffer");
+            dtype = numpy.attr("dtype")("i4");
+        }
+        // Preserve the ndarray return annotation on the bound method.
+        using DigitalArray = decltype(Array<std::int32_t>{}.cast());
+        return nb::borrow<DigitalArray>(from_buffer(view, dtype));
+    }
+};
 
 template<class Sample>
 void bind_sample_reads(nb::class_<PythonReader>& cls, const char* name)
@@ -277,7 +328,7 @@ void bind_sample_reads(nb::class_<PythonReader>& cls, const char* name)
             "channel"_a, "start"_a = 0, "count"_a = nb::none(), nb::kw_only(), "dtype"_a = nb::none(), doc);
     }
     else {
-        cls.def(name, &PythonReader::read_samples<Sample>, "channel"_a, "start"_a = 0, "count"_a = nb::none(), doc);
+        cls.def(name, ReadDigitalSamples{}, "channel"_a, "start"_a = 0, "count"_a = nb::none(), doc);
     }
 
     bind_windows<Sample, size_t, std::int64_t>(cls, "channels"_a, "start_ns"_a, "stop_ns"_a);
