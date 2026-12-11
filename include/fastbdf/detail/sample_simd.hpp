@@ -34,7 +34,7 @@ namespace fastbdf::detail
 
 #ifdef FASTBDF_DETAIL_SSE2
 // Keep the packed input and both decoded halves in registers in size-optimized builds.
-#    if __has_cpp_attribute(gnu::always_inline)
+#    if defined(__OPTIMIZE_SIZE__) && __has_cpp_attribute(gnu::always_inline)
 #        define FASTBDF_DETAIL_SIMD_INLINE [[gnu::always_inline]] inline
 #    else
 #        define FASTBDF_DETAIL_SIMD_INLINE inline
