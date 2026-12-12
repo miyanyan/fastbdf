@@ -111,7 +111,7 @@ public:
         view_ = static_cast<char*>(address);
     }
 
-    void read_at(std::uint64_t offset, std::span<char> output) const
+    void read_at(std::uint64_t offset, std::span<char> output, std::uint64_t skipped_prefix = 0) const
     {
         if (offset > size_ || output.size() > size_ - offset)
             throw Error("Read exceeds file length at byte " + std::to_string(offset), Errc::invalid_file);
@@ -156,14 +156,29 @@ public:
                 fail("read", errno);
             }
 #endif
-            if (!transferred)
-                throw Error("Unexpected end of file at byte " + std::to_string(offset), Errc::invalid_file);
+            if (static_cast<std::size_t>(transferred) == output.size()) return;
+            if (!transferred) unexpected_eof(offset, skipped_prefix);
             output = output.subspan(static_cast<std::size_t>(transferred));
             offset += static_cast<std::uint64_t>(transferred);
+            skipped_prefix = 0;
         }
     }
 
 private:
+    [[noreturn]] void unexpected_eof(std::uint64_t offset, [[maybe_unused]] std::uint64_t skipped_prefix) const
+    {
+        // Windows reports EOF as an I/O error without a byte offset. POSIX pread
+        // returns 0 even past EOF, so use the file length to locate EOF in a skipped prefix.
+#ifndef _WIN32
+        if (skipped_prefix) {
+            struct stat status{};
+            if (::fstat(handle_, &status) == 0 && status.st_size >= 0)
+                offset = std::clamp(static_cast<std::uint64_t>(status.st_size), offset - skipped_prefix, offset);
+        }
+#endif
+        throw Error("Unexpected end of file at byte " + std::to_string(offset), Errc::invalid_file);
+    }
+
 #ifdef _WIN32
     using Native = HANDLE;
 

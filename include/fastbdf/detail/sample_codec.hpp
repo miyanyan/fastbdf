@@ -101,11 +101,12 @@ inline void decode_linear(const unsigned char* ptr, std::span<T> out, const Sign
         decode_linear_samples<Width, false, ExactEndpoints>(ptr, out, signal, gain);
 }
 
-template<std::size_t Width, class T>
-inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec& signal)
+// Consecutive records of one channel share the same calibration and sample format.
+template<std::size_t Width, class T, class Apply>
+inline void with_sample_decoder(const SignalSpec& signal, std::size_t count, Apply apply)
 {
     if constexpr (std::is_same_v<T, std::int32_t>) {
-        decode_linear<Width, true>(ptr, out, signal, 1);
+        apply([&](const unsigned char* ptr, std::span<T> out) { decode_linear<Width, true>(ptr, out, signal, 1); });
     }
     else {
         const auto digital = *signal.digital_range;
@@ -113,19 +114,31 @@ inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec&
         const double codes = static_cast<double>(digital.max) - digital.min;
         const double gain = (physical.max - physical.min) / codes;
         if (std::isnormal(gain)) {
-            if (out.size() >= 8 && scale_preserves_endpoints(physical, codes, gain))
-                decode_linear<Width, true>(ptr, out, signal, gain);
+            if (count >= 8 && scale_preserves_endpoints(physical, codes, gain))
+                apply([&](const unsigned char* ptr, std::span<T> out) {
+                    decode_linear<Width, true>(ptr, out, signal, gain);
+                });
             else
-                decode_linear<Width, false>(ptr, out, signal, gain);
+                apply([&](const unsigned char* ptr, std::span<T> out) {
+                    decode_linear<Width, false>(ptr, out, signal, gain);
+                });
         }
         else {
-            unpack_samples<Width>(ptr, out, [&](std::int32_t raw) {
-                if (raw <= digital.min) return physical.min;
-                if (raw >= digital.max) return physical.max;
-                return std::lerp(physical.min, physical.max, (static_cast<double>(raw) - digital.min) / codes);
+            apply([&](const unsigned char* ptr, std::span<T> out) {
+                unpack_samples<Width>(ptr, out, [&](std::int32_t raw) {
+                    if (raw <= digital.min) return physical.min;
+                    if (raw >= digital.max) return physical.max;
+                    return std::lerp(physical.min, physical.max, (static_cast<double>(raw) - digital.min) / codes);
+                });
             });
         }
     }
+}
+
+template<std::size_t Width, class T>
+inline void decode(const unsigned char* ptr, std::span<T> out, const SignalSpec& signal)
+{
+    with_sample_decoder<Width, T>(signal, out.size(), [&](auto decode_block) { decode_block(ptr, out); });
 }
 
 template<class T>
@@ -189,14 +202,23 @@ template<class T>
 inline void validate_finite_samples(std::span<const T> samples)
 {
     if constexpr (PhysicalSample<T>) {
-        if (!std::ranges::all_of(samples, [](T x) { return (std::isfinite)(x); }))
-            throw Error("non-finite physical sample");
+        if (!all_finite(samples)) throw Error("non-finite physical sample");
     }
 }
 
 template<std::size_t Width, DigitalSample T>
 inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
+    if constexpr (Width == edf_spec.sample_bytes) {
+        const auto n = pack_edf_blocks(samples, dest, *signal.digital_range);
+        samples = samples.subspan(n);
+        dest += n * Width;
+    }
+    else if constexpr (std::same_as<T, std::int32_t>) {
+        const auto n = pack_bdf_blocks(samples, dest, *signal.digital_range);
+        samples = samples.subspan(n);
+        dest += n * Width;
+    }
     pack_samples<Width>(samples, dest, [&](T sample) {
         return std::clamp<std::int32_t>(sample, signal.digital_range->min, signal.digital_range->max);
     });
@@ -218,7 +240,9 @@ inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, 
     Endpoint high{physical.max, digital.max};
     if (low.physical > high.physical) std::swap(low, high);
 
-    const double codes = double(digital.max) - digital.min;
+    const double digital_min = digital.min;
+    const double digital_max = digital.max;
+    const double codes = digital_max - digital_min;
     const double bitvalue = (physical.max - physical.min) / codes;
     const bool normal_gain = std::isnormal(bitvalue);
     const double offset = normal_gain ? physical.max / bitvalue - digital.max : 0;
@@ -242,14 +266,13 @@ inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, 
         if (normal_gain) {
             // Keep division before subtraction: rounding at a code boundary affects truncation.
             const double value = x / bitvalue - offset;
-            if ((std::isfinite)(value))
-                return static_cast<std::int32_t>(std::clamp(value, double(digital.min), double(digital.max)));
+            if ((std::isfinite)(value)) return static_cast<std::int32_t>(std::clamp(value, digital_min, digital_max));
         }
 
         const double scale = (std::max)(std::abs(physical.min), std::abs(physical.max));
         const double fraction = (x / scale - physical.min / scale) / (physical.max / scale - physical.min / scale);
         const double value = fraction * codes + digital.min;
-        return static_cast<std::int32_t>(std::clamp(value, double(digital.min), double(digital.max)));
+        return static_cast<std::int32_t>(std::clamp(value, digital_min, digital_max));
     });
 }
 

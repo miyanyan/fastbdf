@@ -7,8 +7,10 @@
 #include <future>
 #include <limits>
 #include <span>
+#include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -112,6 +114,8 @@ TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
     std::vector<std::vector<std::int32_t>> rows;
     r.read_digital_into(ids, {500ms, 2500ms}, rows);
     EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{10, -10}, {0}})) << "discontinuous window";
+    r.read_digital_into(r.select_unique({"A", "A", "B", "B", "A"}), {500ms, 2500ms}, rows);
+    EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{10, -10}, {10, -10}, {0}, {0}, {10, -10}}));
     const auto after_gap = r.sample_time(ids[0], 2);
     EXPECT_EQ(after_gap.whole_nanoseconds, 2s) << "sample time includes the discontinuity";
     EXPECT_EQ(after_gap.numerator, 0) << "sample time includes the discontinuity";
@@ -408,6 +412,33 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
     EXPECT_EQ(storage, expected);
 }
 
+TEST_F(ReaderTest, ReadsPartialAndFullRecordsOfOneSparseBdfChannel)
+{
+    RecordingInfo info{.format = Format::bdf};
+    info.add_signal({.label = "data", .samples_per_record = 1024});
+    info.add_signal({.label = "other", .samples_per_record = 22000});
+    auto writer = Writer::create(path, info);
+    std::vector<std::int32_t> record(1024 + 22000);
+    for (int r = 0; r < 3; ++r) {
+        for (int i = 0; i < 1024; ++i)
+            record[i] = r * 1024 + i;
+        writer.write_record(record);
+    }
+    writer.finish();
+
+    Reader reader(path);
+    const auto check = [&](std::size_t first, std::size_t count) {
+        std::vector<std::int32_t> out(count);
+        ASSERT_EQ(reader.read_at(0, first, out), count);
+        for (std::size_t i = 0; i < count; ++i)
+            ASSERT_EQ(out[i], static_cast<std::int32_t>(first + i));
+    };
+    check(1008, 64);   // Two small fragments across a large record boundary.
+    check(400, 700);   // The first fragment needs the largest buffer.
+    check(1008, 700);  // The second fragment needs the largest buffer.
+    check(1008, 1300); // A full record lies between two partial records.
+}
+
 TEST_F(ReaderTest, ExtremePhysicalInterpolation)
 {
     fixture(path, false, true);
@@ -467,6 +498,49 @@ TEST_F(ReaderTest, InferredCountsStillValidateHeadersAndCompleteRecords)
     EXPECT_ERROR_CODE(open(), Errc::invalid_file);
     fs::resize_file(path, 1023);
     EXPECT_ERROR_CODE(open(), Errc::invalid_file);
+}
+
+TEST_F(ReaderTest, DenseWindowsKeepRowOrderAndCheckRecordEnd)
+{
+    RecordingInfo info{.format = Format::edf};
+    for (const auto* label : {"prefix", "A", "B", "suffix"})
+        info.add_signal({.label = label, .samples_per_record = 4});
+    auto writer = Writer::create(path, info);
+    const std::array<std::int32_t, 16> samples{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    writer.write_record(samples);
+    writer.write_record(samples);
+    writer.finish();
+
+    Reader reader(path);
+    const auto ids = reader.select_unique({"B", "A", "B"});
+    const TimeRange range{1250ms, 1750ms};
+    std::vector<std::vector<std::int32_t>> rows;
+    reader.read_digital_into(ids, range, rows);
+    const std::vector<std::int32_t> a{5, 6}, b{9, 10};
+    EXPECT_EQ(rows, (std::vector{b, a, b}));
+
+    const TimeRange across{750ms, 1250ms};
+    reader.read_digital_into(ids, across, rows);
+    EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{11, 8}, {7, 4}, {11, 8}}));
+
+    const auto all = reader.select_unique({"prefix", "A", "B", "suffix"});
+    const auto failure = [&](const auto& channels, TimeRange window) {
+        try {
+            reader.read_digital_into(channels, window, rows);
+        }
+        catch (const Error& e) {
+            return std::pair{e.code(), std::string(e.what())};
+        }
+        ADD_FAILURE() << "Expected a truncated record error";
+        return std::pair{Errc::invalid_state, std::string{}};
+    };
+    const auto size = fs::file_size(path);
+    // EOF after the selected channels, inside the skipped prefix, and before the record.
+    for (const auto missing : {1, 25, 60, 64}) {
+        fs::resize_file(path, size - missing);
+        EXPECT_EQ(failure(ids, range), failure(all, range));
+        EXPECT_EQ(failure(ids, across), failure(all, across));
+    }
 }
 
 TEST_F(ReaderTest, RejectsInvalidDate)

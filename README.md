@@ -73,7 +73,7 @@ with fastbdf.Writer("example.bdf", info) as writer:
     writer.add_event(0.25, "stimulus")
 
 with fastbdf.Reader("example.bdf") as reader:
-    eeg, temp = reader.read_physical_window(["EEG", "Temp"], start_s=0, stop_s=1)
+    eeg, temp = reader.read_physical_window(["EEG", "Temp"], start_s=0, stop_s=1, as_list=True)
     event = reader.events[0]
     print(f"{eeg.size} EEG samples, {temp.size} temperature sample, {event.text}")
     assert (eeg.size, temp.size) == (4, 1)

@@ -93,7 +93,9 @@ def physical(engine, path, bdf, ids, sizes, stop, full, with_events):
     with open_reader(engine, path, bdf, full) as reader:
         events = read_events(engine, reader) if with_events else ()
         if engine in ("fastbdf", "fastbdf-mapped"):
-            values = reader.read_physical_window(ids, 0, stop * 1_000_000_000)
+            values = reader.read_physical_window(
+                ids, 0, stop * 1_000_000_000, as_list=True
+            )
         elif engine == "pyEDFlib":
             values = [
                 reader.readSignal(i, n=n) for i, n in zip(ids, sizes, strict=True)

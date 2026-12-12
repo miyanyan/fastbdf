@@ -18,7 +18,7 @@ def check_reader(path: Path) -> None:
         assert_type(reader.read_digital(0), NDArray[np.int32])
         assert_type(
             reader.read_digital_window([0], start_s=0, stop_s=1),
-            list[NDArray[np.int32]],
+            NDArray[np.int32],
         )
         assert_type(reader.read_physical("EEG"), NDArray[np.float64])
         assert_type(reader.read_physical(0, dtype=np.float32), NDArray[np.float32])
@@ -28,17 +28,30 @@ def check_reader(path: Path) -> None:
         assert_type(reader.read_physical(0, dtype="double"), NDArray[np.float64])
         assert_type(
             reader.read_physical_window(["EEG"], start_s=0, stop_s=1, dtype="float32"),
-            list[NDArray[np.float32]],
+            NDArray[np.float32],
         )
         assert_type(
-            reader.read_physical_window([0], 0, 100, np.dtype(np.float64)),
+            reader.read_physical_window(
+                [0], 0, 100, np.dtype(np.float64), as_list=True
+            ),
             list[NDArray[np.float64]],
         )
         assert_type(
-            reader.read_digital_window(labels=["EEG"], start_ns=0, stop_ns=100),
+            reader.read_digital_window(
+                labels=["EEG"], start_ns=0, stop_ns=100, as_list=True
+            ),
             list[NDArray[np.int32]],
         )
+        assert_type(reader.read_physical_window([0], 0, 100), NDArray[np.float64])
+        codes = np.empty((1, 4), dtype=np.int32)
+        assert_type(
+            reader.read_digital_window([0], 0, 100, out=codes), NDArray[np.int32]
+        )
         out = np.empty((1, 4), dtype=np.float32)
+        assert_type(
+            reader.read_physical_window([0], start_s=0, stop_s=1, out=out),
+            NDArray[np.float32],
+        )
         reader.read_physical_window_into([0], start_s=0, stop_s=1, out=out)
         assert_type(reader.read_physical_into("EEG", 0, out[0]), int)
 
@@ -65,6 +78,8 @@ def check_rejections(reader: fastbdf.Reader, writer: fastbdf.Writer) -> None:
     reader.header.patient = "X"  # type: ignore[misc]
     reader.read_physical(0, dtype=np.int32)  # type: ignore[arg-type]
     reader.read_digital_window(["EEG"], 0, 100)  # type: ignore[list-item]
+    codes = np.empty((1, 4), dtype=np.int32)
+    reader.read_digital_window([0], 0, 100, as_list=True, out=codes)  # type: ignore[call-overload]
     physical = np.empty(8, np.float32)
     reader.read_digital_into(0, 0, physical)  # type: ignore[arg-type]
     writer.add_event(0, b"start")  # type: ignore[arg-type]

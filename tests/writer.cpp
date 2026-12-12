@@ -89,6 +89,72 @@ TEST_F(WriterTest, RejectsNegativeDurationAndEmptyFinish)
     EXPECT_FALSE(w.finished());
 }
 
+template<PhysicalSample T>
+void check_nonfinite_batch(const std::filesystem::path& path, RecordingInfo info)
+{
+    info.format = Format::edf;
+    auto writer = Writer::create(path, info);
+    using Limits = std::numeric_limits<T>;
+    std::array<T, 9> samples{};
+    const std::array<std::int16_t, 9> digital{};
+    const std::array<Writer::SignalSamples, 2> batch{std::span(digital), std::span(samples)};
+    samples[0] = -(Limits::max)();
+    samples[1] = (Limits::max)();
+    samples[2] = Limits::denorm_min();
+    writer.write_signals(batch);
+    for (const auto invalid : {Limits::infinity(), -Limits::infinity(), Limits::quiet_NaN(), Limits::signaling_NaN()}) {
+        for (auto& value : samples) {
+            const auto saved = std::exchange(value, invalid);
+            try {
+                writer.write_signals(batch);
+                FAIL() << "Accepted a non-finite sample";
+            }
+            catch (const Error& e) {
+                EXPECT_EQ(e.code(), Errc::invalid_argument);
+                EXPECT_STREQ(e.what(), "non-finite physical sample");
+            }
+            EXPECT_EQ(writer.records_written(), 3u);
+            value = saved;
+        }
+    }
+    writer.write_signals(batch);
+    EXPECT_EQ(writer.records_written(), 6u);
+    writer.finish();
+}
+
+TEST_F(WriterTest, RejectsNonFiniteBatchBeforeWritingAnyOfItsRecords)
+{
+    check_nonfinite_batch<float>(path, info);
+    check_nonfinite_batch<double>(path, info);
+}
+
+TEST_F(WriterTest, PacksEdfDigitalBlocksAndTailInChannelRange)
+{
+    info.format = Format::edf;
+    info.signals.resize(1);
+    using Limits = std::numeric_limits<std::int32_t>;
+    const std::array<std::int32_t, 17> codes{
+        (Limits::min)(), -32769, -32768,          -101, -100, -99, -1, 0, 1, 98, 99, 100, 101,
+        32767,           32768,  (Limits::max)(), -102};
+    info.signals.front().samples_per_record = codes.size();
+    for (auto range : {DigitalRange{-32768, 32767}, DigitalRange{-100, 100}, DigitalRange{5, 123}}) {
+        info.signals.front().digital_range = range;
+        auto writer = Writer::create(path, info);
+        writer.write_record(codes);
+        std::array<std::int16_t, codes.size()> narrow;
+        std::ranges::transform(codes, narrow.begin(), [](std::int32_t code) {
+            return static_cast<std::int16_t>(std::clamp(code, -32768, 32767));
+        });
+        writer.write_record(narrow);
+        writer.finish();
+        const auto bytes = contents(path);
+        for (std::size_t i = 0; i < codes.size(); ++i) {
+            EXPECT_EQ(sample(bytes, 512 + i * 2), std::clamp(codes[i], range.min, range.max));
+            EXPECT_EQ(sample(bytes, 512 + (codes.size() + i) * 2), std::clamp<int>(narrow[i], range.min, range.max));
+        }
+    }
+}
+
 TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
 {
     info.format = Format::edf;

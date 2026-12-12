@@ -8,7 +8,7 @@
     _Path = str | bytes | PathLike[str] | PathLike[bytes]
     _Float = TypeVar("_Float", numpy.float32, numpy.float64)
     _Float32 = Literal["float32", "f4", "f", "single"]
-    _Float64 = type[float] | Literal["float64", "f8", "d", "double", "float"] | None
+    _Float64 = type[float] | Literal["float64", "f8", "d", "double", "float"]
 
 ^fastbdf\.Event$:
     class Event(NamedTuple):
@@ -51,7 +51,7 @@
 ^fastbdf\.Reader\.read_physical$:
     @overload
     def read_physical(self, channel: int | str, start: int = 0, count: int | None = None, *,
-                      dtype: _Float64 = None) -> NDArray[numpy.float64]:
+                      dtype: _Float64 | None = None) -> NDArray[numpy.float64]:
         \doc
     @overload
     def read_physical(self, channel: int | str, start: int = 0, count: int | None = None, *,
@@ -60,41 +60,160 @@
     def read_physical(self, channel: int | str, start: int = 0, count: int | None = None, *,
                       dtype: _Float32) -> NDArray[numpy.float32]: ...
 
+^fastbdf\.Reader\.read_digital_window$:
+    @overload
+    def read_digital_window(self, channels: Sequence[int], start_ns: int, stop_ns: int,
+                            *, as_list: Literal[False] = False, out: NDArray[numpy.int32] | None = None) -> NDArray[numpy.int32]:
+        \doc
+    @overload
+    def read_digital_window(self, channels: Sequence[int], start_ns: int, stop_ns: int,
+                            *, as_list: Literal[True], out: None = None) -> list[NDArray[numpy.int32]]: ...
+    @overload
+    def read_digital_window(self, labels: Sequence[str], *, start_ns: int, stop_ns: int,
+                            as_list: Literal[False] = False, out: NDArray[numpy.int32] | None = None) -> NDArray[numpy.int32]: ...
+    @overload
+    def read_digital_window(self, labels: Sequence[str], *, start_ns: int, stop_ns: int,
+                            as_list: Literal[True], out: None = None) -> list[NDArray[numpy.int32]]: ...
+    @overload
+    def read_digital_window(self, channels: Sequence[int], *, start_s: float, stop_s: float,
+                            as_list: Literal[False] = False, out: NDArray[numpy.int32] | None = None) -> NDArray[numpy.int32]: ...
+    @overload
+    def read_digital_window(self, channels: Sequence[int], *, start_s: float, stop_s: float,
+                            as_list: Literal[True], out: None = None) -> list[NDArray[numpy.int32]]: ...
+    @overload
+    def read_digital_window(self, labels: Sequence[str], *, start_s: float, stop_s: float,
+                            as_list: Literal[False] = False, out: NDArray[numpy.int32] | None = None) -> NDArray[numpy.int32]: ...
+    @overload
+    def read_digital_window(self, labels: Sequence[str], *, start_s: float, stop_s: float,
+                            as_list: Literal[True], out: None = None) -> list[NDArray[numpy.int32]]: ...
+
 ^fastbdf\.Reader\.read_physical_window$:
     @overload
     def read_physical_window(self, channels: Sequence[int], start_ns: int, stop_ns: int,
-                             dtype: _Float64 = None) -> list[NDArray[numpy.float64]]:
+                             dtype: _Float64 | None = None, *,
+                             as_list: Literal[False] = False, out: None = None) -> NDArray[numpy.float64]:
         \doc
     @overload
     def read_physical_window(self, channels: Sequence[int], start_ns: int, stop_ns: int,
-                             dtype: type[_Float] | numpy.dtype[_Float]) -> list[NDArray[_Float]]: ...
+                             dtype: type[_Float] | numpy.dtype[_Float], *,
+                             as_list: Literal[False] = False, out: NDArray[_Float] | None = None) -> NDArray[_Float]: ...
     @overload
     def read_physical_window(self, channels: Sequence[int], start_ns: int, stop_ns: int,
-                             dtype: _Float32) -> list[NDArray[numpy.float32]]: ...
+                             dtype: _Float32, *,
+                             as_list: Literal[False] = False, out: NDArray[numpy.float32] | None = None) -> NDArray[numpy.float32]: ...
+    @overload
+    def read_physical_window(self, channels: Sequence[int], start_ns: int, stop_ns: int,
+                             dtype: None = None, *,
+                             as_list: Literal[False] = False, out: NDArray[_Float]) -> NDArray[_Float]: ...
+    @overload
+    def read_physical_window(self, channels: Sequence[int], start_ns: int, stop_ns: int,
+                             dtype: _Float64, *,
+                             as_list: Literal[False] = False, out: NDArray[numpy.float64]) -> NDArray[numpy.float64]: ...
+    @overload
+    def read_physical_window(self, channels: Sequence[int], start_ns: int, stop_ns: int,
+                             dtype: _Float64 | None = None, *,
+                             as_list: Literal[True], out: None = None) -> list[NDArray[numpy.float64]]: ...
+    @overload
+    def read_physical_window(self, channels: Sequence[int], start_ns: int, stop_ns: int,
+                             dtype: type[_Float] | numpy.dtype[_Float], *,
+                             as_list: Literal[True], out: None = None) -> list[NDArray[_Float]]: ...
+    @overload
+    def read_physical_window(self, channels: Sequence[int], start_ns: int, stop_ns: int,
+                             dtype: _Float32, *,
+                             as_list: Literal[True], out: None = None) -> list[NDArray[numpy.float32]]: ...
     @overload
     def read_physical_window(self, labels: Sequence[str], *, start_ns: int, stop_ns: int,
-                             dtype: _Float64 = None) -> list[NDArray[numpy.float64]]: ...
+                             dtype: _Float64 | None = None,
+                             as_list: Literal[False] = False, out: None = None) -> NDArray[numpy.float64]: ...
     @overload
     def read_physical_window(self, labels: Sequence[str], *, start_ns: int, stop_ns: int,
-                             dtype: type[_Float] | numpy.dtype[_Float]) -> list[NDArray[_Float]]: ...
+                             dtype: type[_Float] | numpy.dtype[_Float],
+                             as_list: Literal[False] = False, out: NDArray[_Float] | None = None) -> NDArray[_Float]: ...
     @overload
     def read_physical_window(self, labels: Sequence[str], *, start_ns: int, stop_ns: int,
-                             dtype: _Float32) -> list[NDArray[numpy.float32]]: ...
+                             dtype: _Float32,
+                             as_list: Literal[False] = False, out: NDArray[numpy.float32] | None = None) -> NDArray[numpy.float32]: ...
+    @overload
+    def read_physical_window(self, labels: Sequence[str], *, start_ns: int, stop_ns: int,
+                             dtype: None = None,
+                             as_list: Literal[False] = False, out: NDArray[_Float]) -> NDArray[_Float]: ...
+    @overload
+    def read_physical_window(self, labels: Sequence[str], *, start_ns: int, stop_ns: int,
+                             dtype: _Float64,
+                             as_list: Literal[False] = False, out: NDArray[numpy.float64]) -> NDArray[numpy.float64]: ...
+    @overload
+    def read_physical_window(self, labels: Sequence[str], *, start_ns: int, stop_ns: int,
+                             dtype: _Float64 | None = None,
+                             as_list: Literal[True], out: None = None) -> list[NDArray[numpy.float64]]: ...
+    @overload
+    def read_physical_window(self, labels: Sequence[str], *, start_ns: int, stop_ns: int,
+                             dtype: type[_Float] | numpy.dtype[_Float],
+                             as_list: Literal[True], out: None = None) -> list[NDArray[_Float]]: ...
+    @overload
+    def read_physical_window(self, labels: Sequence[str], *, start_ns: int, stop_ns: int,
+                             dtype: _Float32,
+                             as_list: Literal[True], out: None = None) -> list[NDArray[numpy.float32]]: ...
     @overload
     def read_physical_window(self, channels: Sequence[int], *, start_s: float, stop_s: float,
-                             dtype: _Float64 = None) -> list[NDArray[numpy.float64]]: ...
+                             dtype: _Float64 | None = None,
+                             as_list: Literal[False] = False, out: None = None) -> NDArray[numpy.float64]: ...
     @overload
     def read_physical_window(self, channels: Sequence[int], *, start_s: float, stop_s: float,
-                             dtype: type[_Float] | numpy.dtype[_Float]) -> list[NDArray[_Float]]: ...
+                             dtype: type[_Float] | numpy.dtype[_Float],
+                             as_list: Literal[False] = False, out: NDArray[_Float] | None = None) -> NDArray[_Float]: ...
     @overload
     def read_physical_window(self, channels: Sequence[int], *, start_s: float, stop_s: float,
-                             dtype: _Float32) -> list[NDArray[numpy.float32]]: ...
+                             dtype: _Float32,
+                             as_list: Literal[False] = False, out: NDArray[numpy.float32] | None = None) -> NDArray[numpy.float32]: ...
+    @overload
+    def read_physical_window(self, channels: Sequence[int], *, start_s: float, stop_s: float,
+                             dtype: None = None,
+                             as_list: Literal[False] = False, out: NDArray[_Float]) -> NDArray[_Float]: ...
+    @overload
+    def read_physical_window(self, channels: Sequence[int], *, start_s: float, stop_s: float,
+                             dtype: _Float64,
+                             as_list: Literal[False] = False, out: NDArray[numpy.float64]) -> NDArray[numpy.float64]: ...
+    @overload
+    def read_physical_window(self, channels: Sequence[int], *, start_s: float, stop_s: float,
+                             dtype: _Float64 | None = None,
+                             as_list: Literal[True], out: None = None) -> list[NDArray[numpy.float64]]: ...
+    @overload
+    def read_physical_window(self, channels: Sequence[int], *, start_s: float, stop_s: float,
+                             dtype: type[_Float] | numpy.dtype[_Float],
+                             as_list: Literal[True], out: None = None) -> list[NDArray[_Float]]: ...
+    @overload
+    def read_physical_window(self, channels: Sequence[int], *, start_s: float, stop_s: float,
+                             dtype: _Float32,
+                             as_list: Literal[True], out: None = None) -> list[NDArray[numpy.float32]]: ...
     @overload
     def read_physical_window(self, labels: Sequence[str], *, start_s: float, stop_s: float,
-                             dtype: _Float64 = None) -> list[NDArray[numpy.float64]]: ...
+                             dtype: _Float64 | None = None,
+                             as_list: Literal[False] = False, out: None = None) -> NDArray[numpy.float64]: ...
     @overload
     def read_physical_window(self, labels: Sequence[str], *, start_s: float, stop_s: float,
-                             dtype: type[_Float] | numpy.dtype[_Float]) -> list[NDArray[_Float]]: ...
+                             dtype: type[_Float] | numpy.dtype[_Float],
+                             as_list: Literal[False] = False, out: NDArray[_Float] | None = None) -> NDArray[_Float]: ...
     @overload
     def read_physical_window(self, labels: Sequence[str], *, start_s: float, stop_s: float,
-                             dtype: _Float32) -> list[NDArray[numpy.float32]]: ...
+                             dtype: _Float32,
+                             as_list: Literal[False] = False, out: NDArray[numpy.float32] | None = None) -> NDArray[numpy.float32]: ...
+    @overload
+    def read_physical_window(self, labels: Sequence[str], *, start_s: float, stop_s: float,
+                             dtype: None = None,
+                             as_list: Literal[False] = False, out: NDArray[_Float]) -> NDArray[_Float]: ...
+    @overload
+    def read_physical_window(self, labels: Sequence[str], *, start_s: float, stop_s: float,
+                             dtype: _Float64,
+                             as_list: Literal[False] = False, out: NDArray[numpy.float64]) -> NDArray[numpy.float64]: ...
+    @overload
+    def read_physical_window(self, labels: Sequence[str], *, start_s: float, stop_s: float,
+                             dtype: _Float64 | None = None,
+                             as_list: Literal[True], out: None = None) -> list[NDArray[numpy.float64]]: ...
+    @overload
+    def read_physical_window(self, labels: Sequence[str], *, start_s: float, stop_s: float,
+                             dtype: type[_Float] | numpy.dtype[_Float],
+                             as_list: Literal[True], out: None = None) -> list[NDArray[_Float]]: ...
+    @overload
+    def read_physical_window(self, labels: Sequence[str], *, start_s: float, stop_s: float,
+                             dtype: _Float32,
+                             as_list: Literal[True], out: None = None) -> list[NDArray[numpy.float32]]: ...

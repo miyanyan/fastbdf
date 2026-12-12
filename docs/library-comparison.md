@@ -75,7 +75,7 @@ pixi run --locked -e mne bench-libraries --file SC4001E0-PSG.edf --file sub-001_
 
 | 已打开的读取器 | 调用方式 |
 |---|---|
-| fastbdf | `reader.read_physical_window(labels, start_s=0.5, stop_s=1.5)`，一次提交有序的通道名和时间窗。 |
+| fastbdf | `reader.read_physical_window(labels, start_s=0.5, stop_s=1.5, as_list=True)`，一次提交有序的通道名和时间窗。 |
 | edfio | `[edf.get_signal(name).get_data_slice(0.5, 1.5) for name in labels]`，按名称取各通道后分别切片。 |
 | pyEDFlib | 从 `reader.getSignalLabels()` 确定通道索引，再按各自采样率把窗口换算为样本。此例分别调用 `reader.readSignal(1, start=7, n=14)` 和 `reader.readSignal(0, start=16, n=32)`。 |
 

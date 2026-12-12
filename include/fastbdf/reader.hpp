@@ -231,6 +231,15 @@ public:
             record = static_cast<std::uint64_t>(next - record_onsets_.begin() - 1);
         }
         else {
+#if defined(__GNUC__) || defined(__clang__)
+            // On a continuous grid a checked multiply gives the absolute sample directly.
+            std::uint64_t scaled;
+            if (!__builtin_mul_overflow(static_cast<std::uint64_t>(time.count()), spr, &scaled)) {
+                const auto period = static_cast<std::uint64_t>(duration);
+                const auto index = scaled / period + (scaled % period != 0);
+                return (std::min)(index, detail::product(header_.records, spr));
+            }
+#endif
             record = static_cast<std::uint64_t>(time.count() / duration);
         }
         if (record >= header_.records) return sample_count(id);
@@ -426,21 +435,21 @@ private:
     std::size_t read_at_impl(std::size_t signal, std::uint64_t first, Row out) const
     {
         const auto& ch = channel(signal);
-        const auto total = sample_count(signal);
+        const auto spr = ch.spec.samples_per_record;
+        const auto total = detail::product(header_.records, spr);
         if (first > total) throw Error("Sample offset out of range");
         auto count = static_cast<std::size_t>(std::min<std::uint64_t>(out.size(), total - first));
         if (!count) return 0;
 
-        const auto spr = ch.spec.samples_per_record;
         const auto first_record = first / spr;
-        const auto last_record = (first + count - 1) / spr;
+        const auto offset = first % spr;
 
         std::array<char, 1024> small_buffer;
         const auto channel_bytes = detail::product(spr, header_.width);
         const bool small_read = count <= small_buffer.size() / header_.width;
-        if (small_read && (first_record == last_record || channel_bytes == header_.record_bytes)) {
+        if (small_read && (count <= spr - offset || channel_bytes == header_.record_bytes)) {
             file_.read_at(
-                header_.header_bytes + first_record * header_.record_bytes + ch.offset + (first % spr) * header_.width,
+                header_.header_bytes + first_record * header_.record_bytes + ch.offset + offset * header_.width,
                 std::span<char>(small_buffer).first(count * header_.width));
             detail::decode(header_.width, reinterpret_cast<const unsigned char*>(small_buffer.data()),
                            out.subspan(0, count), ch.spec);
@@ -448,6 +457,7 @@ private:
         }
 
         // Coalesce short reads across nearby records, including low-rate channels in mixed-rate files.
+        const auto last_record = (first + count - 1) / spr;
         constexpr std::size_t min_record_bytes_for_split_read = 64 * 1024;
         const bool short_boundary_read =
             small_read && last_record - first_record == 1 && header_.record_bytes >= min_record_bytes_for_split_read;
@@ -456,38 +466,53 @@ private:
             last_record - first_record <= min_record_bytes_for_split_read / header_.record_bytes;
         if (first_record == last_record ||
             (!nearby_records && channel_bytes * sparse_read_divisor < header_.record_bytes) || short_boundary_read) {
-            std::vector<char> bytes;
+            // At most the first fragment and the following record determine the largest read.
+            const auto first_part = (std::min<std::size_t>)(count, spr - offset);
+            const auto largest = (std::max)(first_part, (std::min<std::size_t>)(spr, count - first_part));
+            const auto capacity = largest * header_.width;
+            std::unique_ptr<char[]> heap;
+            auto* bytes = small_buffer.data();
+            if (capacity > small_buffer.size()) {
+                heap = std::make_unique_for_overwrite<char[]>(capacity);
+                bytes = heap.get();
+            }
             std::size_t written = 0;
-            for (auto r = first_record; r <= last_record; ++r) {
-                const auto lo = r == first_record ? first % spr : 0;
-                const auto hi = r == last_record ? (first + count - 1) % spr + 1 : spr;
-                bytes.resize(static_cast<std::size_t>(hi - lo) * header_.width);
-                file_.read_at(header_.header_bytes + r * header_.record_bytes + ch.offset + lo * header_.width, bytes);
-                detail::decode(header_.width, reinterpret_cast<const unsigned char*>(bytes.data()),
-                               out.subspan(written, static_cast<std::size_t>(hi - lo)), ch.spec);
-                written += static_cast<std::size_t>(hi - lo);
+            auto lo = offset;
+            for (auto r = first_record; written < count; ++r) {
+                const auto n = (std::min<std::size_t>)(count - written, spr - lo);
+                file_.read_at(header_.header_bytes + r * header_.record_bytes + ch.offset + lo * header_.width,
+                              {bytes, n * header_.width});
+                detail::decode(header_.width, reinterpret_cast<const unsigned char*>(bytes), out.subspan(written, n),
+                               ch.spec);
+                written += n;
+                lo = 0;
             }
             return written;
         }
 
         // Read contiguous slabs rather than issuing one seek per sample or record.
         // Bound temporary storage so enormous recordings remain streamable.
-        const auto batch_records = records_per_batch();
-        std::vector<char> buffer;
+        // A single-channel pass consumes one slice from each interleaved record.
+        // Keep its read/decode working set smaller than an all-channel batch.
+        constexpr std::uint64_t single_channel_batch_bytes = 1024 * 1024;
+        const auto records = (std::max)(std::uint64_t{1}, single_channel_batch_bytes / header_.record_bytes);
+        const auto batch_records = (std::min)(records, last_record - first_record + 1);
+        const auto capacity = detail::product(batch_records, header_.record_bytes);
+        if (capacity > std::vector<char>{}.max_size()) throw Error("Data record too large");
+        auto buffer = std::make_unique_for_overwrite<char[]>(static_cast<std::size_t>(capacity));
         std::size_t written = 0;
         for (auto r = first_record; r <= last_record;) {
             const auto n = (std::min)(batch_records, last_record - r + 1);
             const auto size = detail::product(n, header_.record_bytes);
-            if (size > buffer.max_size()) throw Error("Data record too large");
-            buffer.resize(static_cast<std::size_t>(size));
-            file_.read_at(header_.header_bytes + detail::product(r, header_.record_bytes), buffer);
+            file_.read_at(header_.header_bytes + detail::product(r, header_.record_bytes),
+                          {buffer.get(), static_cast<std::size_t>(size)});
 
             for (std::uint64_t j = 0; j < n; ++j) {
                 const auto record = r + j;
                 const auto lo = record == first_record ? first % spr : 0;
                 const auto hi = record == last_record ? (first + count - 1) % spr + 1 : spr;
-                auto* ptr = reinterpret_cast<const unsigned char*>(buffer.data() + j * header_.record_bytes +
-                                                                   ch.offset + lo * header_.width);
+                auto* ptr = reinterpret_cast<const unsigned char*>(buffer.get() + j * header_.record_bytes + ch.offset +
+                                                                   lo * header_.width);
                 detail::decode(header_.width, ptr, out.subspan(written, static_cast<std::size_t>(hi - lo)), ch.spec);
                 written += static_cast<std::size_t>(hi - lo);
             }
@@ -668,14 +693,21 @@ private:
         std::uint64_t selected_bytes = 0;
         std::uint64_t first_record = header_.records;
         std::uint64_t end_record = 0;
+        std::uint32_t previous_spr = 0;
         for (auto id : signals) {
             const auto spr = channel(id).spec.samples_per_record;
+            selected_bytes += detail::product(spr, header_.width);
+            // Equal sample rates share sample and record bounds, including across gaps.
+            if (!bounds.empty() && spr == previous_spr) {
+                bounds.push_back(bounds.back());
+                continue;
+            }
+            previous_spr = spr;
             const auto lo = sample_index_at_or_after(id, range.begin);
             const auto hi = sample_index_at_or_after(id, range.end);
             if (hi - lo > std::vector<T>{}.max_size()) throw Error("Requested window too large");
 
             bounds.emplace_back(lo, hi);
-            selected_bytes += detail::product(spr, header_.width);
             if (lo < hi) {
                 first_record = (std::min)(first_record, lo / spr);
                 end_record = (std::max)(end_record, (hi - 1) / spr + 1);
@@ -686,6 +718,11 @@ private:
         if (first_record >= end_record) return;
 
         const auto strategy = choose_window_read(signals, selected_bytes, end_record - first_record, result);
+        if (strategy == WindowRead::per_channel) {
+            for (std::size_t i = 0; i < signals.size(); ++i)
+                read_at_impl(signals[i], bounds[i].first, window_row(result, i));
+            return;
+        }
         if constexpr (std::same_as<Rows, MatrixView<T>>) {
             if (result.sample_stride() == 1) {
                 // Resolve each row once, including any padding between channels.
@@ -710,27 +747,43 @@ private:
             return;
         }
 
-        if (strategy == WindowRead::per_channel) {
-            for (std::size_t i = 0; i < signals.size(); ++i)
-                read_at_impl(signals[i], bounds[i].first, window_row(result, i));
-            return;
-        }
-
         const bool grouped = strategy == WindowRead::adjacent_channels;
-        const auto batch = grouped ? 1 : records_per_batch();
-        const auto block_offset = grouped ? channel(signals.front()).offset : 0;
-        const auto block_bytes = grouped ? selected_bytes : header_.record_bytes;
-        std::vector<char> buffer;
+        const auto batch = grouped ? 1 : (std::min)(records_per_batch(), end_record - first_record);
+        const auto stride = grouped ? selected_bytes : header_.record_bytes;
+        // Start at the first selected channel, retaining the original end of every read.
+        const auto first_id = grouped || signals.front() == 0 ? signals.front() : (std::ranges::min)(signals);
+        const auto offset = channel(first_id).offset;
+        const auto prefix = grouped ? 0 : offset;
+        const auto capacity = detail::product(batch, stride) - prefix;
+        auto buffer = std::make_unique_for_overwrite<char[]>(static_cast<std::size_t>(capacity));
         for (auto r = first_record; r < end_record;) {
             const auto n = (std::min)(batch, end_record - r);
-            buffer.resize(static_cast<std::size_t>(detail::product(n, block_bytes)));
-            file_.read_at(header_.header_bytes + r * header_.record_bytes + block_offset, buffer);
+            const auto size = static_cast<std::size_t>(n * stride - prefix);
+            file_.read_at(header_.header_bytes + r * header_.record_bytes + offset, {buffer.get(), size}, prefix);
 
             for (std::size_t i = 0; i < signals.size(); ++i) {
                 const auto& ch = channel(signals[i]);
+                const auto row = window_row(result, i);
+                if constexpr (requires { row.data(); }) {
+                    const auto spr = ch.spec.samples_per_record;
+                    const auto base = r * spr;
+                    if (n > 1 && bounds[i].first <= base && bounds[i].second >= (r + n) * spr) {
+                        const auto* first = reinterpret_cast<const unsigned char*>(buffer.get() + (ch.offset - offset));
+                        const auto blocks = [&](auto decode_block) {
+                            for (std::size_t j = 0; j < n; ++j)
+                                decode_block(first + j * stride, row.subspan(base - bounds[i].first + j * spr, spr));
+                        };
+                        using T = typename decltype(row)::value_type;
+                        if (header_.width == detail::edf_spec.sample_bytes)
+                            detail::with_sample_decoder<detail::edf_spec.sample_bytes, T>(ch.spec, spr, blocks);
+                        else
+                            detail::with_sample_decoder<detail::bdf_spec.sample_bytes, T>(ch.spec, spr, blocks);
+                        continue;
+                    }
+                }
                 for (auto rec = r; rec < r + n; ++rec) {
-                    const auto* data = buffer.data() + (rec - r) * block_bytes + (ch.offset - block_offset);
-                    decode_window_record(ch, bounds[i], rec, data, window_row(result, i));
+                    const auto* data = buffer.get() + (rec - r) * stride + (ch.offset - offset);
+                    decode_window_record(ch, bounds[i], rec, data, row);
                 }
             }
             r += n;

@@ -609,6 +609,25 @@ TEST(SampleCodec, PreservesEndpointsInBlocksAndTail)
     }
 }
 
+TEST(SampleCodec, BdfDigitalBlocksAndTailRespectRangeAndDestinationBounds)
+{
+    const std::array<std::int32_t, 9> samples{-8388609, -8388608, -103, -1, 0, 7, 1001, 8388607, 8388608};
+    for (const auto range : {detail::bdf_spec.digital_range, DigitalRange{-102, 1000}, DigitalRange{8, 450}}) {
+        const SignalSpec signal{.digital_range = range};
+        for (std::size_t n = 0; n <= samples.size(); ++n) {
+            std::vector<char> expected(3 * n + 2, '!');
+            auto encoded = expected;
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto code = static_cast<std::uint32_t>(std::clamp(samples[i], range.min, range.max));
+                for (unsigned j = 0; j < 3; ++j)
+                    expected[1 + 3 * i + j] = static_cast<char>(code >> (8 * j));
+            }
+            detail::encode_finite<3>(std::span(samples).first(n), signal, encoded.data() + 1);
+            EXPECT_EQ(encoded, expected);
+        }
+    }
+}
+
 TEST(SampleCodec, QuantizedBytesMatchScalarAtCodeBoundaries)
 {
     for (unsigned width : {2u, 3u}) {
