@@ -4,9 +4,7 @@
 
 - Python wheels include type hints for readers, writers, metadata and NumPy
   sample arrays. Type checkers infer the output precision from `dtype`.
-- Run `python examples/quickstart.py` to write a mixed-rate BDF+ file and
-  read back the waveforms and event.
-- The Python source distribution keeps the build inputs, tests and examples
+- The Python source distribution keeps the build inputs and tests
   while omitting historical benchmark data and plots.
 
 ## 0.0.1

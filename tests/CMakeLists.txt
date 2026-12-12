@@ -31,8 +31,6 @@ endif()
 
 if(FASTBDF_MNE)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    add_test(NAME python_quickstart COMMAND Python3::Interpreter
-        "${PROJECT_SOURCE_DIR}/examples/quickstart.py")
     add_executable(fastbdf_mne_probe mne_probe.cpp)
     target_include_directories(fastbdf_mne_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(fastbdf_mne_probe PRIVATE fastbdf::fastbdf)

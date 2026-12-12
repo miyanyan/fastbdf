@@ -30,7 +30,6 @@ include = [
     "/pyproject.toml", "/LICENSE", "/CHANGELOG.md", "/CMakeLists.txt", "/vcpkg.json",
     "/include/fastbdf/**/*.hpp",
     "/python/CMakeLists.txt", "/python/*.cpp", "/python/fastbdf.pyi", "/python/README.md",
-    "/examples/CMakeLists.txt", "/examples/quickstart.cpp", "/examples/quickstart.py",
     "/tests/**/CMakeLists.txt", "/tests/**/*.cpp", "/tests/**/*.hpp", "/tests/*.py",
 ]
 

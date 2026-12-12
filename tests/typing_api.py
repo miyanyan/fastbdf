@@ -19,6 +19,10 @@ def check_reader(path: Path) -> None:
         assert_type(reader.read_physical("EEG"), NDArray[np.float64])
         assert_type(reader.read_physical(0, dtype=np.float32), NDArray[np.float32])
         assert_type(
+            reader.read_physical(0, dtype=np.dtype(np.float32)), NDArray[np.float32]
+        )
+        assert_type(reader.read_physical(0, dtype="double"), NDArray[np.float64])
+        assert_type(
             reader.read_physical_window(["EEG"], start_s=0, stop_s=1, dtype="float32"),
             list[NDArray[np.float32]],
         )

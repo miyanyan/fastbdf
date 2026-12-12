@@ -57,8 +57,6 @@ target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
 
 ### Python
 
-安装 fastbdf 后，在仓库根目录执行 `python examples/quickstart.py` 即可运行 [Python 示例](examples/quickstart.py)。
-
 ```python
 import fastbdf
 import numpy as np

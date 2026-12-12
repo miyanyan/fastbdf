@@ -26,7 +26,7 @@ with fastbdf.Reader("example.bdf") as reader:
     print(samples.shape, reader.signals[0].unit)
 ```
 
-The [runnable example](https://github.com/miyanyan/fastbdf/blob/main/examples/quickstart.py)
+The [quick start](https://github.com/miyanyan/fastbdf#quick-start)
 creates `example.bdf` with two sampling rates and a text event.
 
 - [Python guide](https://github.com/miyanyan/fastbdf/blob/main/docs/python-usage.md)

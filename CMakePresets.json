@@ -35,7 +35,7 @@
     {"name": "mne", "configurePreset": "mne", "configuration": "Release",
      "filter": {"include": {"name": "^mne_compare$"}}, "output": {"outputOnFailure": true}},
     {"name": "python-binding", "configurePreset": "mne", "configuration": "Release",
-     "filter": {"include": {"name": "^python_(binding|interop|quickstart)$"}}, "output": {"outputOnFailure": true}},
+     "filter": {"include": {"name": "^python_(binding|interop)$"}}, "output": {"outputOnFailure": true}},
     {"name": "mne-bench", "configurePreset": "mne-bench", "configuration": "Release",
      "filter": {"include": {"name": "^mne_bench$"}}, "output": {"verbosity": "verbose"}},
     {"name": "benchmark", "configurePreset": "mne-bench", "configuration": "Release",

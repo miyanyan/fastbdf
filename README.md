@@ -57,8 +57,6 @@ Create a one-second BDF+ recording with two sampling rates and a text event. Bot
 
 ### Python
 
-After installing fastbdf, run [the Python example](examples/quickstart.py) from the repository root with `python examples/quickstart.py`.
-
 ```python
 import fastbdf
 import numpy as np

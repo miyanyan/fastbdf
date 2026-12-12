@@ -51,8 +51,6 @@ pixi run --locked -e mne test-binding
 pixi run --locked -e mne test-mne
 ```
 
-The binding tests also run the [Python quick start](examples/quickstart.py).
-
 ### Python type hints
 
 Keep [fastbdf.pyi](python/fastbdf.pyi) in sync with the nanobind API. The
@@ -64,7 +62,7 @@ a fresh Python environment from the repository root.
 ```sh
 python -m pip install . mypy==2.4.1
 python -m mypy --strict python/fastbdf.pyi
-python -m mypy --strict tests/typing_api.py examples/quickstart.py
+python -m mypy --strict tests/typing_api.py
 ```
 
 The second mypy run uses the installed package. Its negative cases rely on
@@ -85,10 +83,10 @@ Download the wheels and source archive from the `fastbdf-distributions`
 artifact after the workflow passes its strict Twine check.
 
 The PyPI description comes from [python/README.md](python/README.md).
-The source archive includes the build inputs, tests and examples listed
+The source archive includes the build inputs and tests listed
 under `[tool.scikit-build.sdist]` in `pyproject.toml`. Update that list when
 adding files needed for a source build. CI installs the archive in a fresh
-virtual environment and runs the Python example before publishing.
+virtual environment and checks the installed types before publishing.
 
 ### Publishing to PyPI
 
