@@ -13,18 +13,18 @@ WINDOWS = sys.platform == "win32"
 SELECTION = TOOLS / "environments" / os.environ.get("PIXI_ENVIRONMENT_NAME", "default") / "preset"
 
 
-def selected_preset():
+def selected_preset() -> str:
     if SELECTION.is_file():
         return SELECTION.read_text(encoding="utf-8")
     return os.environ.get("CPPKITS_PROFILE", "dev")
 
 
-def run(*args):
+def run(*args: str | Path) -> None:
     print("+", " ".join(map(str, args)), flush=True)
     subprocess.run(list(map(str, args)), cwd=ROOT, check=True)
 
 
-def prepare_vcpkg():
+def prepare_vcpkg() -> Path:
     executable = "vcpkg.exe" if WINDOWS else "vcpkg"
     managed = TOOLS / "vcpkg"
     repo = (ROOT / Path(os.environ.get("VCPKG_ROOT") or managed).expanduser()).resolve()
@@ -59,7 +59,7 @@ def prepare_vcpkg():
     return repo
 
 
-def prepare_environment():
+def prepare_environment() -> None:
     override = os.environ.get("CPPKITS_XCLANG_TOOLCHAIN")
     prefix = Path(os.environ.get("CONDA_PREFIX", sys.prefix))
     toolchain = Path(override or prefix / "opt/xclang/lib/cmake/xclang/toolchain.cmake")
@@ -74,11 +74,11 @@ def prepare_environment():
         print(f"Using vcpkg at {prepare_vcpkg()}", flush=True)
 
 
-def configure(*cmake_args):
+def configure(*cmake_args: str) -> None:
     # The optional first argument selects a preset; forward flags such as --fresh.
     explicit = cmake_args and not cmake_args[0].startswith("-")
     if explicit:
-        preset, *cmake_args = cmake_args
+        preset, cmake_args = cmake_args[0], cmake_args[1:]
     else:
         preset = selected_preset()
     if any(arg == "--preset" or arg.startswith("--preset=") for arg in cmake_args):
@@ -91,7 +91,7 @@ def configure(*cmake_args):
         os.replace(tmp.name, SELECTION)
 
 
-def main():
+def main() -> None:
     if len(sys.argv) < 2:
         sys.exit("Usage: dev.py {prepare|configure|preset} [args...]")
     action, *args = sys.argv[1:]
