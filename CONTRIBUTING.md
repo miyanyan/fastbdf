@@ -1,5 +1,15 @@
 # Contributing to fastbdf
 
+## Reporting a problem
+
+Use the [issue forms](https://github.com/miyanyan/fastbdf/issues/new/choose)
+to describe a bug or feature request. A short script that creates a synthetic
+recording makes a file-format issue easier to reproduce. EDF and BDF headers,
+annotations, filenames and error logs can contain identifying information.
+Keep private recordings out of public issues, tests and benchmark artifacts.
+
+## Development
+
 Run these commands from the repository root. Choose the suite that exercises your change.
 
 ## C++ and EDFlib
