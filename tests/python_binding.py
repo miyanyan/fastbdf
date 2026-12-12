@@ -326,9 +326,9 @@ def check_window_buffers(reader, expected_physical):
 
 
 def check_window_matrix(reader):
-    for read, dtype in (
-        (reader.read_digital_window, np.int32),
-        (reader.read_physical_window, np.float64),
+    for read, read_into, dtype in (
+        (reader.read_digital_window, reader.read_digital_window_into, np.int32),
+        (reader.read_physical_window, reader.read_physical_window_into, np.float64),
     ):
         rows = read([1, 1], 0, NS_PER_SECOND, as_list=True)
         assert isinstance(rows, list) and not np.shares_memory(*rows)
@@ -340,6 +340,17 @@ def check_window_matrix(reader):
             and matrix.flags.writeable
         )
         np.testing.assert_array_equal(matrix, rows)
+
+        invalid = len(reader.signals)
+        error = "^Signal index out of range$"
+        for ids in ([invalid, 1], [1, invalid], [0, 1, invalid]):
+            out = np.empty((len(ids), 1), dtype=dtype)
+            for kwargs in ({}, {"as_list": True}, {"out": out}):
+                with np.testing.assert_raises_regex(RuntimeError, error):
+                    read(ids, 0, 1, **kwargs)
+            with np.testing.assert_raises_regex(RuntimeError, error):
+                read_into(ids, 0, 1, out)
+
         out = np.empty_like(matrix)
         assert read(["channel1", "channel1"], start_s=0, stop_s=1, out=out) is out
         np.testing.assert_array_equal(out, rows)

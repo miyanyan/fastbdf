@@ -232,10 +232,13 @@ public:
         std::uint64_t columns = 0;
         if (!channels.empty()) {
             const auto& signals = reader->signals();
-            const auto samples = signals.at(channels.front()).samples_per_record;
-            for (auto id : channels)
-                if (signals.at(id).samples_per_record != samples)
-                    throw nb::value_error("Selected channels have different sampling rates; pass as_list=True");
+            bool mixed_rates = false;
+            for (auto id : channels) {
+                if (id >= signals.size()) throw Error("Signal index out of range");
+                mixed_rates |= signals[id].samples_per_record != signals[channels.front()].samples_per_record;
+            }
+            if (mixed_rates)
+                throw nb::value_error("Selected channels have different sampling rates; pass as_list=True");
             columns = reader->sample_index_at_or_after(channels.front(), range.end) -
                       reader->sample_index_at_or_after(channels.front(), range.begin);
         }
