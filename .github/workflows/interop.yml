@@ -14,13 +14,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - id: python
-        run: echo "version=$(python --version)" >> "$GITHUB_OUTPUT"
+      - uses: prefix-dev/setup-pixi@82d477f15f3a381dbcc8adc1206ce643fe110fb7 # v0.9.3
+        with:
+          pixi-version: v0.76.2
+          manifest-path: pyproject.toml
+          environments: checks
+          locked: true
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pre-commit
-          key: hooks-${{ runner.os }}-${{ steps.python.outputs.version }}-${{ hashFiles('.pre-commit-config.yaml') }}
-      - run: pipx run --spec pre-commit==4.3.0 pre-commit run --all-files --show-diff-on-failure
+          key: hooks-${{ runner.os }}-${{ hashFiles('pixi.lock', '.pre-commit-config.yaml') }}
+      - run: pixi run --locked lint
+      - run: pixi run --locked typecheck
 
   compare:
     strategy:
@@ -108,21 +113,18 @@ jobs:
         preset: [sanitizers, coverage]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtest-dev ninja-build
-      - run: cmake --preset ${{ matrix.preset }}
-      - run: cmake --build --preset ${{ matrix.preset }} --parallel 2
-      - run: ctest --preset ${{ matrix.preset }}
-      - name: Measure coverage of the library headers
+      - uses: prefix-dev/setup-pixi@82d477f15f3a381dbcc8adc1206ce643fe110fb7 # v0.9.3
+        with:
+          pixi-version: v0.76.2
+          manifest-path: pyproject.toml
+          environments: checks
+          locked: true
+      - run: pixi run --locked ${{ matrix.preset }}
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      - name: Summarize library header coverage
         if: matrix.preset == 'coverage'
         run: |
-          sudo apt-get install -y --no-install-recommends gcovr
-          mkdir -p build/coverage/report
-          gcovr build/coverage --filter 'include/fastbdf/' \
-            --html-details build/coverage/report/index.html \
-            --json-summary build/coverage/report/summary.json \
-            --txt build/coverage/report/lines.txt --print-summary
           {
             echo '### Linux C++ core test coverage'
             echo '```'

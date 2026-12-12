@@ -10,7 +10,16 @@ Keep private recordings out of public issues, tests and benchmark artifacts.
 
 ## Development
 
-Run these commands from the repository root. Choose the suite that exercises your change.
+Run the following commands from the repository root with Pixi. They use the
+locked `checks` environment, separate from the C++ and MNE environments.
+
+```sh
+pixi run --locked lint
+pixi run --locked typecheck
+```
+
+`lint` runs the project's pre-commit hooks and may reformat files.
+`typecheck` runs strict mypy on the development helper used by `init`.
 
 ## C++ and EDFlib
 
@@ -54,43 +63,24 @@ machine and run `chmod +x fastbdf_tests && ./fastbdf_tests`.
 GoogleTest and the C++ runtime are linked into this executable.
 The native presets also build the EDFlib comparisons and benchmarks.
 
-### Sanitizers on Linux
+### Linux core tests
 
-Use a C++20 compiler with AddressSanitizer and UndefinedBehaviorSanitizer,
-Ninja and GoogleTest. On Ubuntu 24.04 the extra packages are `ninja-build`
-and `libgtest-dev`. The preset builds the core tests in `build/sanitizers`
-without EDFlib or the Python environment. It disables SIMD to exercise the
-scalar codec. The regular and coverage builds keep SIMD enabled by default.
+On x86-64 Linux, install GCC with C++20 support, gcov and the sanitizer
+runtimes. Pixi supplies CMake, Ninja, GoogleTest and gcovr. These tasks run
+the core tests without EDFlib or the Python extension.
 
 ```sh
-cmake --preset sanitizers
-cmake --build --preset sanitizers --parallel 2
-ctest --preset sanitizers
+pixi run --locked sanitizers
+pixi run --locked coverage
 ```
 
-Sanitizer findings fail the test and CTest prints its output. To repeat a
-single case, append `-R` and a test name to the CTest command.
+The sanitizer preset disables SIMD to exercise the scalar codec under ASan
+and UBSan. The coverage preset keeps SIMD enabled and uses atomic counters
+for concurrent reads.
 
-### Linux core test coverage
-
-Use GCC with Ninja, GoogleTest and gcovr 7 or later. Start with a fresh
-`build/coverage` directory so earlier runs cannot contribute counters.
-The coverage preset uses atomic updates for concurrent reads.
-
-```sh
-cmake --preset coverage
-cmake --build --preset coverage --parallel 2
-ctest --preset coverage
-mkdir -p build/coverage/report
-gcovr build/coverage --filter 'include/fastbdf/' \
-  --html-details build/coverage/report/index.html \
-  --json-summary build/coverage/report/summary.json --print-summary
-```
-
-Open `build/coverage/report/index.html` for per-line results. The
-`fastbdf-coverage` CI artifact includes the HTML, JSON and a text summary.
-The report measures library headers exercised by the native Linux core
-tests. Windows-specific code and the Python extension are outside its scope.
+Open `build/coverage/report/index.html` for per-line results. CI also uploads
+the report, `summary.json` and `lines.txt` in the `fastbdf-coverage` artifact.
+Coverage measures library headers exercised by the Linux core tests.
 
 ## Python and NumPy
 
