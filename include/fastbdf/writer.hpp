@@ -22,18 +22,21 @@
 namespace fastbdf
 {
 
+/// A contiguous, sized range of digital codes or physical values.
 template<class R>
 concept SampleRange =
     std::ranges::contiguous_range<const R> && std::ranges::sized_range<const R> &&
     (DigitalSample<std::ranges::range_value_t<const R>> || PhysicalSample<std::ranges::range_value_t<const R>>) &&
     requires(const R& r) { std::span<const std::ranges::range_value_t<const R>>{r}; };
 
-// Metadata is supplied before creation. Samples are signal-major within each
-// record. finish() is required: it validates and writes late annotations and
-// the record count. Use each Writer from a single thread throughout its lifetime.
+/// Write a continuous EDF or BDF recording from a single thread.
+///
+/// Supply metadata before creation and samples in signal order within each record.
+/// Call finish() explicitly to finalize the file and detect write errors.
 class Writer
 {
 public:
+    /// Validate the layout and create or overwrite the file. Reserve Plus annotation capacity here.
     static Writer create(const std::filesystem::path& path, RecordingInfo info, WriterOptions options = {})
     {
         return Writer(path, std::move(info), options);
@@ -45,18 +48,23 @@ public:
     Writer& operator=(Writer&&) = delete;
     ~Writer() = default;
 
+    /// Metadata with the signal ranges resolved for the selected file format.
     const RecordingInfo& info() const noexcept { return info_; }
 
+    /// Count of complete records written so far.
     std::uint64_t records_written() const noexcept { return records_; }
 
+    /// True after finish() has completed successfully.
     bool finished() const noexcept { return finished_; }
 
+    /// Write the next channel of the current record. Supply exactly its samples_per_record values.
     template<SampleRange R>
     void write_samples(const R& samples)
     {
         write_samples(next_signal_, samples);
     }
 
+    /// Write one channel, checking that its ID matches the next channel in file order.
     template<SampleRange R>
     void write_samples(std::size_t channel, const R& samples)
     {
@@ -64,6 +72,7 @@ public:
         write_channel(channel, std::span<const T>{samples});
     }
 
+    /// Append one complete record with each waveform channel's samples grouped together.
     template<SampleRange R>
     void write_record(const R& input)
     {
@@ -84,10 +93,12 @@ public:
         emit_record(record_buffer_.data());
     }
 
+    /// One borrowed input channel. Integers are digital codes and floats are physical values.
     using SignalSamples = std::variant<std::span<const std::int16_t>, std::span<const std::int32_t>,
                                        std::span<const float>, std::span<const double>>;
 
-    // Each channel contributes the same number of whole records on its native sample grid.
+    /// Append a batch in file order. Each channel contributes the same number of whole records
+    /// on its native sample grid. Channels may use different input types.
     void write_signals(std::span<const SignalSamples> channels)
     {
         ensure_open();
@@ -123,6 +134,7 @@ public:
         }
     }
 
+    /// Append one packed little-endian waveform record, excluding annotation channels.
     void write_packed_record(std::span<const std::byte> bytes)
     {
         ensure_open();
@@ -131,7 +143,7 @@ public:
         emit_record(reinterpret_cast<const char*>(bytes.data()));
     }
 
-    // Concatenated complete records, each in signal order, excluding annotation channels.
+    /// Append concatenated packed records, each in signal order, excluding annotation channels.
     void write_packed_records(std::span<const std::byte> bytes)
     {
         ensure_open();
@@ -176,6 +188,7 @@ public:
         annotations_.push_back(std::move(annotation));
     }
 
+    /// Flush complete records to the output stream. Annotations and the record count remain pending.
     void flush()
     {
         ensure_open();
@@ -183,6 +196,8 @@ public:
         check_io();
     }
 
+    /// Write queued annotations, update the header and close the file. Safe to repeat after success.
+    /// Throws Error for a partial record, insufficient annotation space or a failed write.
     void finish()
     {
         if (finished_) return;

@@ -1,0 +1,44 @@
+/**
+@mainpage fastbdf C++ API
+
+Include `<fastbdf/fastbdf.hpp>` and link the CMake target `fastbdf::fastbdf`.
+The header-only library requires a C++20 standard library with chrono formatting.
+
+@section workflow Reading a recording
+
+Open a file with @ref fastbdf::Reader and inspect its waveform channels with
+@ref fastbdf::Reader::signals "signals()". Channel IDs are zero-based. Use
+@ref fastbdf::Reader::select_unique "select_unique()" for labels that occur exactly once.
+
+| Task | API |
+| ---- | --- |
+| Read one channel by sample offset | @ref fastbdf::Reader::read_at "read_at()" fills a span and returns the number of samples copied. |
+| Advance through a channel | @ref fastbdf::Reader::Cursor tracks a position in native samples. |
+| Read several channels by time | @ref fastbdf::Reader::read_digital_into "read_digital_into()" returns integer codes in the supplied rows. @ref fastbdf::Reader::read_physical_into "read_physical_into()" applies calibration. |
+| Reuse rectangular storage | @ref fastbdf::MatrixView describes row-major, column-major or strided buffers. Each selected channel must have the same sample count in the window. |
+| Inspect Plus events | @ref fastbdf::Reader::annotations "annotations()" returns cached events with onsets relative to the first record. |
+
+@ref fastbdf::TimeRange uses a half-open interval in nanoseconds from the first
+record. Gaps in discontinuous recordings occupy elapsed time but produce no
+samples. For a channel with ID `id`, the required row length is
+`reader.sample_index_at_or_after(id, range.end) - reader.sample_index_at_or_after(id, range.begin)`.
+
+@section writing Writing a recording
+
+Set the format, duration and channels in @ref fastbdf::RecordingInfo before
+calling @ref fastbdf::Writer::create "Writer::create()". Each channel contributes
+its own number of samples per record. Integer inputs represent digital codes.
+Floating-point inputs represent physical values in the channel's unit.
+
+Call @ref fastbdf::Writer::finish "finish()" to write the final record count
+and queued annotations. Catch @ref fastbdf::Error and inspect
+@ref fastbdf::Error::code "code()" to distinguish invalid input, malformed
+files, I/O failures and invalid object state.
+
+@section quickstart Mixed-rate BDF+ example
+
+This example creates or overwrites `example.bdf` in the working directory.
+It writes four EEG samples, one temperature sample and an event at 250 ms.
+
+@include quickstart.cpp
+*/

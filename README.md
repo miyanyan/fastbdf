@@ -28,7 +28,7 @@ python -m pip install fastbdf
 **C++20** · Add `include/` to your include path, or put fastbdf under `external/fastbdf` and link its CMake target. The standard library must support C++20 chrono formatting. CMake integration requires version 3.25 or later.
 
 ```cmake
-add_subdirectory(external/fastbdf)
+add_subdirectory(external/fastbdf EXCLUDE_FROM_ALL)
 target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
 ```
 
@@ -87,10 +87,19 @@ Use `read_digital` for integer sample codes and `read_physical` for calibrated v
 
 ### C++
 
+Build and run [the C++ example](examples/quickstart.cpp) from the repository root with CMake and a C++20 toolchain. The example prints `4 EEG samples, 1 temperature sample, stimulus`. CTest writes the recording to `build/examples/`.
+
+```sh
+cmake -S examples -B build/examples
+cmake --build build/examples --config Release
+ctest --test-dir build/examples -C Release -V
+```
+
 ```cpp
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <iostream>
 #include <optional>
 #include <vector>
 
@@ -101,7 +110,7 @@ int main()
     using namespace std::chrono_literals;
     fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
     info.record_duration = 1s;
-    info.add_signal({.label = "Fp1", .unit = "uV", .samples_per_record = 4});
+    info.add_signal({.label = "EEG", .unit = "uV", .samples_per_record = 4});
     info.add_signal({.label = "Temp", .unit = "C", .samples_per_record = 1});
 
     auto writer = fastbdf::Writer::create("example.bdf", info);
@@ -110,10 +119,13 @@ int main()
     writer.finish();
 
     fastbdf::Reader reader("example.bdf");
-    auto ids = reader.select_unique({"Fp1", "Temp"});
+    auto ids = reader.select_unique({"EEG", "Temp"});
     std::vector<std::vector<double>> rows;
     reader.read_physical_into(ids, {0s, 1s}, rows);
-    return rows[0].size() == 4 && rows[1].size() == 1 ? 0 : 1;
+    const auto& event = reader.annotations().at(0);
+    std::cout << rows.at(0).size() << " EEG samples, " << rows.at(1).size() << " temperature sample, " << event.text
+              << '\n';
+    return rows[0].size() == 4 && rows[1].size() == 1 && event.text == "stimulus" ? 0 : 1;
 }
 ```
 
@@ -185,7 +197,7 @@ The table shows warm-cache medians over 30 repetitions in **milliseconds**. Rand
 
 ## Documentation
 
-- [Python API and examples](docs/python-usage.md) · [C++ API guide (中文)](docs/cpp-usage.md)
+- [Python API and examples](docs/python-usage.md) · [C++ API reference](CONTRIBUTING.md#c-api-reference) · [C++ guide (中文)](docs/cpp-usage.md)
 - [Cross-library interoperability (中文)](docs/library-comparison.md) · [EDFlib API coverage (中文)](docs/edflib-1.27.md)
 - [Reader workloads (中文)](docs/reader-performance.md) · [Writer batching (中文)](docs/writer-performance.md)
 - [Contributing and running tests](CONTRIBUTING.md) · [License](LICENSE)

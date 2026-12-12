@@ -26,3 +26,12 @@ repos:
       - id: ruff-format
         exclude: ^\.cppkits/
         types_or: [python, pyi]
+
+  - repo: local
+    hooks:
+      - id: check-quickstart
+        name: Check README examples against runnable sources
+        language: python
+        entry: python tools/check_quickstart.py
+        files: ^(README(\.zh-CN)?\.md|examples/quickstart\.(cpp|py)|tools/check_quickstart\.py)$
+        pass_filenames: false

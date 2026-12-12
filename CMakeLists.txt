@@ -17,7 +17,10 @@ if(FASTBDF_BENCHMARKS)
     list(APPEND VCPKG_MANIFEST_FEATURES benchmarks)
 endif()
 
-project(fastbdf VERSION 0.0.1 LANGUAGES CXX)
+project(fastbdf VERSION 0.0.1
+    DESCRIPTION "Header-only C++20 EDF and BDF signal I/O"
+    HOMEPAGE_URL "https://github.com/miyanyan/fastbdf"
+    LANGUAGES CXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
@@ -27,12 +30,27 @@ target_compile_features(fastbdf INTERFACE cxx_std_20)
 if(NOT FASTBDF_USE_SIMD)
     target_compile_definitions(fastbdf INTERFACE FASTBDF_USE_SIMD=0)
 endif()
-target_include_directories(fastbdf INTERFACE
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_sources(fastbdf INTERFACE
+    FILE_SET HEADERS
+    BASE_DIRS include
+    FILES
+        include/fastbdf/fastbdf.hpp
+        include/fastbdf/matrix_view.hpp
+        include/fastbdf/reader.hpp
+        include/fastbdf/types.hpp
+        include/fastbdf/writer.hpp
+        include/fastbdf/detail/edflib_limits.hpp
+        include/fastbdf/detail/file_source.hpp
+        include/fastbdf/detail/header_layout.hpp
+        include/fastbdf/detail/read_header.hpp
+        include/fastbdf/detail/sample_codec.hpp
+        include/fastbdf/detail/sample_simd.hpp
+        include/fastbdf/detail/tal.hpp
+        include/fastbdf/detail/time.hpp
+        include/fastbdf/detail/write_header.hpp)
 
-install(TARGETS fastbdf EXPORT fastbdfTargets)
-install(DIRECTORY include/fastbdf DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(TARGETS fastbdf EXPORT fastbdfTargets
+    FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/fastbdf")
 set(fastbdf_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/fastbdf")
 install(EXPORT fastbdfTargets NAMESPACE fastbdf:: FILE fastbdfConfig.cmake
