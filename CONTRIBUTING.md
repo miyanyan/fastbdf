@@ -53,15 +53,18 @@ pixi run --locked -e mne test-mne
 
 ### Python type hints
 
-Keep [fastbdf.pyi](python/fastbdf.pyi) in sync with the nanobind API. The
-wheel installs it as `fastbdf-stubs/__init__.pyi` alongside the extension.
-Wheel tests compare public names and class members with the loaded module.
-To check call signatures and inferred NumPy dtypes, run these commands in
-a fresh Python environment from the repository root.
+The build runs nanobind's stub generator against the compiled extension and
+installs `fastbdf-stubs/__init__.pyi` alongside it. Use the binding types or
+`nb::sig` for simple signatures. For dynamic constructors and dtype-dependent
+overloads, use [stubgen.patterns](python/stubgen.patterns). Anchor patterns
+with `^` and `$` to match only the intended member.
+
+To check the generated stub and sample calls, run these commands from
+the repository root in a fresh Python environment.
 
 ```sh
 python -m pip install . mypy==2.4.1
-python -m mypy --strict python/fastbdf.pyi
+python -m mypy --strict -p fastbdf
 python -m mypy --strict tests/typing_api.py
 ```
 

@@ -16,6 +16,10 @@ def check_reader(path: Path) -> None:
         assert_type(reader.events[0].duration_s, float | None)
         assert_type(reader.annotations[0], tuple[int, int | None, bytes])
         assert_type(reader.read_digital(0), NDArray[np.int32])
+        assert_type(
+            reader.read_digital_window([0], start_s=0, stop_s=1),
+            list[NDArray[np.int32]],
+        )
         assert_type(reader.read_physical("EEG"), NDArray[np.float64])
         assert_type(reader.read_physical(0, dtype=np.float32), NDArray[np.float32])
         assert_type(
@@ -44,6 +48,7 @@ def check_writer(path: Path) -> None:
     assert_type(eeg.sample_rate_hz, float)
     assert_type(eeg.samples_per_record, None)
     status = fastbdf.Signal.bdf_status(4)
+    assert_type(fastbdf.Signal.bdf_status(sample_rate_hz=4).sample_rate_hz, float)
     info = fastbdf.RecordingInfo([eeg, status], format=fastbdf.Format.bdf_plus)
     info.patient_code = "X"
     with fastbdf.Writer(path, info) as writer:
@@ -63,3 +68,4 @@ def check_rejections(reader: fastbdf.Reader, writer: fastbdf.Writer) -> None:
     physical = np.empty(8, np.float32)
     reader.read_digital_into(0, 0, physical)  # type: ignore[arg-type]
     writer.add_event(0, b"start")  # type: ignore[arg-type]
+    writer.add_annotation(0, 123)  # type: ignore[arg-type]

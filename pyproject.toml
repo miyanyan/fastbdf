@@ -29,7 +29,7 @@ inclusion-mode = "explicit"
 include = [
     "/pyproject.toml", "/LICENSE", "/CHANGELOG.md", "/CMakeLists.txt", "/vcpkg.json",
     "/include/fastbdf/**/*.hpp",
-    "/python/CMakeLists.txt", "/python/*.cpp", "/python/fastbdf.pyi", "/python/README.md",
+    "/python/CMakeLists.txt", "/python/*.cpp", "/python/stubgen.patterns", "/python/README.md",
     "/tests/**/CMakeLists.txt", "/tests/**/*.cpp", "/tests/**/*.hpp", "/tests/*.py",
 ]
 
