@@ -241,7 +241,8 @@ void bind_windows(nb::class_<PythonReader>& cls, nb::arg selection, nb::arg star
     else {
         cls.def(
             "read_digital_window",
-            [](const PythonReader& self, const Channels& channels, Time begin, Time end) {
+            [](const PythonReader& self, const Channels& channels, Time begin,
+               Time end) -> nb::typed<nb::list, Array<Sample>> {
                 return self.window<Sample>(self.channel_ids(channels), window_range(begin, end));
             },
             selection, kw..., start, stop, doc);
@@ -325,7 +326,7 @@ NB_MODULE(fastbdf, m)
                     "Create a BDF/BDF+ Status channel for signed 24-bit digital samples.")
         .def_static(
             "bdf_status", [](double hz) { return make_rate_signal(SignalSpec::bdf_status(0), hz); }, nb::kw_only(),
-            "sample_rate_hz"_a)
+            "sample_rate_hz"_a, nb::sig("def bdf_status(*, sample_rate_hz: float) -> fastbdf._RateSignal"))
         .def_ro("label", &SignalSpec::label)
         .def_ro("unit", &SignalSpec::unit)
         .def_ro("transducer", &SignalSpec::transducer)
@@ -351,7 +352,7 @@ NB_MODULE(fastbdf, m)
 
     nb::class_<RecordingHeader>(m, "RecordingHeader")
         .def_ro("format", &RecordingHeader::format)
-        .def_prop_ro("start", &RecordingHeader::start_datetime,
+        .def_prop_ro("start", &RecordingHeader::start_datetime, nb::sig("def start(self) -> datetime.datetime"),
                      "Date and time as stored in the file, truncated to microseconds.")
         .def_prop_ro(
             "start_ns", [](const RecordingHeader& h) { return h.start.time_since_epoch().count(); },
@@ -393,7 +394,9 @@ NB_MODULE(fastbdf, m)
                 return self;
             },
             nb::rv_policy::reference)
-        .def("__exit__", [](PythonReader& self, nb::args) { self.close(); })
+        .def(
+            "__exit__", [](PythonReader& self, nb::args) { self.close(); },
+            nb::sig("def __exit__(self, *args: object) -> None"))
         .def_prop_ro(
             "header",
             [](const PythonReader& self) {
@@ -418,6 +421,7 @@ NB_MODULE(fastbdf, m)
                 }
                 return events;
             },
+            nb::sig("def annotations(self) -> list[tuple[int, int | None, bytes]]"),
             "List of (onset_ns, duration_ns_or_None, text_bytes).")
         .def_prop_ro(
             "events",
@@ -433,6 +437,7 @@ NB_MODULE(fastbdf, m)
                 }
                 return events;
             },
+            nb::sig("def events(self) -> list[fastbdf.Event]"),
             "List of Event(onset_s, duration_s, text) with UTF-8 decoded strictly. Use annotations for raw bytes.")
         .def(
             "sample_rate",

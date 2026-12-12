@@ -6,13 +6,15 @@ build-backend = "scikit_build_core.build"
 name = "fastbdf"
 version = "0.0.1"
 description = "Native EDF and BDF signal reader and writer for NumPy"
-readme = "README.md"
+readme = "python/README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.26"]
+keywords = ["edf", "bdf", "eeg", "biosignals", "numpy"]
 
 [project.urls]
+Documentation = "https://github.com/miyanyan/fastbdf/blob/main/docs/python-usage.md"
 Changelog = "https://github.com/miyanyan/fastbdf/releases"
 Repository = "https://github.com/miyanyan/fastbdf"
 Issues = "https://github.com/miyanyan/fastbdf/issues"
@@ -21,6 +23,15 @@ Issues = "https://github.com/miyanyan/fastbdf/issues"
 cmake.source-dir = "python"
 wheel.packages = []
 wheel.py-api = "cp312"
+
+[tool.scikit-build.sdist]
+inclusion-mode = "explicit"
+include = [
+    "/pyproject.toml", "/LICENSE", "/CHANGELOG.md", "/CMakeLists.txt", "/vcpkg.json",
+    "/include/fastbdf/**/*.hpp",
+    "/python/CMakeLists.txt", "/python/*.cpp", "/python/stubgen.patterns", "/python/README.md",
+    "/tests/**/CMakeLists.txt", "/tests/**/*.cpp", "/tests/**/*.hpp", "/tests/*.py",
+]
 
 [tool.cibuildwheel]
 archs = ["native"]

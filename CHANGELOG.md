@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Python wheels include type hints for readers, writers, metadata and NumPy
+  sample arrays. Type checkers infer the output precision from `dtype`.
+- The Python source distribution keeps the build inputs and tests
+  while omitting historical benchmark data and plots.
+
 ## 0.0.1
 
 Initial release of fastbdf for reading and writing EDF, EDF+, BDF and BDF+

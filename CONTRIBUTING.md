@@ -93,6 +93,26 @@ pixi run --locked -e mne test-binding
 pixi run --locked -e mne test-mne
 ```
 
+### Python type hints
+
+The build runs nanobind's stub generator against the compiled extension and
+installs `fastbdf-stubs/__init__.pyi` alongside it. Use the binding types or
+`nb::sig` for simple signatures. For dynamic constructors and dtype-dependent
+overloads, use [stubgen.patterns](python/stubgen.patterns). Anchor patterns
+with `^` and `$` to match only the intended member.
+
+To check the generated stub and sample calls, run these commands from
+the repository root in a fresh Python environment.
+
+```sh
+python -m pip install . mypy==2.4.1
+python -m mypy --strict -p fastbdf
+python -m mypy --strict tests/typing_api.py
+```
+
+The second mypy run uses the installed package. Its negative cases rely on
+strict mode reporting unused ignores when an invalid call becomes accepted.
+
 ### Distribution builds
 
 The **Python distributions** workflow builds and tests wheels on Windows x64,
@@ -106,6 +126,12 @@ link xclang's libc++ into the extension. The wheel test checks the runtime
 imports and writes and reads a BDF+ recording with Status samples and an event.
 Download the wheels and source archive from the `fastbdf-distributions`
 artifact after the workflow passes its strict Twine check.
+
+The PyPI description comes from [python/README.md](python/README.md).
+The source archive includes the build inputs and tests listed
+under `[tool.scikit-build.sdist]` in `pyproject.toml`. Update that list when
+adding files needed for a source build. CI installs the archive in a fresh
+virtual environment and checks the installed types before publishing.
 
 ### Publishing to PyPI
 
