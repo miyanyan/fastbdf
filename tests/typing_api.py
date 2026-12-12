@@ -1,0 +1,61 @@
+"""Static checks for the installed wheel. Run with mypy --strict."""
+
+from datetime import datetime
+from pathlib import Path
+
+import fastbdf
+import numpy as np
+from numpy.typing import NDArray
+from typing_extensions import assert_type
+
+
+def check_reader(path: Path) -> None:
+    with fastbdf.Reader(path, record_count_policy="infer") as reader:
+        assert_type(reader.header.start, datetime)
+        assert_type(reader.header.ignored_tail_bytes, int)
+        assert_type(reader.events[0].duration_s, float | None)
+        assert_type(reader.annotations[0], tuple[int, int | None, bytes])
+        assert_type(reader.read_digital(0), NDArray[np.int32])
+        assert_type(reader.read_physical("EEG"), NDArray[np.float64])
+        assert_type(reader.read_physical(0, dtype=np.float32), NDArray[np.float32])
+        assert_type(
+            reader.read_physical_window(["EEG"], start_s=0, stop_s=1, dtype="float32"),
+            list[NDArray[np.float32]],
+        )
+        assert_type(
+            reader.read_physical_window([0], 0, 100, np.dtype(np.float64)),
+            list[NDArray[np.float64]],
+        )
+        assert_type(
+            reader.read_digital_window(labels=["EEG"], start_ns=0, stop_ns=100),
+            list[NDArray[np.int32]],
+        )
+        out = np.empty((1, 4), dtype=np.float32)
+        reader.read_physical_window_into([0], start_s=0, stop_s=1, out=out)
+        assert_type(reader.read_physical_into("EEG", 0, out[0]), int)
+
+
+def check_writer(path: Path) -> None:
+    eeg = fastbdf.Signal("EEG", sample_rate_hz=4)
+    assert_type(eeg.sample_rate_hz, float)
+    assert_type(eeg.samples_per_record, None)
+    status = fastbdf.Signal.bdf_status(4)
+    info = fastbdf.RecordingInfo([eeg, status], format=fastbdf.Format.bdf_plus)
+    info.patient_code = "X"
+    with fastbdf.Writer(path, info) as writer:
+        writer.write_signals([np.zeros(4, np.float32), np.zeros(4, np.int32)])
+        writer.add_annotation(0, b"start")
+        writer.add_event(0.25, "stimulus", duration_s=0.5)
+        assert_type(writer.records_written, int)
+
+
+def check_rejections(reader: fastbdf.Reader, writer: fastbdf.Writer) -> None:
+    # Strict mode reports unused ignores if the stubs start accepting these calls.
+    fastbdf.Signal("EEG", 4, sample_rate_hz=4)  # type: ignore[call-overload]
+    fastbdf.Reader("input.edf", record_count_policy="guess")  # type: ignore[arg-type]
+    reader.header.patient = "X"  # type: ignore[misc]
+    reader.read_physical(0, dtype=np.int32)  # type: ignore[arg-type]
+    reader.read_digital_window(["EEG"], 0, 100)  # type: ignore[list-item]
+    physical = np.empty(8, np.float32)
+    reader.read_digital_into(0, 0, physical)  # type: ignore[arg-type]
+    writer.add_event(0, b"start")  # type: ignore[arg-type]

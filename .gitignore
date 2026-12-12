@@ -1,6 +1,9 @@
 .pixi/
 .tools/
 build/
+/dist/
+/example.bdf
 vcpkg_installed/
 CMakeUserPresets.json
 __pycache__/
+.mypy_cache/

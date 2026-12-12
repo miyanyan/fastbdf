@@ -76,6 +76,19 @@ jobs:
           merge-multiple: true
           path: dist
       - run: pipx run --spec build pyproject-build --sdist
+      - name: Install the source distribution and run the Python example
+        run: |
+          python -m venv "$RUNNER_TEMP/sdist"
+          source "$RUNNER_TEMP/sdist/bin/activate"
+          python -m pip install dist/*.tar.gz
+          cd "$RUNNER_TEMP"
+          python "$GITHUB_WORKSPACE/examples/quickstart.py"
+      - name: Check types against the installed package
+        run: |
+          source "$RUNNER_TEMP/sdist/bin/activate"
+          python -m pip install mypy==2.4.1
+          python -m mypy --strict python/fastbdf.pyi
+          python -m mypy --strict tests/typing_api.py examples/quickstart.py
       - run: pipx run twine check --strict dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

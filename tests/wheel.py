@@ -1,5 +1,6 @@
-"""Exercise the installed wheel and inspect the native extension's runtime dependencies."""
+"""Check the installed wheel's API, type stubs and runtime dependencies."""
 
+import ast
 import subprocess
 import sys
 import tempfile
@@ -7,6 +8,35 @@ from pathlib import Path
 
 import fastbdf
 import numpy as np
+
+
+def check_stubs():
+    stub = Path(fastbdf.__file__).parent / "fastbdf-stubs" / "__init__.pyi"
+    tree = ast.parse(stub.read_text(encoding="utf-8"))
+    classes = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and not node.name.startswith("_")
+    }
+    exports = {name for name in vars(fastbdf) if not name.startswith("_")}
+    assert classes.keys() == exports, classes.keys() ^ exports
+
+    for name, cls in classes.items():
+        # Enum members use assignments, named tuple fields use annotations,
+        # and nanobind properties appear as methods in the stub.
+        members = set()
+        for node in cls.body:
+            if isinstance(node, ast.FunctionDef):
+                members.add(node.name)
+            elif isinstance(node, ast.AnnAssign):
+                members.add(node.target.id)
+            elif isinstance(node, ast.Assign):
+                members.add(node.targets[0].id)
+        runtime = vars(getattr(fastbdf, name))
+        difference = {
+            key for key in members ^ runtime.keys() if not key.startswith("_")
+        }
+        assert not difference, (name, difference)
 
 
 def check_runtime():
@@ -56,6 +86,7 @@ def check_recording(path):
 
 
 if __name__ == "__main__":
+    check_stubs()
     check_runtime()
     with tempfile.TemporaryDirectory() as directory:
         check_recording(Path(directory) / "status.bdf")
