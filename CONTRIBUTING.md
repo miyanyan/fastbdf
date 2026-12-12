@@ -76,7 +76,9 @@ pixi run --locked coverage
 
 The sanitizer preset disables SIMD to exercise the scalar codec under ASan
 and UBSan. The coverage preset keeps SIMD enabled and uses atomic counters
-for concurrent reads.
+for concurrent reads. The report counts each source line once across
+template instantiations. After reporting, gcovr removes the counter files
+so the next run starts fresh.
 
 Open `build/coverage/report/index.html` for per-line results. CI also uploads
 the report, `summary.json` and `lines.txt` in the `fastbdf-coverage` artifact.
