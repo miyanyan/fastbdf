@@ -550,6 +550,43 @@ TEST_F(ReaderTest, RejectsInvalidDate)
     EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
 }
 
+TEST_F(ReaderTest, RejectsInconsistentPlusStartDate)
+{
+    fixture(path);
+    patch(path, 88, field("Startdate 02-JAN-2024 X X X", 80));
+    EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
+}
+
+TEST_F(ReaderTest, RoundTripsPlusIdentificationFields)
+{
+    RecordingInfo info{.format = Format::edf_plus};
+    info.patient_code = "Test 42";
+    info.patient_name = "Sample Subject";
+    info.birthdate = "2000-02-29";
+    info.sex = "F";
+    info.patient_additional = "group_A  visit 2";
+    info.admin_code = "Session 1";
+    info.technician = "Test Operator";
+    info.equipment = "Device A";
+    info.recording_additional = "setup_B  revision 3";
+    info.add_signal({.label = "EEG"});
+    auto writer = Writer::create(path, info);
+    writer.write_record(std::array<std::int16_t, 1>{42});
+    writer.finish();
+
+    Reader reader(path);
+    const auto& header = reader.header();
+    EXPECT_EQ(header.patient_code, info.patient_code);
+    EXPECT_EQ(header.patient_name, info.patient_name);
+    EXPECT_EQ(header.birthdate, info.birthdate);
+    EXPECT_EQ(header.sex, info.sex);
+    EXPECT_EQ(header.patient_additional, info.patient_additional);
+    EXPECT_EQ(header.admin_code, info.admin_code);
+    EXPECT_EQ(header.technician, info.technician);
+    EXPECT_EQ(header.equipment, info.equipment);
+    EXPECT_EQ(header.recording_additional, info.recording_additional);
+}
+
 TEST_F(ReaderTest, RequiresDigitsInDateAndTimeComponents)
 {
     const std::pair<std::uint64_t, std::string_view> cases[] = {

@@ -13,6 +13,32 @@
         "FASTBDF_BENCHMARKS": "ON"
       }
     },
+    {
+      "name": "linux-core",
+      "hidden": true,
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"},
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "generator": "Ninja",
+      "cacheVariables": {"FASTBDF_TESTS": "ON", "CMAKE_BUILD_TYPE": "Debug"}
+    },
+    {
+      "name": "sanitizers",
+      "inherits": "linux-core",
+      "displayName": "Linux core tests with AddressSanitizer and UndefinedBehaviorSanitizer",
+      "cacheVariables": {
+        "FASTBDF_USE_SIMD": "OFF",
+        "CMAKE_CXX_FLAGS_DEBUG": "-g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "coverage",
+      "inherits": "linux-core",
+      "displayName": "Linux core test coverage with GCC",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_CXX_FLAGS_DEBUG": "-g --coverage -fprofile-abs-path -fprofile-update=atomic"
+      }
+    },
     {"name": "xclang", "inherits": ["cppkits-xclang", "dev"],
      "toolchainFile": "${sourceDir}/.cppkits/cmake/vcpkg.cmake",
      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release"}},
@@ -26,12 +52,22 @@
      "cacheVariables": {"FASTBDF_BENCHMARKS": "ON", "FASTBDF_BENCHMARK_DATA": "$env{FASTBDF_BENCHMARK_DATA}"}}
   ],
   "buildPresets": [{"name": "dev", "configurePreset": "dev", "configuration": "Release"},
+                   {"name": "sanitizers", "configurePreset": "sanitizers",
+                    "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"}},
+                   {"name": "coverage", "configurePreset": "coverage",
+                    "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"}},
                    {"name": "xclang", "configurePreset": "xclang"},
                    {"name": "xclang-linux", "configurePreset": "xclang-linux"},
                    {"name": "mne", "configurePreset": "mne", "configuration": "Release"},
                    {"name": "mne-bench", "configurePreset": "mne-bench", "configuration": "Release",
                     "targets": ["fastbdf_bench", "fastbdf_mne_bench"]}],
   "testPresets": [
+    {"name": "linux-core", "hidden": true,
+     "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"},
+     "execution": {"noTestsAction": "error"}, "output": {"outputOnFailure": true}},
+    {"name": "sanitizers", "configurePreset": "sanitizers", "inherits": "linux-core",
+     "environment": {"UBSAN_OPTIONS": "print_stacktrace=1"}},
+    {"name": "coverage", "configurePreset": "coverage", "inherits": "linux-core"},
     {"name": "mne", "configurePreset": "mne", "configuration": "Release",
      "filter": {"include": {"name": "^mne_compare$"}}, "output": {"outputOnFailure": true}},
     {"name": "python-binding", "configurePreset": "mne", "configuration": "Release",

@@ -24,3 +24,11 @@ endif()
 target_link_libraries(fastbdf_python PRIVATE fastbdf::fastbdf)
 set_target_properties(fastbdf_python PROPERTIES OUTPUT_NAME fastbdf)
 install(TARGETS fastbdf_python LIBRARY DESTINATION . RUNTIME DESTINATION .)
+nanobind_add_stub(fastbdf_stubs
+    MODULE fastbdf
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/fastbdf.pyi"
+    PYTHON_PATH "$<TARGET_FILE_DIR:fastbdf_python>"
+    PATTERN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/stubgen.patterns"
+    INCLUDE_PRIVATE
+    DEPENDS fastbdf_python)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/fastbdf.pyi" DESTINATION fastbdf-stubs RENAME __init__.pyi)

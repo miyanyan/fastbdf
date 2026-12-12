@@ -24,15 +24,19 @@
 
 namespace fastbdf
 {
+/// A writable buffer of digital codes (int32_t) or calibrated values (float or double).
 template<class R>
 concept SampleOutput = std::convertible_to<R, std::span<std::int32_t>> || std::convertible_to<R, std::span<float>> ||
                        std::convertible_to<R, std::span<double>>;
 
-// Position-independent reads and independent Cursor objects may run
-// concurrently. Each cursor tracks its own sample position.
+/// Read waveform samples, metadata and annotations from an EDF or BDF file.
+///
+/// Position-independent reads and independent cursors may run concurrently.
+/// Keep the reader alive and at the same address while using its cursors.
 class Reader
 {
 public:
+    /// A borrowed, single-channel reader with its own position in native samples.
     class Cursor
     {
         const Reader* reader_;
@@ -49,16 +53,20 @@ public:
 
         Cursor(const Reader&&, std::size_t) = delete;
 
+        /// Index of the next sample to read, or the channel's sample count at EOF.
         std::uint64_t tell() const noexcept { return position_; }
 
+        /// Set the next sample index. A position exactly at EOF is valid.
         void seek(std::uint64_t sample)
         {
             if (sample > reader_->sample_count(id_)) throw Error("Sample offset out of range");
             position_ = sample;
         }
 
+        /// Return to the first sample of the channel.
         void rewind() noexcept { position_ = 0; }
 
+        /// Move by a signed sample count from the beginning, current position or end.
         void seek(std::int64_t offset, std::ios_base::seekdir direction)
         {
             std::uint64_t base;
@@ -83,6 +91,7 @@ public:
             }
         }
 
+        /// Fill as much of the buffer as possible and advance by the returned sample count.
         template<SampleOutput R>
         std::size_t read(R&& out)
         {
@@ -92,7 +101,8 @@ public:
         }
     };
 
-    /// FileAccess::mapped requires a stable file for the lifetime of the reader.
+    /// Open and validate the recording. FileAccess::mapped requires a stable file for the reader's lifetime.
+    /// Use RecordCountPolicy::infer to recover complete records from an interrupted recording.
     explicit Reader(const std::filesystem::path& path, AnnotationMode mode = AnnotationMode::lazy,
                     FileAccess access = FileAccess::positional,
                     RecordCountPolicy count_policy = RecordCountPolicy::strict)
@@ -111,11 +121,14 @@ public:
     Reader(Reader&&) = default;
     Reader& operator=(Reader&&) = default;
 
+    /// Parsed metadata owned by this reader, including the fractional start time for Plus files.
     const RecordingInfo& header() const noexcept { return header_.info; }
 
     /// Waveform channels in file order. The index is the channel ID. Annotations are listed separately.
     const std::vector<SignalSpec>& signals() const noexcept { return header_.info.signals; }
 
+    /// Cached Plus events relative to the first record. In lazy mode the first call parses the events
+    /// and can throw Error if the annotation data is malformed.
     const std::vector<Annotation>& annotations() const
     {
         if (!annotation_once_) {
@@ -154,22 +167,28 @@ public:
         return annotations_;
     }
 
+    /// Raw onsets including the initial subsecond offset, populated only for discontinuous files.
     const std::vector<std::chrono::nanoseconds>& record_onsets() const noexcept { return record_onsets_; }
 
+    /// Number of complete records available for reading.
     std::uint64_t record_count() const noexcept { return header_.records; }
 
+    /// Original count from the header, or -1 if unknown.
     std::int64_t declared_record_count() const noexcept { return header_.declared_records; }
 
+    /// Bytes skipped at the end of the file by RecordCountPolicy::infer.
     std::uint64_t ignored_tail_bytes() const noexcept { return header_.ignored_tail_bytes; }
 
+    /// True for EDF+D or BDF+D recordings.
     bool discontinuous() const noexcept { return header_.discontinuous; }
 
+    /// Total samples on this channel, excluding gaps.
     std::uint64_t sample_count(std::size_t id) const
     {
         return detail::product(header_.records, channel(id).spec.samples_per_record);
     }
 
-    // Elapsed from the first record, including any discontinuities.
+    /// Elapsed time from the first record, including gaps.
     std::chrono::nanoseconds record_start(std::uint64_t record) const
     {
         if (record >= header_.records) throw Error("Record index out of range");
@@ -181,7 +200,7 @@ public:
         return std::chrono::nanoseconds{static_cast<std::int64_t>(record) * duration};
     }
 
-    // Time relative to the first record, retaining fractions of a nanosecond.
+    /// Time relative to the first record, retaining fractions of a nanosecond.
     SampleTime sample_time(std::size_t id, std::uint64_t index) const
     {
         const auto samples = channel(id).spec.samples_per_record;
@@ -194,8 +213,8 @@ public:
         return offset;
     }
 
-    // A time inside a gap maps to the next sample. Beyond EOF returns
-    // sample_count(id).
+    /// Find the first sample at or after a nonnegative elapsed time.
+    /// A time in a gap maps to the next sample. Beyond EOF this returns sample_count(id).
     std::uint64_t sample_index_at_or_after(std::size_t id, std::chrono::nanoseconds time) const
     {
         const auto spr = channel(id).spec.samples_per_record;
@@ -230,12 +249,14 @@ public:
         return record * spr + sample_offset_at_or_after(delta, spr, static_cast<std::uint64_t>(duration));
     }
 
+    /// Native sampling frequency in Hz.
     double sample_rate(std::size_t id) const
     {
         return static_cast<double>(channel(id).spec.samples_per_record) * detail::nanoseconds_per_second /
                header_.info.record_duration.count();
     }
 
+    /// Resolve a waveform label to its channel ID. Missing or ambiguous labels throw Error.
     std::size_t select_unique(std::string_view label) const
     {
         std::size_t found = header_.info.signals.size();
@@ -249,6 +270,7 @@ public:
         return found;
     }
 
+    /// Resolve each label in request order, preserving repetitions.
     std::vector<std::size_t> select_unique(std::span<const std::string_view> labels) const
     {
         std::vector<std::size_t> result;
@@ -258,26 +280,31 @@ public:
         return result;
     }
 
+    /// Resolve a list of waveform labels in request order.
     std::vector<std::size_t> select_unique(std::initializer_list<std::string_view> labels) const
     {
         return select_unique(std::span<const std::string_view>(labels.begin(), labels.size()));
     }
 
-    // The cursor borrows this reader. Keep it alive and recreate the cursor after a move.
+    /// Create a cursor at sample zero. Recreate it after moving this reader.
     Cursor cursor(std::size_t id) const& { return Cursor(*this, id); }
 
     Cursor cursor(std::size_t) const&& = delete;
 
+    /// Read digital codes from a zero-based sample index. Return the number copied, or zero at EOF.
+    /// An index beyond EOF throws Error. A short read leaves the rest of the buffer untouched.
     std::size_t read_at(std::size_t id, std::uint64_t first, std::span<std::int32_t> out) const
     {
         return read_at_impl(id, first, out);
     }
 
+    /// Read calibrated values in the channel's physical unit and return the number copied.
     std::size_t read_at(std::size_t id, std::uint64_t first, std::span<double> out) const
     {
         return read_at_impl(id, first, out);
     }
 
+    /// Read calibrated values into a single-precision buffer and return the number copied.
     std::size_t read_at(std::size_t id, std::uint64_t first, std::span<float> out) const
     {
         return read_at_impl(id, first, out);
@@ -318,6 +345,7 @@ public:
         window_into(ids, range, out);
     }
 
+    /// Fill caller-owned single-precision rows. Each row must fit its channel's window exactly.
     void read_physical_into(std::span<const std::size_t> ids, TimeRange range, std::span<std::span<float>> out) const
     {
         window_into(ids, range, out);
@@ -329,6 +357,7 @@ public:
         window_into(ids, range, out);
     }
 
+    /// Fill a channels-by-samples matrix with calibrated values. All rows must have the same sample count.
     template<PhysicalSample T>
     void read_physical_into(std::span<const std::size_t> ids, TimeRange range, MatrixView<T> out) const
     {

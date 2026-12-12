@@ -6,13 +6,15 @@ build-backend = "scikit_build_core.build"
 name = "fastbdf"
 version = "0.0.1"
 description = "Native EDF and BDF signal reader and writer for NumPy"
-readme = "README.md"
+readme = "python/README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.26"]
+keywords = ["edf", "bdf", "eeg", "biosignals", "numpy"]
 
 [project.urls]
+Documentation = "https://github.com/miyanyan/fastbdf/blob/main/docs/python-usage.md"
 Changelog = "https://github.com/miyanyan/fastbdf/releases"
 Repository = "https://github.com/miyanyan/fastbdf"
 Issues = "https://github.com/miyanyan/fastbdf/issues"
@@ -21,6 +23,15 @@ Issues = "https://github.com/miyanyan/fastbdf/issues"
 cmake.source-dir = "python"
 wheel.packages = []
 wheel.py-api = "cp312"
+
+[tool.scikit-build.sdist]
+inclusion-mode = "explicit"
+include = [
+    "/pyproject.toml", "/LICENSE", "/CHANGELOG.md", "/CMakeLists.txt", "/vcpkg.json",
+    "/include/fastbdf/**/*.hpp",
+    "/python/CMakeLists.txt", "/python/*.cpp", "/python/stubgen.patterns", "/python/README.md",
+    "/tests/**/CMakeLists.txt", "/tests/**/*.cpp", "/tests/**/*.hpp", "/tests/*.py",
+]
 
 [tool.cibuildwheel]
 archs = ["native"]
@@ -93,6 +104,32 @@ bench-mne = { cmd = "ctest --preset mne-bench", depends-on = ["build-mne-bench"]
 [tool.pixi.feature.native.target.win-64.activation]
 scripts = [".cppkits/tools/activate-msvc.bat"]
 
+[tool.pixi.feature.checks.dependencies]
+python = "3.12.*"
+git = ">=2.47,<3"
+pre-commit = "==4.3.0"
+mypy = "==2.4.1"
+
+[tool.pixi.feature.checks.tasks]
+lint = "pre-commit run --all-files --show-diff-on-failure"
+typecheck = "mypy --strict .cppkits/tools/dev.py"
+
+[tool.pixi.feature.checks.target.linux-64.dependencies]
+cmake = ">=3.31,<5"
+ninja = ">=1.11,<2"
+gtest = ">=1.14,<2"
+gcovr = ">=8.9,<9"
+
+[tool.pixi.feature.checks.target.linux-64.tasks]
+sanitizers = "cmake --preset sanitizers && cmake --build --preset sanitizers && ctest --preset sanitizers"
+coverage = """\
+cmake --preset coverage && cmake --build --preset coverage && ctest --preset coverage && \
+mkdir -p build/coverage/report && \
+gcovr build/coverage --filter 'include/fastbdf/' --merge-lines --delete \
+  --html-details build/coverage/report/index.html \
+  --json-summary build/coverage/report/summary.json \
+  --txt build/coverage/report/lines.txt --print-summary"""
+
 [tool.pixi.feature.xclang]
 platforms = ["win-64"]
 channels = ["https://conda.clice.io"]
@@ -103,3 +140,4 @@ dependencies = { xclang = "==23.1.5.2" }
 default = { features = ["cpp", "native"], no-default-feature = true }
 mne = { features = ["cpp", "native", "mne"], no-default-feature = true }
 xclang = { features = ["cpp", "xclang"], no-default-feature = true }
+checks = { features = ["checks"], no-default-feature = true }

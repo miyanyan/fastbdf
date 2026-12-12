@@ -432,6 +432,41 @@ TEST_F(WriterTest, FormatsAncientBirthdate)
     EXPECT_NE(contents(path).find("01-JAN-0001"), std::string::npos);
 }
 
+TEST_F(WriterTest, RejectsInvalidMetadataBeforeTruncatingExistingFile)
+{
+    std::ofstream(path, std::ios::binary) << "original";
+    info.birthdate = "2001-02-29";
+    EXPECT_THROW(Writer::create(path, info), Error);
+    info.birthdate.clear();
+    info.sex = "invalid";
+    EXPECT_THROW(Writer::create(path, info), Error);
+    info.sex.clear();
+    info.patient_code.assign(73, 'A');
+    EXPECT_THROW(Writer::create(path, info), Error);
+    EXPECT_EQ(contents(path), "original");
+}
+
+TEST_F(WriterTest, RejectsPhysicalEndpointsThatRoundToTheSameHeaderValue)
+{
+    info.signals[0].physical_range = {1.23456789, 1.23456791};
+    EXPECT_THROW(Writer::create(path, info), Error);
+    EXPECT_FALSE(std::filesystem::exists(path));
+}
+
+TEST_F(WriterTest, PreservesSmallNonzeroLimitsWhenReducingHeaderPrecision)
+{
+    info.signals[0].physical_range = {-1.234567891e-12, 123.00000001};
+    auto writer = Writer::create(path, info);
+    const auto range = writer.info().signals[0].physical_range;
+    EXPECT_NEAR(range.min, -1.234567891e-12, 5e-14);
+    EXPECT_EQ(range.max, 123.0);
+    writer.write_record(std::array<double, 6>{range.min, 0, range.max, 0, 0, 0});
+    writer.finish();
+    const auto bytes = contents(path);
+    EXPECT_EQ(sample(bytes, 1024), -100);
+    EXPECT_EQ(sample(bytes, 1028), 100);
+}
+
 TEST_F(WriterTest, WritesAnnotationOnlyRecording)
 {
     RecordingInfo only;

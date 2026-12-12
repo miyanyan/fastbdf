@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest a change to the C++ or Python API, supported formats or tooling.
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do?
+      description: Describe your workflow and where the current API falls short. Use synthetic data for examples.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+      description: A short example of the desired C++ or Python call is useful. For performance requests, describe the workload and the metric that matters to you.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Current workaround
+      description: How do you handle this today?

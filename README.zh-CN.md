@@ -28,7 +28,7 @@ python -m pip install fastbdf
 **C++20** · 将 `include/` 加入头文件搜索路径，或把 fastbdf 放到 `external/fastbdf` 后链接 CMake 目标。标准库需支持 C++20 chrono 格式化，CMake 接入需要 3.25 或更高版本。
 
 ```cmake
-add_subdirectory(external/fastbdf)
+add_subdirectory(external/fastbdf EXCLUDE_FROM_ALL)
 target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
 ```
 
@@ -67,16 +67,22 @@ signals = [
 ]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
 with fastbdf.Writer("example.bdf", info) as writer:
-    writer.write_signals([np.array([-200, 0, 200, 400], np.int32), np.array([20], np.int16)])
+    writer.write_signals(
+        [np.array([-200, 0, 200, 400], np.int32), np.array([20], np.int16)]
+    )
     writer.add_event(0.25, "stimulus")
 
 with fastbdf.Reader("example.bdf") as reader:
     eeg, temp = reader.read_physical_window(["EEG", "Temp"], start_s=0, stop_s=1, as_list=True)
+    event = reader.events[0]
+    print(f"{eeg.size} EEG samples, {temp.size} temperature sample, {event.text}")
     assert (eeg.size, temp.size) == (4, 1)
-    assert reader.events[0].text == "stimulus"
+    assert event.text == "stimulus"
 ```
 
-`read_digital` 返回整数数字码，`read_physical` 返回标定后的物理值。关键字参数 `mapped` 决定本次打开文件后的读取方式。
+`read_digital` 返回整数数字码，`read_physical` 返回标定后的物理值。安装包自带类型提示，支持 IDE 补全、mypy 和 Pyright。例如，`read_physical("EEG", dtype=np.float32)` 的返回类型会推断为 `NDArray[np.float32]`。
+
+关键字参数 `mapped` 决定本次打开文件后的读取方式。
 
 | Python 调用 | 文件访问方式 |
 | --- | --- |

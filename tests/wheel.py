@@ -1,5 +1,6 @@
-"""Exercise the installed wheel and inspect the native extension's runtime dependencies."""
+"""Check the installed wheel's API, type stubs and runtime dependencies."""
 
+import ast
 import subprocess
 import sys
 import tempfile
@@ -7,6 +8,11 @@ from pathlib import Path
 
 import fastbdf
 import numpy as np
+
+
+def check_stubs():
+    stub = Path(fastbdf.__file__).parent / "fastbdf-stubs" / "__init__.pyi"
+    ast.parse(stub.read_text(encoding="utf-8"), filename=str(stub))
 
 
 def check_runtime():
@@ -56,6 +62,7 @@ def check_recording(path):
 
 
 if __name__ == "__main__":
+    check_stubs()
     check_runtime()
     with tempfile.TemporaryDirectory() as directory:
         check_recording(Path(directory) / "status.bdf")

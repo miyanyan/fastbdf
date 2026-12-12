@@ -295,6 +295,8 @@ void bind_writer(nb::module_& m)
                 self.get().add_annotation(std::move(event));
             },
             "onset_ns"_a, "text"_a, nb::kw_only(), "duration_ns"_a = nb::none(),
+            nb::sig("def add_annotation(self, onset_ns: int, text: str | bytes, *, duration_ns: int | None = None) -> "
+                    "None"),
             "Add a Plus event. Times are nanoseconds relative to the recording start; str is encoded as UTF-8.")
         .def(
             "add_event",

@@ -1,6 +1,25 @@
 # Contributing to fastbdf
 
-Run these commands from the repository root. Choose the suite that exercises your change.
+## Reporting a problem
+
+Use the [issue forms](https://github.com/miyanyan/fastbdf/issues/new/choose)
+to describe a bug or feature request. A short script that creates a synthetic
+recording makes a file-format issue easier to reproduce. EDF and BDF headers,
+annotations, filenames and error logs can contain identifying information.
+Keep private recordings out of public issues, tests and benchmark artifacts.
+
+## Development
+
+Run the following commands from the repository root with Pixi. They use the
+locked `checks` environment, separate from the C++ and MNE environments.
+
+```sh
+pixi run --locked lint
+pixi run --locked typecheck
+```
+
+`lint` runs the project's pre-commit hooks and may reformat files.
+`typecheck` runs strict mypy on the development helper used by `init`.
 
 ## C++ and EDFlib
 
@@ -10,6 +29,8 @@ Use a C++20 compiler and standard library with chrono formatting support. Instal
 pixi run --locked init
 pixi run --locked test
 ```
+
+Add new headers to the `HEADERS` file set in `CMakeLists.txt` so CMake installs them.
 
 For a shorter edit-and-test cycle after the first build, rebuild and filter CTest by test name. This example exercises the writer's annotation channel positions.
 
@@ -42,6 +63,27 @@ machine and run `chmod +x fastbdf_tests && ./fastbdf_tests`.
 GoogleTest and the C++ runtime are linked into this executable.
 The native presets also build the EDFlib comparisons and benchmarks.
 
+### Linux core tests
+
+On x86-64 Linux, install GCC with C++20 support, gcov and the sanitizer
+runtimes. Pixi supplies CMake, Ninja, GoogleTest and gcovr. These tasks run
+the core tests without EDFlib or the Python extension.
+
+```sh
+pixi run --locked sanitizers
+pixi run --locked coverage
+```
+
+The sanitizer preset disables SIMD to exercise the scalar codec under ASan
+and UBSan. The coverage preset keeps SIMD enabled and uses atomic counters
+for concurrent reads. The report counts each source line once across
+template instantiations. After reporting, gcovr removes the counter files
+so the next run starts fresh.
+
+Open `build/coverage/report/index.html` for per-line results. CI also uploads
+the report, `summary.json` and `lines.txt` in the `fastbdf-coverage` artifact.
+Coverage measures library headers exercised by the Linux core tests.
+
 ## Python and NumPy
 
 The locked `mne` environment includes NumPy, edfio, pyEDFlib and MNE. The binding task builds and installs fastbdf from the current checkout before running the Python tests.
@@ -50,6 +92,26 @@ The locked `mne` environment includes NumPy, edfio, pyEDFlib and MNE. The bindin
 pixi run --locked -e mne test-binding
 pixi run --locked -e mne test-mne
 ```
+
+### Python type hints
+
+The build runs nanobind's stub generator against the compiled extension and
+installs `fastbdf-stubs/__init__.pyi` alongside it. Use the binding types or
+`nb::sig` for simple signatures. For dynamic constructors and dtype-dependent
+overloads, use [stubgen.patterns](python/stubgen.patterns). Anchor patterns
+with `^` and `$` to match only the intended member.
+
+To check the generated stub and sample calls, run these commands from
+the repository root in a fresh Python environment.
+
+```sh
+python -m pip install . mypy==2.4.1
+python -m mypy --strict -p fastbdf
+python -m mypy --strict tests/typing_api.py
+```
+
+The second mypy run uses the installed package. Its negative cases rely on
+strict mode reporting unused ignores when an invalid call becomes accepted.
 
 ### Distribution builds
 
@@ -64,6 +126,12 @@ link xclang's libc++ into the extension. The wheel test checks the runtime
 imports and writes and reads a BDF+ recording with Status samples and an event.
 Download the wheels and source archive from the `fastbdf-distributions`
 artifact after the workflow passes its strict Twine check.
+
+The PyPI description comes from [python/README.md](python/README.md).
+The source archive includes the build inputs and tests listed
+under `[tool.scikit-build.sdist]` in `pyproject.toml`. Update that list when
+adding files needed for a source build. CI installs the archive in a fresh
+virtual environment and checks the installed types before publishing.
 
 ### Publishing to PyPI
 

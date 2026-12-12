@@ -28,7 +28,7 @@ python -m pip install fastbdf
 **C++20** · Add `include/` to your include path, or put fastbdf under `external/fastbdf` and link its CMake target. The standard library must support C++20 chrono formatting. CMake integration requires version 3.25 or later.
 
 ```cmake
-add_subdirectory(external/fastbdf)
+add_subdirectory(external/fastbdf EXCLUDE_FROM_ALL)
 target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
 ```
 
@@ -67,16 +67,22 @@ signals = [
 ]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
 with fastbdf.Writer("example.bdf", info) as writer:
-    writer.write_signals([np.array([-200, 0, 200, 400], np.int32), np.array([20], np.int16)])
+    writer.write_signals(
+        [np.array([-200, 0, 200, 400], np.int32), np.array([20], np.int16)]
+    )
     writer.add_event(0.25, "stimulus")
 
 with fastbdf.Reader("example.bdf") as reader:
     eeg, temp = reader.read_physical_window(["EEG", "Temp"], start_s=0, stop_s=1, as_list=True)
+    event = reader.events[0]
+    print(f"{eeg.size} EEG samples, {temp.size} temperature sample, {event.text}")
     assert (eeg.size, temp.size) == (4, 1)
-    assert reader.events[0].text == "stimulus"
+    assert event.text == "stimulus"
 ```
 
-Use `read_digital` for integer sample codes and `read_physical` for calibrated values. The keyword-only `mapped` option selects file access for the lifetime of the reader.
+Use `read_digital` for integer sample codes and `read_physical` for calibrated values. The package includes type hints for IDEs, mypy and Pyright. For example, `read_physical("EEG", dtype=np.float32)` returns an `NDArray[np.float32]`.
+
+The keyword-only `mapped` option selects file access for the lifetime of the reader.
 
 | Python call | File access |
 | --- | --- |
