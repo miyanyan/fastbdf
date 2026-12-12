@@ -87,19 +87,10 @@ with fastbdf.Reader("example.bdf") as reader:
 
 ### C++
 
-使用 CMake 和 C++20 工具链，在仓库根目录构建并运行 [C++ 示例](examples/quickstart.cpp)。示例会输出 `4 EEG samples, 1 temperature sample, stimulus`。通过 CTest 运行时，录制文件保存在 `build/examples/`。
-
-```sh
-cmake -S examples -B build/examples
-cmake --build build/examples --config Release
-ctest --test-dir build/examples -C Release -V
-```
-
 ```cpp
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <iostream>
 #include <optional>
 #include <vector>
 
@@ -110,7 +101,7 @@ int main()
     using namespace std::chrono_literals;
     fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
     info.record_duration = 1s;
-    info.add_signal({.label = "EEG", .unit = "uV", .samples_per_record = 4});
+    info.add_signal({.label = "Fp1", .unit = "uV", .samples_per_record = 4});
     info.add_signal({.label = "Temp", .unit = "C", .samples_per_record = 1});
 
     auto writer = fastbdf::Writer::create("example.bdf", info);
@@ -119,13 +110,10 @@ int main()
     writer.finish();
 
     fastbdf::Reader reader("example.bdf");
-    auto ids = reader.select_unique({"EEG", "Temp"});
+    auto ids = reader.select_unique({"Fp1", "Temp"});
     std::vector<std::vector<double>> rows;
     reader.read_physical_into(ids, {0s, 1s}, rows);
-    const auto& event = reader.annotations().at(0);
-    std::cout << rows.at(0).size() << " EEG samples, " << rows.at(1).size() << " temperature sample, " << event.text
-              << '\n';
-    return rows[0].size() == 4 && rows[1].size() == 1 && event.text == "stimulus" ? 0 : 1;
+    return rows[0].size() == 4 && rows[1].size() == 1 ? 0 : 1;
 }
 ```
 
@@ -197,7 +185,7 @@ C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_i
 
 ## 文档
 
-- [Python API 与示例](docs/python-usage.zh-CN.md) · [C++ 使用指南](docs/cpp-usage.md) · [生成和下载 C++ API 文档](CONTRIBUTING.md#c-api-reference)
+- [Python API 与示例](docs/python-usage.zh-CN.md) · [C++ API 指南](docs/cpp-usage.md)
 - [跨库互操作与功能对照](docs/library-comparison.md) · [EDFlib 接口覆盖](docs/edflib-1.27.md)
 - [读取与翻页](docs/reader-performance.md) · [写入与批大小](docs/writer-performance.md)
 - [参与开发与运行测试（英文）](CONTRIBUTING.md) · [许可证](LICENSE)

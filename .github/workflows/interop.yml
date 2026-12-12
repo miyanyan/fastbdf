@@ -53,12 +53,10 @@ jobs:
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: '2'
           VCPKG_ROOT: ''
-      - name: Check standalone headers and run the C++ example without SIMD
-        shell: bash
+      - name: Compile each header without SIMD
         run: |
-          cmake -S examples -B build/examples -DFASTBDF_USE_SIMD=OFF -DCMAKE_VERIFY_INTERFACE_HEADER_SETS=ON
-          cmake --build build/examples --config Release --target quickstart fastbdf_verify_interface_header_sets --parallel 2
-          ctest --test-dir build/examples -C Release --output-on-failure --no-tests=error
+          cmake -S . -B build/headers -DFASTBDF_USE_SIMD=OFF -DCMAKE_VERIFY_INTERFACE_HEADER_SETS=ON
+          cmake --build build/headers --config Release --target fastbdf_verify_interface_header_sets --parallel 2
       - name: Build and run a downstream CMake project
         shell: bash
         env:
@@ -86,21 +84,6 @@ jobs:
       - run: cmake -S . -B build/biosig -DFASTBDF_BIOSIG=ON -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build/biosig --parallel 2
       - run: ctest --test-dir build/biosig --output-on-failure
-
-  api:
-    name: C++ API reference
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends doxygen
-      - run: doxygen docs/Doxyfile
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fastbdf-cpp-api
-          path: build/cpp-api/
-          if-no-files-found: error
 
   mne:
     strategy:

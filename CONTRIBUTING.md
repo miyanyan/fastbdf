@@ -2,37 +2,6 @@
 
 Run these commands from the repository root. Choose the suite that exercises your change.
 
-## Quick starts
-
-Edit the runnable sources in [examples](examples) and copy the formatted code
-into both READMEs. Run `pre-commit run check-quickstart --all-files` to check
-that the snippets match.
-
-The C++ example only needs CMake and a C++20 toolchain. To reproduce the CI
-check with SIMD disabled and compile each header in its own translation unit,
-run the following commands.
-
-```sh
-cmake -S examples -B build/examples -DFASTBDF_USE_SIMD=OFF -DCMAKE_VERIFY_INTERFACE_HEADER_SETS=ON
-cmake --build build/examples --config Release --target quickstart fastbdf_verify_interface_header_sets
-ctest --test-dir build/examples -C Release --output-on-failure
-```
-
-When adding a header, list it in the `HEADERS` file set in `CMakeLists.txt`.
-CMake uses this list for both installation and standalone compilation checks.
-
-## C++ API reference
-
-Run `doxygen docs/Doxyfile` from the repository root and open
-`build/cpp-api/index.html`. CI uses Doxygen 1.9.8 on Ubuntu 24.04 and
-uploads the HTML as the `fastbdf-cpp-api` artifact. Extract the archive and
-open `index.html` to browse it offline.
-
-Document public declarations with `///` in the headers under
-`include/fastbdf/`. The reference excludes the `detail` namespace and
-subdirectory. [The landing page](docs/api.dox) includes the tested
-[quick start](examples/quickstart.cpp) directly. Doxygen warnings fail CI.
-
 ## C++ and EDFlib
 
 Use a C++20 compiler and standard library with chrono formatting support. Install Pixi and a native C++ toolchain. Run `init` once to prepare the vcpkg revision pinned in `vcpkg.json`, or set `VCPKG_ROOT` to use an existing checkout. The `dev` preset installs GoogleTest, EDFlib and Google Benchmark from the project's vcpkg manifest.
@@ -41,6 +10,9 @@ Use a C++20 compiler and standard library with chrono formatting support. Instal
 pixi run --locked init
 pixi run --locked test
 ```
+
+List new headers in the `HEADERS` file set in `CMakeLists.txt`. CMake uses
+that list for installation and CI compiles each header independently.
 
 For a shorter edit-and-test cycle after the first build, rebuild and filter CTest by test name. This example exercises the writer's annotation channel positions.
 
