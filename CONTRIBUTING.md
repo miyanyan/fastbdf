@@ -21,6 +21,8 @@ pixi run --locked init
 pixi run --locked test
 ```
 
+Add new headers to the `HEADERS` file set in `CMakeLists.txt` so CMake installs them.
+
 For a shorter edit-and-test cycle after the first build, rebuild and filter CTest by test name. This example exercises the writer's annotation channel positions.
 
 ```sh
@@ -57,7 +59,8 @@ The native presets also build the EDFlib comparisons and benchmarks.
 Use a C++20 compiler with AddressSanitizer and UndefinedBehaviorSanitizer,
 Ninja and GoogleTest. On Ubuntu 24.04 the extra packages are `ninja-build`
 and `libgtest-dev`. The preset builds the core tests in `build/sanitizers`
-without EDFlib or the Python environment.
+without EDFlib or the Python environment. It disables SIMD to exercise the
+scalar codec. The regular and coverage builds keep SIMD enabled by default.
 
 ```sh
 cmake --preset sanitizers

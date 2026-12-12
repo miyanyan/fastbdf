@@ -28,7 +28,7 @@ python -m pip install fastbdf
 **C++20** · Add `include/` to your include path, or put fastbdf under `external/fastbdf` and link its CMake target. The standard library must support C++20 chrono formatting. CMake integration requires version 3.25 or later.
 
 ```cmake
-add_subdirectory(external/fastbdf)
+add_subdirectory(external/fastbdf EXCLUDE_FROM_ALL)
 target_link_libraries(my_application PRIVATE fastbdf::fastbdf)
 ```
 

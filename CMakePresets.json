@@ -26,6 +26,7 @@
       "inherits": "linux-core",
       "displayName": "Linux core tests with AddressSanitizer and UndefinedBehaviorSanitizer",
       "cacheVariables": {
+        "FASTBDF_USE_SIMD": "OFF",
         "CMAKE_CXX_FLAGS_DEBUG": "-g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
       }
     },

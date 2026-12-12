@@ -13,32 +13,38 @@
 
 namespace fastbdf
 {
+/// Signed integer types accepted for digital sample input.
 template<class T>
 concept DigitalSample = std::same_as<T, std::int16_t> || std::same_as<T, std::int32_t>;
 
+/// Floating-point types for calibrated samples.
 template<class T>
 concept PhysicalSample = std::same_as<T, float> || std::same_as<T, double>;
 
+/// File access strategy selected when opening a reader.
 enum class FileAccess
 {
     positional, ///< Read by file offset for the lifetime of the reader (default).
     mapped      ///< Map the file read-only at open. Keep it unchanged until the reader is destroyed.
 };
 
+/// Choose when the reader loads Plus events. Record timing is handled independently.
 enum class AnnotationMode
 {
-    none,
-    lazy,
-    all,
-    until_recording_ends
+    none,                 ///< Skip event text.
+    lazy,                 ///< Parse and cache events on the first Reader::annotations() call.
+    all,                  ///< Load all events when opening the file.
+    until_recording_ends  ///< Stop after a "Recording ends" marker for a single annotation channel.
 };
 
+/// Policy for reconciling the header count with the size of the data section.
 enum class RecordCountPolicy
 {
     strict, ///< Require whole records and agreement with any known header count.
     infer   ///< Read all complete records based on file length and skip a partial final record.
 };
 
+/// Placement of annotation channels among waveform channels in a Plus file.
 enum class AnnotationPosition
 {
     start,
@@ -46,6 +52,8 @@ enum class AnnotationPosition
     end
 };
 
+/// Reserve annotation channels and bytes per channel in each Plus record.
+/// The byte count must be a multiple of 2 for EDF+ or 3 for BDF+.
 struct WriterOptions
 {
     std::size_t annotation_signals = 1;
@@ -53,6 +61,7 @@ struct WriterOptions
     AnnotationPosition annotation_position = AnnotationPosition::end;
 };
 
+/// EDF stores signed 16-bit samples and BDF stores signed 24-bit samples. Plus formats support events.
 enum class Format
 {
     edf,
@@ -61,12 +70,14 @@ enum class Format
     bdf_plus
 };
 
+/// Inclusive digital endpoints of the channel calibration.
 struct DigitalRange
 {
     std::int32_t min;
     std::int32_t max;
 };
 
+/// Physical values corresponding to the digital endpoints, in the channel's unit.
 struct PhysicalRange
 {
     double min;
@@ -106,8 +117,7 @@ constexpr bool is_reserved_annotation_label(std::string_view label)
 }
 } // namespace detail
 
-// Exact elapsed time: whole_nanoseconds plus numerator / denominator of one
-// nanosecond.
+/// Exact elapsed time in nanoseconds, equal to whole_nanoseconds plus numerator / denominator.
 struct SampleTime
 {
     std::chrono::nanoseconds whole_nanoseconds{};
@@ -115,6 +125,7 @@ struct SampleTime
     std::uint32_t denominator{1};
 };
 
+/// Half-open window [begin, end) in nanoseconds relative to the first record.
 struct TimeRange
 {
     std::chrono::nanoseconds begin{};
@@ -133,6 +144,8 @@ inline constexpr std::uint32_t trigger_mask = 0x00ffffu;      ///< Bits 0-15: tr
 inline constexpr std::uint32_t system_mask = 0xff0000u;       ///< Bits 16-23: device status.
 } // namespace bdf_status
 
+/// Waveform metadata and calibration. The sampling rate is samples_per_record divided by the record duration in
+/// seconds.
 struct SignalSpec
 {
     std::string label;
@@ -140,7 +153,7 @@ struct SignalSpec
     std::string transducer;
     std::string prefilter;
     PhysicalRange physical_range{-1, 1};
-    // An omitted range is resolved against the final format by Writer::create().
+    /// An omitted range is resolved against the final format by Writer::create().
     std::optional<DigitalRange> digital_range;
     std::uint32_t samples_per_record = 1;
 
@@ -156,6 +169,7 @@ struct SignalSpec
     }
 };
 
+/// Error categories reported by Error::code().
 enum class Errc
 {
     invalid_argument,
@@ -164,6 +178,7 @@ enum class Errc
     invalid_state
 };
 
+/// Library exception carrying an Errc category and a message available through what().
 class Error : public std::runtime_error
 {
 public:
@@ -191,10 +206,11 @@ inline std::string_view trim_spaces(std::string_view s)
 }
 } // namespace detail
 
+/// File metadata supplied to Writer::create() or returned by Reader::header().
 struct RecordingInfo
 {
     Format format = Format::edf_plus;
-    // Plus formats store the fraction in the first record's timekeeping annotation.
+    /// Plus formats store the fraction in the first record's timekeeping annotation.
     std::chrono::sys_time<std::chrono::nanoseconds> start = std::chrono::system_clock::now();
     std::chrono::nanoseconds record_duration = std::chrono::seconds{1};
     std::string patient;
@@ -213,6 +229,7 @@ struct RecordingInfo
 
     std::vector<SignalSpec> signals;
 
+    /// Fractional part of the recording start in the range [0, 1 second).
     std::chrono::nanoseconds subsecond() const noexcept
     {
         using namespace std::chrono;
@@ -220,6 +237,7 @@ struct RecordingInfo
         return remainder < nanoseconds::zero() ? remainder + seconds{1} : remainder;
     }
 
+    /// Append a waveform channel with a positive number of samples per record.
     void add_signal(SignalSpec signal)
     {
         if (!signal.samples_per_record) throw Error("A signal needs at least one sample per record");
@@ -227,6 +245,7 @@ struct RecordingInfo
     }
 };
 
+/// A Plus event with an onset relative to the first record, optional duration and text.
 struct Annotation
 {
     std::chrono::nanoseconds onset{};
