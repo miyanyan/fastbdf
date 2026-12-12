@@ -754,8 +754,18 @@ int main(int argc, char** argv)
         external_files.assign(argv + 1, argv + argc);
         GTEST_FLAG_SET(filter, "InteropExternal.MatchesEdflib");
     }
+#ifdef _MSC_VER
+    else {
+        wchar_t* value = nullptr;
+        if (_wdupenv_s(&value, nullptr, L"FASTBDF_INTEROP_FILE") == 0) {
+            std::unique_ptr<wchar_t, decltype(&std::free)> path(value, &std::free);
+            if (path && *path) external_files.emplace_back(path.get());
+        }
+    }
+#else
     else if (const char* path = std::getenv("FASTBDF_INTEROP_FILE"); path && *path) {
         external_files.emplace_back(path);
     }
+#endif
     return RUN_ALL_TESTS();
 }

@@ -52,6 +52,8 @@ inline double number(std::string_view s, const char* field)
     auto t = trim_spaces(s);
     double n{};
     if (!t.empty() && t.front() == '+') t.remove_prefix(1);
+    // TODO: Share a locale-independent parser with the calibration check in write_header.hpp
+    // so both work with Xcode 16.4's libc++, which lacks floating-point std::from_chars.
     const auto [ptr, ec] = std::from_chars(t.data(), t.data() + t.size(), n);
     if (ec != std::errc{} || ptr != t.data() + t.size() || t.empty() || !(std::isfinite)(n))
         throw Error(std::string("Invalid ") + field);

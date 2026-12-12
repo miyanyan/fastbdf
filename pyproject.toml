@@ -59,10 +59,12 @@ ninja = ">=1.11,<2"
 
 [tool.pixi.feature.cpp.tasks]
 init = "python .cppkits/tools/dev.py prepare"
+_cppkits-prepare = { depends-on = ["init"] }
 configure = "cmake --preset dev"
-build = { cmd = "cmake --build --preset dev", depends-on = ["configure"] }
-test = { cmd = "ctest --preset dev", depends-on = ["build"] }
-bench = { cmd = "ctest --preset bench", depends-on = ["build"] }
+config = "python .cppkits/tools/dev.py configure"
+build = { cmd = 'cmake --build --preset "$(python .cppkits/tools/dev.py preset)"', depends-on = ["config"] }
+test = { cmd = 'ctest --preset "$(python .cppkits/tools/dev.py preset)"', depends-on = ["build"] }
+bench = { cmd = "cmake --build --preset dev && ctest --preset bench", depends-on = ["configure"] }
 
 [tool.pixi.feature.mne.dependencies]
 python = "3.12.*"
@@ -93,13 +95,31 @@ bench-mne = { cmd = "ctest --preset mne-bench", depends-on = ["build-mne-bench"]
 [tool.pixi.feature.native.target.win-64.activation]
 scripts = [".cppkits/tools/activate-msvc.bat"]
 
+[tool.pixi.feature.native.activation.env]
+CPPKITS_PROFILE = "dev"
+
+[tool.pixi.feature.clice]
+channels = ["https://conda.clice.io"]
+
+[tool.pixi.feature.clice.dependencies]
+clice = { version = "==1.2.0", channel = "https://conda.clice.io" }
+pre-commit = "==4.3.0"
+
+[tool.pixi.feature.clice.tasks]
+fmt = { cmd = 'CPPKITS_PROFILE="$(python .cppkits/tools/dev.py preset)" clice format --configuration active', depends-on = ["config"] }
+lint = { cmd = 'CPPKITS_PROFILE="$(python .cppkits/tools/dev.py preset)" clice lint --configuration active', depends-on = ["config"] }
+check = { depends-on = [{ task = "fmt", args = ["--check"] }, "lint"] }
+
 [tool.pixi.feature.xclang]
 platforms = ["win-64"]
 channels = ["https://conda.clice.io"]
 dependencies = { xclang = "==23.1.5.2" }
 
+[tool.pixi.feature.xclang.activation.env]
+CPPKITS_PROFILE = "xclang"
+
 [tool.pixi.environments]
 # Keep the C++ environment independent of the Python package runtime.
-default = { features = ["cpp", "native"], no-default-feature = true }
+default = { features = ["cpp", "native", "clice"], no-default-feature = true }
 mne = { features = ["cpp", "native", "mne"], no-default-feature = true }
-xclang = { features = ["cpp", "xclang"], no-default-feature = true }
+xclang = { features = ["cpp", "xclang", "clice"], no-default-feature = true }

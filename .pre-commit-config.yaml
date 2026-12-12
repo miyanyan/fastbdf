@@ -10,10 +10,12 @@ repos:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
 
-  - repo: https://github.com/pre-commit/mirrors-clang-format
-    rev: v22.1.5
+  - repo: local
     hooks:
-      - id: clang-format
+      - id: cpp-format
+        name: C and C++ format (clice)
+        language: system
+        entry: pixi run --locked -e default clice format --configuration format
         types_or: [c, c++]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit

@@ -1,0 +1,14 @@
+default_configuration = "active"
+
+[[rules]]
+configuration = "active"
+compile_commands = ["build/${env:CPPKITS_PROFILE}"]
+
+[[rules]]
+patterns = [".tools/**", ".pixi/**", "build/**"]
+lint = false
+format = false
+background_index = false
+
+[[rules]]
+configuration = "format"

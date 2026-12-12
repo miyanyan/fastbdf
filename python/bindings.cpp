@@ -125,7 +125,7 @@ public:
     template<class T>
     size_t read_into(const Channel& channel, uint64_t start, Array<T> out) const
     {
-    // Keep the file alive if another Python thread calls close() during I/O.
+        // Keep the file alive if another Python thread calls close() during I/O.
         auto reader = get();
         if (reinterpret_cast<uintptr_t>(out.data()) % alignof(T)) throw nb::value_error("Output array must be aligned");
         auto buffer = std::span<T>(out.data(), out.size());
