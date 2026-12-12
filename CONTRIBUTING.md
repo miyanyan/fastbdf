@@ -83,6 +83,33 @@ PRs and manual workflow runs produce downloadable artifacts only.
 
 ## Benchmarks
 
+### Comparing a pull request with its base
+
+The Linux PR job builds the same benchmark driver twice, once against the
+base revision's headers and once against the PR test merge. It alternates
+the order across six pairs on the same runner. The `fastbdf-paired-benchmarks`
+artifact contains the summary and all twelve Google Benchmark JSON files.
+
+To reproduce on Linux, set `BASE_SHA` to a locally available base commit
+and run the following after `pixi run --locked init`.
+
+```sh
+base=$(mktemp -d)
+git archive "$BASE_SHA" include | tar -x -C "$base"
+pixi run --locked cmake --preset dev -DFASTBDF_BASELINE_INCLUDE_DIR="$base/include"
+pixi run --locked cmake --build --preset dev --target fastbdf_bench fastbdf_bench_base
+python3 tools/compare_benchmarks.py build/dev/benchmarks/fastbdf_bench_base build/dev/benchmarks/fastbdf_bench
+```
+
+The comparison uses Python 3.10+ and writes to `build/paired-benchmarks/`.
+It measures CPU time for 1,024-sample decode blocks and elapsed time for
+64-record BDF+ files. The tables show medians and the median of the paired
+candidate/base ratios. A slowdown of at least 15% in the median ratio with
+at least five slower pairs is flagged for review. Timings on shared runners
+are advisory. Failed sample checks or missing measurements fail the job.
+
+### Cross-library comparisons
+
 The [six-library waveform benchmark](benchmarks/comparison/README.md) generates the English and Chinese README tables. With the EDFlib and BioSig development libraries installed, `pixi run --locked -e mne bench-comparison` builds the adapters, benchmarks the checkout and checks each supported result. The benchmark guide also shows how to reproduce the published wheel measurements.
 
 The larger-file and native C++ suites can also be run from the repository root with the C++ prerequisites above. Pixi builds the Python binding and Release executables. CTest runs one benchmark process at a time.

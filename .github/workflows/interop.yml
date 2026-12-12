@@ -21,6 +21,7 @@ jobs:
           path: ~/.cache/pre-commit
           key: hooks-${{ runner.os }}-${{ steps.python.outputs.version }}-${{ hashFiles('.pre-commit-config.yaml') }}
       - run: pipx run --spec pre-commit==4.3.0 pre-commit run --all-files --show-diff-on-failure
+      - run: python -m unittest discover -s tools
 
   compare:
     strategy:
@@ -29,6 +30,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The PR test merge and its parents include the exact base revision.
+          fetch-depth: 2
       - name: Prepare vcpkg binary cache
         id: vcpkg
         shell: pwsh
@@ -63,6 +67,24 @@ jobs:
           cmake -S tests/consumer -B build/consumer
           cmake --build build/consumer --config Release
           ctest --test-dir build/consumer -C Release --output-on-failure
+      - name: Compare native benchmarks with the PR base
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          VCPKG_ROOT: ''
+        run: |
+          mkdir -p build/pr-base
+          git archive "$BASE_SHA" include | tar -x -C build/pr-base
+          pixi run --locked cmake --preset dev -DFASTBDF_BASELINE_INCLUDE_DIR="$PWD/build/pr-base/include"
+          pixi run --locked cmake --build --preset dev --target fastbdf_bench_base --parallel 2
+          python tools/compare_benchmarks.py build/dev/benchmarks/fastbdf_bench_base \
+            build/dev/benchmarks/fastbdf_bench >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        with:
+          name: fastbdf-paired-benchmarks
+          path: build/paired-benchmarks/
+          if-no-files-found: error
 
   biosig:
     runs-on: ubuntu-24.04

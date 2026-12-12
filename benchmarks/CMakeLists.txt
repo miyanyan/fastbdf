@@ -7,6 +7,20 @@ target_link_libraries(fastbdf_bench PRIVATE fastbdf::fastbdf benchmark::benchmar
 add_test(NAME bench COMMAND fastbdf_bench)
 set_tests_properties(bench PROPERTIES LABELS benchmark FAIL_REGULAR_EXPRESSION "ERROR OCCURRED:")
 
+# Compile the same workloads against another revision without falling back to
+# any headers from this checkout if the baseline lacks a file.
+set(FASTBDF_BASELINE_INCLUDE_DIR "" CACHE PATH "Another fastbdf include directory for paired benchmarks")
+if(FASTBDF_BASELINE_INCLUDE_DIR)
+    add_executable(fastbdf_bench_base EXCLUDE_FROM_ALL bench.cpp)
+    target_compile_features(fastbdf_bench_base PRIVATE cxx_std_20)
+    target_include_directories(fastbdf_bench_base PRIVATE
+        "${FASTBDF_BASELINE_INCLUDE_DIR}" "${PROJECT_SOURCE_DIR}/tests/include")
+    target_link_libraries(fastbdf_bench_base PRIVATE benchmark::benchmark EDFlib)
+    if(NOT FASTBDF_USE_SIMD)
+        target_compile_definitions(fastbdf_bench_base PRIVATE FASTBDF_USE_SIMD=0)
+    endif()
+endif()
+
 add_executable(fastbdf_writer_bench writer_workloads.cpp)
 target_include_directories(fastbdf_writer_bench PRIVATE "${PROJECT_SOURCE_DIR}/tests/include")
 target_link_libraries(fastbdf_writer_bench PRIVATE fastbdf::fastbdf)
