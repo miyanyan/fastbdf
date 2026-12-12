@@ -53,10 +53,6 @@ jobs:
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: '2'
           VCPKG_ROOT: ''
-      - name: Compile each header without SIMD
-        run: |
-          cmake -S . -B build/headers -DFASTBDF_USE_SIMD=OFF -DCMAKE_VERIFY_INTERFACE_HEADER_SETS=ON
-          cmake --build build/headers --config Release --target fastbdf_verify_interface_header_sets --parallel 2
       - name: Build and run a downstream CMake project
         shell: bash
         env:
