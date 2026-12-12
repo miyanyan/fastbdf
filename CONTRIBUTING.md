@@ -1,5 +1,15 @@
 # Contributing to fastbdf
 
+## Reporting a problem
+
+Use the [issue forms](https://github.com/miyanyan/fastbdf/issues/new/choose)
+to describe a bug or feature request. A short script that creates a synthetic
+recording makes a file-format issue easier to reproduce. EDF and BDF headers,
+annotations, filenames and error logs can contain identifying information.
+Keep private recordings out of public issues, tests and benchmark artifacts.
+
+## Development
+
 Run these commands from the repository root. Choose the suite that exercises your change.
 
 ## C++ and EDFlib
@@ -44,6 +54,43 @@ Copy `build/xclang-linux/tests/fastbdf_tests` to an x86-64 glibc Linux
 machine and run `chmod +x fastbdf_tests && ./fastbdf_tests`.
 GoogleTest and the C++ runtime are linked into this executable.
 The native presets also build the EDFlib comparisons and benchmarks.
+
+### Sanitizers on Linux
+
+Use a C++20 compiler with AddressSanitizer and UndefinedBehaviorSanitizer,
+Ninja and GoogleTest. On Ubuntu 24.04 the extra packages are `ninja-build`
+and `libgtest-dev`. The preset builds the core tests in `build/sanitizers`
+without EDFlib or the Python environment.
+
+```sh
+cmake --preset sanitizers
+cmake --build --preset sanitizers --parallel 2
+ctest --preset sanitizers
+```
+
+Sanitizer findings fail the test and CTest prints its output. To repeat a
+single case, append `-R` and a test name to the CTest command.
+
+### Linux core test coverage
+
+Use GCC with Ninja, GoogleTest and gcovr 7 or later. Start with a fresh
+`build/coverage` directory so earlier runs cannot contribute counters.
+The coverage preset uses atomic updates for concurrent reads.
+
+```sh
+cmake --preset coverage
+cmake --build --preset coverage --parallel 2
+ctest --preset coverage
+mkdir -p build/coverage/report
+gcovr build/coverage --filter 'include/fastbdf/' \
+  --html-details build/coverage/report/index.html \
+  --json-summary build/coverage/report/summary.json --print-summary
+```
+
+Open `build/coverage/report/index.html` for per-line results. The
+`fastbdf-coverage` CI artifact includes the HTML, JSON and a text summary.
+The report measures library headers exercised by the native Linux core
+tests. Windows-specific code and the Python extension are outside its scope.
 
 ## Python and NumPy
 

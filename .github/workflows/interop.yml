@@ -102,3 +102,40 @@ jobs:
       - run: pixi run --locked -e mne test-binding
       - name: Verify comparison workloads on synthetic EDF and BDF
         run: pixi run --locked -e mne python benchmarks/library_reads.py --repeats 1 --windows 3
+
+  core:
+    name: C++ core tests (${{ matrix.preset }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [sanitizers, coverage]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtest-dev ninja-build
+      - run: cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }} --parallel 2
+      - run: ctest --preset ${{ matrix.preset }}
+      - name: Measure coverage of the library headers
+        if: matrix.preset == 'coverage'
+        run: |
+          sudo apt-get install -y --no-install-recommends gcovr
+          mkdir -p build/coverage/report
+          gcovr build/coverage --filter 'include/fastbdf/' \
+            --html-details build/coverage/report/index.html \
+            --json-summary build/coverage/report/summary.json \
+            --txt build/coverage/report/lines.txt --print-summary
+          {
+            echo '### Linux C++ core test coverage'
+            echo '```'
+            cat build/coverage/report/lines.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.preset == 'coverage'
+        with:
+          name: fastbdf-coverage
+          path: build/coverage/report/
+          if-no-files-found: error
