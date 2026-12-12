@@ -1,3 +1,32 @@
-# C++ 代码风格
+# Development guidelines
 
-项目头文件从 include 根目录以 `<fastbdf/...>` 引用。标准库和系统头、第三方头、项目头依次分组，组间空一行。
+## Environments and CI
+
+- Manage development environments and dependencies with Pixi. Update
+  `pixi.lock` when changing Pixi dependencies in `pyproject.toml`.
+- Reuse the same Pixi tasks locally and in CI. Run them with
+  `pixi run --locked` from the repository root. See [CONTRIBUTING.md](CONTRIBUTING.md)
+  for setup and test commands.
+- Use dedicated tools where needed for distribution builds, isolated
+  installation tests, and system dependencies.
+
+## Python bindings
+
+- Let nanobind infer types from the bindings whenever possible. Use
+  `nb::typed` or `nb::sig` for simple signature corrections.
+- Reserve `python/stubgen.patterns` for types and overloads the bindings
+  cannot express accurately, such as return types that depend on `dtype`.
+- When changing the public Python API, check the generated stubs and update
+  the relevant runtime and typing tests.
+
+## C++ includes
+
+- Include project headers from the `include` root using `<fastbdf/...>`.
+- Put standard library and system headers first, followed by third-party
+  headers and then project headers. Separate groups with a blank line.
+
+## Making changes
+
+- Reuse existing tools and conventions. Avoid unnecessary dependencies,
+  abstractions, and configuration.
+- Run the tests relevant to your changes.
