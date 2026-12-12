@@ -1,0 +1,35 @@
+name: Bug report
+description: Report incorrect samples, metadata, file handling or installation problems.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Use synthetic data and remove names, dates of birth,
+        patient IDs, local paths and other identifying information from logs.
+        Please leave private recordings out of attachments.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Describe the expected result and what you observed. Include the exact error if available.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Include a small C++ or Python example, or the build and installation commands.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the fastbdf version or commit, OS and CPU architecture. For Python, add Python and NumPy versions. For C++, add the compiler and standard library.
+    validations:
+      required: true
+  - type: textarea
+    id: recording
+    attributes:
+      label: Recording layout (if relevant)
+      description: Include the EDF/BDF variant, record duration, channel rates and sample types. For interoperability issues, name the other library and version.
