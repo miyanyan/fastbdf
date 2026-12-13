@@ -222,6 +222,9 @@ def synthetic_data(reports):
         key: latest[key]
         for key in ("channels", "rate", "repeats", "versions", "platform")
     }
+    data["allocator_env"] = latest.get("allocator_env", {})
+    if any(r.get("allocator_env", {}) != data["allocator_env"] for r in reports):
+        raise ValueError("Cannot combine different allocator settings")
     data["seconds"] = [r["seconds"] for r in reports]
     for fmt in ("edf", "bdf"):
         file = latest["files"][fmt]
@@ -271,6 +274,7 @@ def public_data(runs):
             "seconds": item["duration_s"],
             "rates": rates,
             "platform": run["platform"],
+            "allocator_env": run.get("allocator_env", {}),
             "versions": run["versions"] | item["native_versions"],
             "repeats": run["repeats"],
             "windows": run["windows"],

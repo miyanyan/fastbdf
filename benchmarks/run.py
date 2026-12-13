@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from comparison.benchmark_env import benchmark_env
+
 HERE = Path(__file__).resolve().parent
 BUILD = HERE.parent / "build" / "mne-bench"
 BIN = BUILD / "bin"
@@ -39,7 +41,7 @@ def run(command, log):
         stderr=subprocess.STDOUT,
         text=True,
         encoding="utf8",
-        env={**os.environ, "PYTHONIOENCODING": "utf8"},
+        env={**benchmark_env(), "PYTHONIOENCODING": "utf8"},
     ) as process:
         for line in process.stdout:
             print(line, end="", flush=True)

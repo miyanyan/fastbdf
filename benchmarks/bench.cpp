@@ -23,6 +23,8 @@
 #    include <windows.h>
 
 #    include <psapi.h>
+#elif defined(__linux__)
+#    include <sys/resource.h>
 #endif
 
 #include <benchmark/benchmark.h>
@@ -234,6 +236,10 @@ void public_reads(const std::filesystem::path& path)
                         rows.emplace_back(storage.back().get(), n);
                     }
                 };
+#ifdef __linux__
+                rusage before{}, after{};
+                if (work == "full") check(getrusage(RUSAGE_SELF, &before) == 0);
+#endif
                 for (auto _ : state) {
 #ifdef WITH_BIOSIG
                     if (engine == "BioSig") {
@@ -259,6 +265,13 @@ void public_reads(const std::filesystem::path& path)
                         reader.read_physical_into(ids, range, rows);
                     }
                 }
+#ifdef __linux__
+                if (work == "full") {
+                    check(getrusage(RUSAGE_SELF, &after) == 0);
+                    state.counters["minor_faults"] = static_cast<double>(after.ru_minflt - before.ru_minflt);
+                    state.counters["major_faults"] = static_cast<double>(after.ru_majflt - before.ru_majflt);
+                }
+#endif
                 for (std::size_t ch = 0; ch < rows.size(); ++ch) {
                     const auto& spec = source.signals()[ch];
                     const auto tol = 64 * std::numeric_limits<double>::epsilon() *

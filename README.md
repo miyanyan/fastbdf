@@ -15,7 +15,7 @@
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-bdf-read-dark.png">
-      <img src="docs/assets/benchmark-bdf-read-light.png" width="860" alt="BDF read times across seven interfaces. At 10 minutes, fastbdf C++ took 16.50 ms, Python 16.20 ms and EDFlib 118.77 ms.">
+      <img src="docs/assets/benchmark-bdf-read-light.png" width="860" alt="BDF read times across seven interfaces. At 10 minutes, fastbdf C++ took 17.65 ms, Python 16.71 ms and EDFlib 124.59 ms.">
     </picture>
   </a>
   <br>
@@ -162,14 +162,14 @@ In C++, the third constructor argument defaults to `fastbdf::FileAccess::positio
 
 **[Open the interactive charts](https://blog.miyan.site/fastbdf/benchmarks/?lang=en)** to compare seven interfaces, choose a baseline or explore memory mapping, preallocated buffers and write options.
 
-Each format has six synthetic files of different durations. Each point shows the median time to read or write one whole file. The table shows the 10-minute results in milliseconds, including open and close. Each case ran seven times with a warm cache on a Ryzen 7 9700X running Ubuntu 24.04 under WSL2.
+Each format has six synthetic files of different durations. Each point shows the median time to read or write one whole file. The table shows the 10-minute results in milliseconds, including open and close. Each case ran seven times with a warm cache on a Ryzen 7 9700X running Ubuntu 24.04 under WSL2. All workers used the same [glibc allocation settings](benchmarks/comparison/README.md#output-allocation-on-linux).
 
 | Format | Operation | fastbdf C++ | fastbdf Python | EDFlib |
 | --- | --- | ---: | ---: | ---: |
-| BDF | Full read | 16.50 | 16.20 | 118.77 |
-| BDF | Write | 30.06 | 29.74 | 62.22 |
-| EDF | Full read | 13.23 | 13.54 | 96.21 |
-| EDF | Write | 25.28 | 25.17 | 45.12 |
+| BDF | Full read | 17.65 | 16.71 | 124.59 |
+| BDF | Write | 30.06 | 29.25 | 61.37 |
+| EDF | Full read | 13.87 | 13.44 | 98.12 |
+| EDF | Write | 26.60 | 25.48 | 46.35 |
 
 **Public recordings** · We compare fastbdf C++ and Python, each with and without memory mapping, against EDFlib, pyEDFlib, edfio, MNE and BioSig. [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=sleep-edf) spans 22 h 5 min at mixed rates. [BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=biosemi) spans 5 min 28 s with 65 channels at 1024 Hz. Bar charts compare median times by library for full reads, the first 10 seconds and opening the file, plus P95 latency for random reads. Write comparisons use synthetic EDF and BDF files.
 

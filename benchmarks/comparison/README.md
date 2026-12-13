@@ -99,17 +99,25 @@ We linked the two compiled window paths into one diagnostic executable, renaming
 | bindings | bindings | 9.203 | 139.461 |
 | comparison | bindings | 9.103 | 139.461 |
 
-[Raw timings and hardware counters](../../docs/results/2026-12-13/decoder.csv) were collected with the original benchmark objects before adding the option sweep. The two complete native paths differed by 0.6% in this test, with the order reversed. The larger process-level gap did not carry over. This experiment changes several conditions together, so it cannot attribute the gap to one allocator, cache effect or CPU frequency. In the expanded suite the full BDF read took 16.50 ms in C++ and 16.20 ms in Python. Preparing the output before timing saved 6.41 ms and 5.71 ms respectively, enough to reverse this small gap. For BDF writes the order also depended on the call and validation policy. Compare the variants within a single run.
+[Raw timings and hardware counters](../../docs/results/2026-12-13/decoder.csv) were collected with the original benchmark objects before adding the option sweep. The two complete native paths differed by 0.6% in this test, with the order reversed. The larger process-level gap did not carry over. This experiment changes several conditions together, so it cannot attribute the gap to one allocator, cache effect or CPU frequency.
+
+With the shared glibc settings, the 10-minute BDF read took 17.65 ms in C++ and 16.71 ms in Python. Preparing the output before timing saved 5.99 ms and 6.43 ms respectively. C++ took the lead with float32 output (9.34 ms vs 10.09 ms). For BDF writes, Python was faster with the default settings and C++ was faster with `write_record` and `clamp` (21.85 ms vs 22.27 ms).
 
 ### Output allocation on Linux
 
-NumPy requested transparent huge pages on this host. The native harness issues the same `MADV_HUGEPAGE` hint for the output matrix of **every** native reader. This is a benchmark allocation choice. Applications provide their own buffers to fastbdf C++. The hint does not guarantee that the kernel will use large pages. The driver also records unhinted `new[]` controls under `native_full_new_ns` on Linux.
+Both Pixi entry points use [the same environment](benchmark_env.py) for benchmark children on Linux. Every library gets `MALLOC_MMAP_THRESHOLD_=134217728` (128 MiB) and `MALLOC_TRIM_THRESHOLD_=536870912` (512 MiB) before process startup. pyperf explicitly forwards and checks both settings. The JSON records them under `allocator_env`. This controls glibc's policy for reusing heap memory across repetitions. It can increase retained memory. Results describe a warm workload with these settings. Windows retains its default allocator, and the changes are confined to the benchmark harness.
+
+Public comparisons launch a fresh process per file and reader configuration. Each process keeps its warm-up and all repetitions together. Python prepares reference samples outside timing and compares every sample in blocks of up to 262,144. This limits temporary arrays during validation. In a Sleep-EDF diagnostic, checking an entire channel at once left the next fastbdf Python read with 49,215 minor faults. Checking in blocks reduced that count to zero in all three timed reads.
+
+Linux reports minor and major page faults for each timed full read under `full_page_faults`. Counters are sampled around the timed region and include all threads in the process. Synthetic runs isolate each native library per duration and each pyperf case in its own worker.
+
+NumPy requested transparent huge pages on this host. The synthetic native harness issues the same `MADV_HUGEPAGE` hint for the output matrix of **every** native reader. This is a benchmark allocation choice. Applications provide their own buffers to fastbdf C++. The hint does not guarantee that the kernel will use large pages. The driver also records unhinted `new[]` controls under `native_full_new_ns` on Linux.
 
 | Median full read (ms) | EDF with hint | EDF plain | BDF with hint | BDF plain |
 | --- | ---: | ---: | ---: | ---: |
-| fastbdf C++ | 13.23 | 43.92 | 16.50 | 50.57 |
-| EDFlib | 96.21 | 137.32 | 118.77 | 164.66 |
-| BioSig | 51.92 | 83.57 | 56.84 | 85.96 |
+| fastbdf C++ | 13.87 | 44.36 | 17.65 | 49.01 |
+| EDFlib | 98.12 | 139.31 | 124.59 | 164.44 |
+| BioSig | 40.22 | 72.33 | 38.48 | 70.91 |
 
 For measurements with preallocated buffers, see the [separate Windows experiment](../../docs/benchmark-2026-12-13.md#native-and-python-reads).
 

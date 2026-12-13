@@ -15,7 +15,7 @@
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-bdf-read-dark.png">
-      <img src="docs/assets/benchmark-bdf-read-light.png" width="860" alt="七种接口全量读取 BDF 的耗时。读取 10 分钟记录，fastbdf C++ 用时 16.50 ms，Python 用时 16.20 ms，EDFlib 用时 118.77 ms。">
+      <img src="docs/assets/benchmark-bdf-read-light.png" width="860" alt="七种接口全量读取 BDF 的耗时。读取 10 分钟记录，fastbdf C++ 用时 17.65 ms，Python 用时 16.71 ms，EDFlib 用时 124.59 ms。">
     </picture>
   </a>
   <br>
@@ -162,14 +162,14 @@ C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_i
 
 **[打开交互式图表](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh)**，可对比七种接口、切换基准库，或查看内存映射、预分配和不同写入策略的效果。
 
-每种格式生成 6 份时长不同的文件，曲线上的每个点表示整文件读取或写入的中位耗时。下表列出 10 分钟文件的结果（毫秒），包含打开与关闭文件。每项在热缓存下测量 7 次，使用 Ryzen 7 9700X 和 Ubuntu 24.04（WSL2）。
+每种格式生成 6 份时长不同的文件，曲线上的每个点表示整文件读取或写入的中位耗时。下表列出 10 分钟文件的结果（毫秒），包含打开与关闭文件。每项在热缓存下测量 7 次，使用 Ryzen 7 9700X 和 Ubuntu 24.04（WSL2）。各库均使用相同的 [glibc 内存分配设置](benchmarks/comparison/README.md#output-allocation-on-linux)。
 
 | 格式 | 操作 | fastbdf C++ | fastbdf Python | EDFlib |
 | --- | --- | ---: | ---: | ---: |
-| BDF | 全量读取 | 16.50 | 16.20 | 118.77 |
-| BDF | 写入 | 30.06 | 29.74 | 62.22 |
-| EDF | 全量读取 | 13.23 | 13.54 | 96.21 |
-| EDF | 写入 | 25.28 | 25.17 | 45.12 |
+| BDF | 全量读取 | 17.65 | 16.71 | 124.59 |
+| BDF | 写入 | 30.06 | 29.25 | 61.37 |
+| EDF | 全量读取 | 13.87 | 13.44 | 98.12 |
+| EDF | 写入 | 26.60 | 25.48 | 46.35 |
 
 **真实记录读取**　fastbdf C++ 和 Python 各测默认与内存映射两种方式，对比 EDFlib、pyEDFlib、edfio、MNE 和 BioSig。[Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=sleep-edf) 覆盖 22 小时 5 分钟的混合采样率信号，[BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=biosemi) 时长 5 分 28 秒，包含 65 个 1024 Hz 通道。柱状图按库对比全量读取、前 10 秒和打开文件的中位耗时，以及随机读取的 P95 延迟。写入对比统一使用合成 EDF 和 BDF 文件。
 

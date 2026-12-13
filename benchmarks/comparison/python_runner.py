@@ -1,6 +1,7 @@
 """pyperf workers for the four Python APIs. Run through run.py."""
 
 import json
+import os
 from contextlib import contextmanager
 from pathlib import Path
 from time import perf_counter_ns
@@ -9,6 +10,7 @@ import edfio
 import fastbdf
 import numpy as np
 import pyedflib
+from benchmark_env import ALLOCATOR
 
 RATE = 512
 CHANNELS = 64
@@ -254,6 +256,10 @@ if __name__ == "__main__":
     import pyperf
 
     runner = pyperf.Runner()
+    for key, value in ALLOCATOR.items():
+        if os.environ.get(key) != value:
+            raise RuntimeError(f"Missing benchmark setting {key}={value}")
+        runner.metadata[key] = value
     spec = Path("workload.txt").read_text().splitlines()
     duration = int(spec[0].split()[2])
     tasks = WORK if duration == SECONDS else ("full", "write")

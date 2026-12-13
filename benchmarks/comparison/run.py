@@ -14,6 +14,7 @@ from pathlib import Path
 import edfio
 import numpy as np
 import pyperf
+from benchmark_env import ALLOCATOR, benchmark_env, engine_pattern, native_engines
 from python_runner import (
     CHANNELS,
     EVENTS,
@@ -71,21 +72,26 @@ def fixtures(directory, data, args):
     return files
 
 
-def native(directory, args, data, versions):
-    print("Running Google Benchmark", flush=True)
+def native_run(directory, args, data, engine):
     exe = args.native.resolve()
     if sys.platform == "win32" and not exe.suffix:
         exe = exe.with_suffix(".exe")
-    raw = directory / "cpp.json"
     checked = 0
-    command = [exe, "--benchmark_out=cpp.json", "--benchmark_out_format=json"]
-    if data.shape[1] != SECONDS * RATE:
-        command.append(
-            "--benchmark_filter=^(edf|bdf)/(full(_mapped|_float32|_reuse)?|write[^/]*)/"
-        )
+    work = (
+        "[^/]+"
+        if data.shape[1] == SECONDS * RATE
+        else "(full(_mapped|_float32|_reuse)?|write[^/]*)"
+    )
+    command = [
+        exe,
+        "--benchmark_out=cpp.json",
+        "--benchmark_out_format=json",
+        f"--benchmark_filter=^(edf|bdf)/{work}/{engine_pattern(engine)}/",
+    ]
     with subprocess.Popen(
         command,
         cwd=directory,
+        env=benchmark_env(),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -105,14 +111,23 @@ def native(directory, args, data, versions):
                 print("ok", file=proc.stdin, flush=True)
         if proc.wait():
             raise RuntimeError("Google Benchmark failed")
-    report = json.loads(raw.read_bytes())
+    return json.loads((directory / "cpp.json").read_bytes()), checked
+
+
+def native(directory, args, data, versions):
+    print("Running Google Benchmark", flush=True)
+    report, checked = native_run(directory, args, data, "fastbdf C++")
     context = report["context"]
+    engines = native_engines(context)
+    for engine in engines[1:]:
+        result, count = native_run(directory, args, data, engine)
+        report["benchmarks"].extend(result["benchmarks"])
+        checked += count
+    (directory / "cpp.json").write_text(json.dumps(report, indent=2), encoding="utf8")
     versions["EDFlib"] = context["EDFlib"]
     versions["Google Benchmark"] = context.get("library_version")
-    engines = ["fastbdf C++", "EDFlib"]
     if "BioSig" in context:
         versions["BioSig"] = context["BioSig"]
-        engines.append("BioSig")
     else:
         print("BioSig unavailable, using six interfaces", flush=True)
     writers = len(engines) + sum(key.startswith("write") for key in OPTIONS)
@@ -148,7 +163,7 @@ def python_times(directory, args):
             "--quiet",
             # MNE resolves its config directory from USERPROFILE on Windows.
             "--inherit-environ",
-            "USERPROFILE",
+            ",".join(["USERPROFILE", *ALLOCATOR]),
             "--processes",
             "1",
             "--loops",
@@ -161,6 +176,7 @@ def python_times(directory, args):
             "python.json",
         ],
         cwd=directory,
+        env=benchmark_env(),
         check=True,
     )
     times = {}
@@ -235,6 +251,7 @@ def run_duration(args, duration, output):
         times.update(python_times(directory, args))
         report = {
             "platform": platform.platform(),
+            "allocator_env": ALLOCATOR,
             "python": platform.python_version(),
             "versions": versions,
             "engines": [engines[0], *PYTHON, *engines[1:]],
