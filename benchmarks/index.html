@@ -283,8 +283,9 @@ function recording(){
   };
   const hrs=Math.floor(file.seconds/3600), mins=Math.floor(file.seconds%3600/60), secs=file.seconds%60;
   const length=[hrs?hrs+tr(" h"," 小时"):"",mins+tr(" min"," 分钟"),secs?secs+tr(" s"," 秒"):""].filter(Boolean).join(" ");
-  $("meta").textContent=[file.file.split(".").pop().toUpperCase(),length,file.channels+tr(" channels"," 通道"),file.rates.join(" / ")+" Hz",tr("Warm cache","热缓存")].join("  ·  ");
-  $("run").replaceChildren(...[tr("First run","首次测试"),tr("Repeat","独立复测")].map((label,i)=>button(label,()=>{batch=i;recording()},batch===i)));
+  $("meta").textContent=[tr("1 file","1 个文件"),file.file.split(".").pop().toUpperCase(),length,file.channels+tr(" channels"," 通道"),file.rates.join(" / ")+" Hz",tr("Warm cache","热缓存")].join("  ·  ");
+  $("run").hidden=file.runs.length===1;
+  $("run").replaceChildren(...file.runs.map((_,i)=>button(tr("Run ","第 ")+(i+1)+tr(""," 轮"),()=>{batch=i;recording()},batch===i)));
   $("realVs").textContent=tr("Baseline","对照基准");
   $("compare").replaceChildren(...Object.keys(times.full).map(n=>new Option(displayName(n),n,false,n===comparison)));
   $("compare").onchange=e=>{comparison=e.target.value;recording()};
@@ -322,8 +323,8 @@ function recording(){
   $("hint").textContent=tr("Select a column to sort. Blue marks the shortest time in each column. Ratios divide baseline time by reader time.","点击列标题排序。蓝色标出各列最短耗时，倍数为基准耗时除以该项耗时。");
   $("more").textContent=tr("Method & environment","测试方法与环境");
   $("method").textContent=tr(
-    "One warm-up, then "+run.repeats+" timed runs. Medians include open and close. Random access shows P95 for "+run.windows+" single-channel requests of 64 digital samples on an open reader. One original file per dataset. The two runs are shown separately.",
-    "预热一次后测量 "+run.repeats+" 次，取中位数，含打开和关闭。随机读取在已打开的文件上请求 "+run.windows+" 次单通道连续 64 个数字样本，报告 P95。每个数据集测量一份原始文件，两次独立测试分别展示。");
+    "One warm-up, then "+run.repeats+" timed runs. Medians include open and close. Random access shows P95 for "+run.windows+" single-channel requests of 64 digital samples on an open reader. Full read covers the entire original recording.",
+    "预热一次后测量 "+run.repeats+" 次，取中位数，含打开和关闭。随机读取在已打开的文件上请求 "+run.windows+" 次单通道连续 64 个数字样本，报告 P95。全量读取覆盖原始文件的完整记录时长。");
   $("versions").textContent=[run.platform,...Object.entries(run.versions).map(([k,v])=>k+" "+v)].join(" · ");
 }
 function publicCsv(){
@@ -377,7 +378,7 @@ function render() {
   $("title").textContent=tr("I/O benchmarks","读写性能对比");
   datasets();
   if(dataset!=="synthetic")return recording();
-  $("meta").textContent=tr("Synthetic data  ·  ","合成数据  ·  ")+data.channels+tr(" channels"," 通道")+"  ·  "+data.rate+" Hz  ·  "+data.repeats+tr(" timed runs"," 次测量")+tr("  ·  Warm cache","  ·  热缓存");
+  $("meta").textContent=tr("","每种格式 ")+data.seconds.length+tr(" files per format  ·  "," 个文件  ·  ")+data.channels+tr(" channels"," 通道")+"  ·  "+data.rate+" Hz  ·  "+data.repeats+tr(" timed runs"," 次测量")+tr("  ·  Warm cache","  ·  热缓存");
   choices("mode",{all:tr("Libraries","跨库对比"),"C++":tr("C++ options","C++ 参数"),Python:tr("Python options","Python 参数")});
   choices("format",{bdf:"BDF",edf:"EDF"});
   choices("op",{full:tr("Read","读取"),write:tr("Write","写入")});
@@ -389,7 +390,7 @@ function render() {
   $("chartTitle").textContent=state.format.toUpperCase()+"  ·  "+(read?tr("Full read","全量读取"):tr("Write + close","写入并关闭"));
   $("unit").textContent=ms?tr("Median time (ms)  ·  Lower is faster","中位耗时 (ms)  ·  越低越快"):tr("Speedup (×)  ·  Higher is faster","加速比 (×)  ·  越高越快");
   $("plot").ariaLabel=$("chartTitle").textContent+" · "+$("unit").textContent;
-  $("time").textContent=tr("Duration","记录时长");
+  $("time").textContent=tr("File duration","文件记录时长");
   $("range").textContent=zoom?tr("Full range","全部时长"):tr("Zoom to 2 min","放大前 2 分钟");
   $("range").setAttribute("aria-pressed",zoom);
   $("positions").replaceChildren(...data.seconds.slice(0,last()+1).map((s,i)=>button(duration(s),()=>{stop();select(i)},index===i)));
@@ -400,7 +401,7 @@ function render() {
   $("focus").textContent=all?tr("fastbdf + baseline","只看 fastbdf 和基准"):tr("Best + baseline","只看最快和基准");
   $("note").textContent=tr("Select a row to hide or show its curve. Speedup is the baseline time divided by the row time.","点击行可隐藏或显示曲线。加速比为基准耗时除以该行耗时。");
   $("more").textContent=tr("Method & environment","测试方法与环境");
-  $("method").textContent=tr("Each point is a median after one warm-up. Every library reads the same generated file at each duration. Reads include opening, decoding and closing. Writes include setup, encoding and close without a forced flush. Options use a fresh output unless preallocated. Mapped reads include mapping setup. Write inputs are finite and prepared before timing. CSV includes all series at all durations in this view.","每个点取预热一次后的中位数。同一格式和时长下，各库读取同一份合成文件。读取包括打开、解码和关闭。写入包括配置、编码和关闭，不强制刷盘。除预分配外，读取均新建输出，内存映射包含映射开销。写入数据均为有限值，布局在计时前准备好。CSV 包括当前对比的全部曲线和时长。");
+  $("method").textContent=tr("Each point represents a separate file. All readers process the entire file at each duration. Times are medians after one warm-up. Reads include opening, decoding and closing. Writes include setup, encoding and close without a forced flush. Options use a fresh output unless preallocated. Mapped reads include mapping setup. Write inputs are finite and prepared before timing. CSV includes all series at all durations in this view.","每个时长对应一份独立的合成文件，各库全量读取同一份文件。每项预热一次后测量，取中位数。读取包括打开、解码和关闭。写入包括配置、编码和关闭，不强制刷盘。除预分配外，读取均新建输出，内存映射包含映射开销。写入数据均为有限值，布局在计时前准备好。CSV 包括当前对比的全部曲线和时长。");
   $("versions").textContent=[data.platform,...Object.entries(data.versions).map(([k,v])=>k+" "+v)].join(" · ");
   const ranking=rows.slice().sort((a,b)=>a.ms.at(-1)-b.ms.at(-1));
   $("rank").replaceChildren(...ranking.map(row=>{
