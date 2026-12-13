@@ -644,6 +644,44 @@ def check_write_signals(path, file_format):
             np.testing.assert_array_equal(actual, expected)
 
 
+def check_non_finite_policy(path, file_format):
+    # Five samples exercise a SIMD block and a scalar tail. The reversed,
+    # oversized range also exercises the fallback calibration path.
+    for physical_range in [(-100, 100), (1e308, -1e308)]:
+        signal = fastbdf.Signal(
+            "x", 5, physical_range=physical_range, digital_range=(-100, 100)
+        )
+        info = fastbdf.RecordingInfo([signal], format=file_format)
+        data = np.array([np.nan, np.inf, 0, -np.inf, np.nan])
+        with fastbdf.Writer(path, info) as writer:
+            rejects(writer.write_samples, data)
+            rejects(writer.write_record, data)
+            rejects(writer.write_signals, [data])
+            assert writer.records_written == 0
+            writer.write_record(np.zeros_like(data))
+        with fastbdf.Writer(
+            path, info, non_finite=fastbdf.NonFinitePolicy.reject
+        ) as writer:
+            rejects(writer.write_record, data)
+            writer.write_record(np.zeros_like(data))
+        original = path.read_bytes()
+        rejects(fastbdf.Writer, path, info, non_finite="clamp")
+        rejects(fastbdf.Writer, path, info, non_finite=fastbdf.AnnotationPosition.end)
+        assert path.read_bytes() == original
+        with fastbdf.Writer(
+            path, info, non_finite=fastbdf.NonFinitePolicy.clamp
+        ) as writer:
+            rejects(writer.write_record, data[:-1])
+            writer.write_samples(data.astype(np.float32))
+            writer.write_record(data)
+            writer.write_signals([data])
+        with fastbdf.Reader(path) as reader:
+            expected = np.array([-100, 100, 0, -100, -100])
+            if physical_range[0] > physical_range[1]:
+                expected = -expected
+            np.testing.assert_array_equal(reader.read_digital(0), np.tile(expected, 3))
+
+
 def check_long_annotation(path, file_format):
     # The timekeeping TAL and event framing use five bytes each.
     info = fastbdf.RecordingInfo(
@@ -868,6 +906,7 @@ def main():
             fastbdf.Format.bdf_plus,
         ):
             check_write_signals(Path(directory) / "signals", fmt)
+            check_non_finite_policy(Path(directory) / "finite-samples", fmt)
         for suffix, file_format in (
             ("edf", fastbdf.Format.edf_plus),
             ("bdf", fastbdf.Format.bdf_plus),

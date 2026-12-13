@@ -128,6 +128,24 @@ TEST_F(WriterTest, RejectsNonFiniteBatchBeforeWritingAnyOfItsRecords)
     check_nonfinite_batch<double>(path, info);
 }
 
+TEST_F(WriterTest, ClampsNonFiniteSamplesToPhysicalEndpoints)
+{
+    info.format = Format::edf;
+    info.signals[0].physical_range = {-100, 100};
+    info.signals[1].physical_range = {100, -100};
+    using Limits = std::numeric_limits<double>;
+    const std::array values{Limits::quiet_NaN(), -Limits::infinity(), Limits::infinity()};
+    auto writer = Writer::create(path, info, {.non_finite = NonFinitePolicy::clamp});
+    writer.write_samples(values);
+    writer.write_samples(values);
+    writer.finish();
+
+    const auto bytes = contents(path);
+    const std::array expected{-100, -100, 100, 100, 100, -100};
+    for (std::size_t i = 0; i < expected.size(); ++i)
+        EXPECT_EQ(sample(bytes, 768 + 2 * i), expected[i]);
+}
+
 TEST_F(WriterTest, PacksEdfDigitalBlocksAndTailInChannelRange)
 {
     info.format = Format::edf;

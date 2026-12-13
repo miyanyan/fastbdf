@@ -207,7 +207,7 @@ inline void validate_finite_samples(std::span<const T> samples)
 }
 
 template<std::size_t Width, DigitalSample T>
-inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, char* dest)
+inline void encode_samples(std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
     if constexpr (Width == edf_spec.sample_bytes) {
         const auto n = pack_edf_blocks(samples, dest, *signal.digital_range);
@@ -225,7 +225,7 @@ inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, 
 }
 
 template<std::size_t Width, PhysicalSample T>
-inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, char* dest)
+inline void encode_samples(std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
     const auto digital = *signal.digital_range;
     const auto physical = signal.physical_range;
@@ -254,13 +254,15 @@ inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, 
         std::trunc(physical.max / bitvalue - offset) == digital.max) {
         const auto n = encode_linear_blocks<Width>(samples, dest, low.physical, high.physical, bitvalue, offset);
         pack_samples<Width>(samples.subspan(n), dest + n * Width, [&](double x) {
-            return static_cast<std::int32_t>(std::clamp(x, low.physical, high.physical) / bitvalue - offset);
+            // Match the SIMD clamp for unordered input as well.
+            const double clipped = x > low.physical ? (std::min)(x, high.physical) : low.physical;
+            return static_cast<std::int32_t>(clipped / bitvalue - offset);
         });
         return;
     }
 
     pack_samples<Width>(samples, dest, [&](double x) {
-        if (x <= low.physical) return low.code;
+        if (!(x > low.physical)) return low.code; // Includes NaN under NonFinitePolicy::clamp.
         if (x >= high.physical) return high.code;
 
         if (normal_gain) {
@@ -277,12 +279,12 @@ inline void encode_finite(std::span<const T> samples, const SignalSpec& signal, 
 }
 
 template<class T>
-inline void encode_finite_channel(std::size_t width, std::span<const T> samples, const SignalSpec& signal, char* dest)
+inline void encode_channel(std::size_t width, std::span<const T> samples, const SignalSpec& signal, char* dest)
 {
     if (width == bdf_spec.sample_bytes)
-        encode_finite<bdf_spec.sample_bytes>(samples, signal, dest);
+        encode_samples<bdf_spec.sample_bytes>(samples, signal, dest);
     else
-        encode_finite<edf_spec.sample_bytes>(samples, signal, dest);
+        encode_samples<edf_spec.sample_bytes>(samples, signal, dest);
 }
 
 } // namespace fastbdf::detail

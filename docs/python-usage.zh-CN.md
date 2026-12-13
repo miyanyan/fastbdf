@@ -63,6 +63,10 @@ with fastbdf.Reader("physical.edf") as reader:
 
 `Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `finish()` 写回记录数和事件。若代码块抛出异常，文件会关闭，可能只包含部分数据。`write_record` 接受按通道依次拼接的一维数组；各通道每条记录的样本数相同时，也可传入形状为 `(通道数, 每通道样本数)` 的二维数组。输入须按 C 顺序连续且对齐。`int16`、`int32` 表示数字码，`float32`、`float64` 表示文件单位下的物理值。逐通道写入可按文件顺序调用 `write_samples(samples)`，每次提交该通道在当前记录中的全部样本。
 
+默认策略 `fastbdf.NonFinitePolicy.reject` 会在编码前检查浮点样本。遇到 NaN 或无穷值时，Writer 抛出异常，本次调用的样本均不会写入。
+
+若采集时需要继续写入，可用 `fastbdf.Writer(path, info, non_finite=fastbdf.NonFinitePolicy.clamp)`。该策略跳过预扫描，将 NaN 和负无穷映射到物理量程下限，正无穷映射到上限。读回时无法区分替换值与真实的饱和样本。若设备用 NaN 表示缺失，请另行记录缺失区间。
+
 `read_physical("EEG", dtype=np.float32)` 和 `read_physical_window(..., dtype=np.float32)` 在双精度标定后直接输出单精度样本。EDF 和 BDF 都支持，默认精度为 `float64`。
 
 `read_digital_into` 接受可写、对齐且连续的 `int32` 数组。`read_physical_into` 和 `read_physical_window_into` 按目标数组的 `float32` 或 `float64` 类型输出。等长通道可以用 `read_physical_window_into` 填充「通道 × 样本」矩阵。名称须唯一，重名时按索引读取。
