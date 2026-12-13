@@ -1,4 +1,4 @@
-"""Exchange fastbdf's mixed-rate probe fixtures with edfio and pyEDFlib."""
+"""Check generated recordings and BioSemi excerpts against other readers."""
 
 import subprocess
 import sys
@@ -193,7 +193,50 @@ def write_fastbdf(path, kind, headers, codes, events):
     assert writer.finished
 
 
+def check_biosemi_excerpts():
+    directory = Path(__file__).resolve().parents[1] / "assets" / "biosemi"
+    labels = ["A1", "B32", "Status"]
+    for name in ("pulses", "sustained"):
+        path = directory / f"{name}.bdf"
+        with pyedflib.EdfReader(str(path)) as reference:
+            assert reference.getSignalLabels() == labels
+            expected = np.stack(
+                [reference.readSignal(i, digital=True) for i in range(3)]
+            )
+        with fastbdf.Reader(path) as reader:
+            assert reader.header.record_count == 2
+            window = reader.read_digital_window(labels, start_s=0.75, stop_s=1.25)
+        np.testing.assert_array_equal(window, expected[:, 768:1280])
+
+        triggers = window[2] & 0xFFFF
+        if name == "pulses":
+            starts = np.flatnonzero(np.diff(triggers, prepend=0) > 0) + 768
+            expected_starts = [
+                859,
+                865,
+                871,
+                874,
+                882,
+                885,
+                896,
+                899,
+                904,
+                914,
+                917,
+                927,
+                1057,
+                1059,
+            ]
+            np.testing.assert_array_equal(starts, expected_starts)
+            assert np.all(triggers[triggers != 0] == 64)
+        else:
+            np.testing.assert_array_equal(
+                triggers, np.where(np.arange(768, 1280) >= 937, 54, 0)
+            )
+
+
 def main():
+    check_biosemi_excerpts()
     with tempfile.TemporaryDirectory(prefix="fastbdf-interop-") as tmp:
         root = Path(tmp)
         subprocess.run([sys.argv[1], "generate", tmp], check=True)

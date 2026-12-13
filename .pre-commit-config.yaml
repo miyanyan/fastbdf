@@ -1,3 +1,6 @@
+# A text hook adding even one byte leaves a partial data record.
+exclude: '^assets/.*\.(edf|bdf)$'
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
