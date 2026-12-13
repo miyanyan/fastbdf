@@ -822,8 +822,9 @@ def check_record_count_policy(path):
         samples = reader.read_digital(0)
         per_record = reader.signals[0].samples_per_record
 
-    with np.testing.assert_raises_regex(ValueError, "record_count_policy"):
-        fastbdf.Reader(path, record_count_policy="loose")
+    for invalid in ("strict", "infer", fastbdf.AnnotationMode.lazy):
+        with np.testing.assert_raises(TypeError):
+            fastbdf.Reader(path, record_count_policy=invalid)
 
     original = path.read_bytes()
     record_bytes = (len(original) - int(original[184:192])) // count
@@ -836,13 +837,21 @@ def check_record_count_policy(path):
             if trimmed or declared not in (-1, actual):
                 with np.testing.assert_raises(RuntimeError):
                     fastbdf.Reader(copy)
+                with np.testing.assert_raises(RuntimeError):
+                    fastbdf.Reader(
+                        copy, record_count_policy=fastbdf.RecordCountPolicy.strict
+                    )
             else:
-                with fastbdf.Reader(copy, record_count_policy="strict") as reader:
+                with fastbdf.Reader(
+                    copy, record_count_policy=fastbdf.RecordCountPolicy.strict
+                ) as reader:
                     assert reader.header.record_count == actual
                     assert reader.header.declared_record_count == declared
             for mapped in (False, True):
                 with fastbdf.Reader(
-                    copy, record_count_policy="infer", mapped=mapped
+                    copy,
+                    record_count_policy=fastbdf.RecordCountPolicy.infer,
+                    mapped=mapped,
                 ) as reader:
                     inferred = reader.header
                     np.testing.assert_array_equal(

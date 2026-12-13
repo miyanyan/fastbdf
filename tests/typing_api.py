@@ -10,7 +10,9 @@ from typing_extensions import assert_type
 
 
 def check_reader(path: Path) -> None:
-    with fastbdf.Reader(path, record_count_policy="infer") as reader:
+    with fastbdf.Reader(
+        path, record_count_policy=fastbdf.RecordCountPolicy.infer
+    ) as reader:
         assert_type(reader.header.start, datetime)
         assert_type(reader.header.ignored_tail_bytes, int)
         assert_type(reader.events[0].duration_s, float | None)
@@ -74,6 +76,7 @@ def check_writer(path: Path) -> None:
 def check_rejections(reader: fastbdf.Reader, writer: fastbdf.Writer) -> None:
     # Strict mode reports unused ignores if the stubs start accepting these calls.
     fastbdf.Signal("EEG", 4, sample_rate_hz=4)  # type: ignore[call-overload]
+    fastbdf.Reader("input.edf", record_count_policy="infer")  # type: ignore[arg-type]
     fastbdf.Reader("input.edf", record_count_policy="guess")  # type: ignore[arg-type]
     reader.header.patient = "X"  # type: ignore[misc]
     reader.read_physical(0, dtype=np.int32)  # type: ignore[arg-type]

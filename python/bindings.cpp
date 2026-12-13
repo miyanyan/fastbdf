@@ -131,14 +131,11 @@ class PythonReader
     mutable nb::object int32_dtype_;
 
 public:
-    PythonReader(const std::filesystem::path& path, AnnotationMode mode, bool mapped, const std::string& count_policy)
+    PythonReader(const std::filesystem::path& path, AnnotationMode mode, bool mapped, RecordCountPolicy count_policy)
     {
-        if (count_policy != "strict" && count_policy != "infer")
-            throw nb::value_error("record_count_policy must be 'strict' or 'infer'");
         nb::gil_scoped_release release;
         reader_ =
-            std::make_shared<Reader>(path, mode, mapped ? FileAccess::mapped : FileAccess::positional,
-                                     count_policy == "infer" ? RecordCountPolicy::infer : RecordCountPolicy::strict);
+            std::make_shared<Reader>(path, mode, mapped ? FileAccess::mapped : FileAccess::positional, count_policy);
     }
 
     std::shared_ptr<const Reader> get() const
@@ -391,6 +388,10 @@ NB_MODULE(fastbdf, m)
         .value("all", AnnotationMode::all)
         .value("until_recording_ends", AnnotationMode::until_recording_ends);
 
+    nb::enum_<RecordCountPolicy>(m, "RecordCountPolicy")
+        .value("strict", RecordCountPolicy::strict)
+        .value("infer", RecordCountPolicy::infer);
+
     nb::class_<SignalSpec>(m, "Signal")
         .def(nb::new_([](std::string label, std::optional<std::uint32_t> samples_per_record,
                          std::optional<double> sample_rate_hz, std::string unit,
@@ -474,13 +475,13 @@ NB_MODULE(fastbdf, m)
         .def_prop_ro("signals", [](const RecordingHeader& h) { return h.signals; });
 
     nb::class_<PythonReader> cls(m, "Reader");
-    cls.def(nb::init<const std::filesystem::path&, AnnotationMode, bool, const std::string&>(), "path"_a,
+    cls.def(nb::init<const std::filesystem::path&, AnnotationMode, bool, RecordCountPolicy>(), "path"_a,
             "annotation_mode"_a = AnnotationMode::all, nb::kw_only(), "mapped"_a = false,
-            "record_count_policy"_a = "strict",
+            "record_count_policy"_a = RecordCountPolicy::strict,
             "mapped=False (default) reads by file offset. Set mapped=True to create a read-only memory mapping "
-            "at open. Keep the file unchanged until close(). Set record_count_policy='infer' to read all "
-            "complete records by file length. The header snapshot reports declared_record_count, record_count "
-            "and ignored_tail_bytes.")
+            "at open. Keep the file unchanged until close(). Set record_count_policy=RecordCountPolicy.infer "
+            "to read all complete records by file length. The header snapshot reports declared_record_count, "
+            "record_count and ignored_tail_bytes.")
         .def("close", &PythonReader::close)
         .def(
             "__enter__",
