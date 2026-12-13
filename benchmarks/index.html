@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fastbdf · I/O benchmarks</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg:#f5f7fb; --paper:#fff; --text:#16253b; --muted:#566780; --line:#dfe5ef;
+  --tint:#eef2ff; --brand:#354fe3; --mint:#00836c; --accent:#e1e8ff;
+  --colors:#354fe3,#00836c,#b15b09,#b84286,#16819f,#8150c4,#62748c;
+}
+:root.dark {
+  color-scheme: dark;
+  --bg:#0c121e; --paper:#131d2c; --text:#ebf1fc; --muted:#a0b0c8; --line:#2a394e;
+  --tint:#1e2c48; --brand:#91a7ff; --mint:#39dbbe; --accent:#30416a;
+  --colors:#91a7ff,#39dbbe,#ffbe6c,#f38ac3,#6fd2f1,#c3a4ff,#acbad1;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1260px;margin:auto;padding:0 32px 30px}
+header,nav,.group,.row,.controls,.tools,.sweep,.intro,footer,.brand{display:flex;align-items:center;gap:10px}
+header,.row,.intro,footer{justify-content:space-between}
+header{height:80px;border-bottom:1px solid var(--line)}
+.brand{color:inherit;text-decoration:none;font-size:23px;font-weight:750;letter-spacing:-1px}
+.brand svg{width:32px;height:32px}
+button,select{font:inherit;font-size:14px;font-weight:550;cursor:pointer;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+button:hover,select:hover{color:var(--brand);border-color:var(--brand)}
+button:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
+#theme,#play{font-size:19px;line-height:21px;min-width:40px;padding:8px}
+#download{background:var(--text);color:var(--paper);border-color:var(--text)}
+.intro{margin:28px 0 24px;flex-wrap:wrap}
+h1,h2,p{margin:0}
+h1{font-size:clamp(26px,3.2vw,38px);font-weight:720;letter-spacing:-.045em}
+h2{font-size:21px;letter-spacing:-.03em}
+.sub,footer,summary{color:var(--muted);font-size:13px}
+.sub{margin-top:4px}
+.group{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
+.group button{border:0;background:transparent;color:var(--muted);padding:7px 13px;white-space:nowrap}
+.group button:hover{color:var(--brand)}
+.group button[aria-pressed=true]{background:var(--paper);color:var(--brand);box-shadow:0 1px 4px #23325621}
+.sheet{border-radius:18px;border:1px solid var(--line);background:var(--paper);box-shadow:0 7px 30px #25427806}
+.controls{padding:18px 24px;flex-wrap:wrap;gap:14px;border-bottom:1px solid var(--line)}
+label{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:10px}
+select{color:var(--text);max-width:220px}
+.controls label{margin-left:auto}
+.panels{display:grid;grid-template-columns:minmax(0,1fr) 345px}
+section,aside{padding:24px;min-width:0}
+.graph{position:relative}
+#tip{position:absolute;z-index:1;top:3px;pointer-events:none;min-width:185px;padding:10px 13px;background:var(--paper);box-shadow:0 5px 20px #152e5926;border:1px solid var(--line);border-radius:10px;font-size:13px}
+#tip div{display:flex;justify-content:space-between;gap:14px;margin-top:4px}
+#tip span{font-weight:600}
+aside{border-left:1px solid var(--line);display:flex;flex-direction:column}
+#duration{color:var(--brand);font-size:22px;font-weight:700}
+#plot{display:block;width:100%;height:clamp(275px,37vh,360px);touch-action:pan-y;user-select:none;cursor:crosshair;overflow:visible;margin:14px 0 0}
+#plot text{font-size:12px;fill:var(--muted)}
+#plot g{transition:opacity .12s}
+.sweep{padding-top:18px;border-top:1px solid var(--line)}
+.sweep .sub{margin:0}
+#positions{flex:1;display:flex;justify-content:space-between;gap:3px}
+#positions button{padding:6px 10px;border:0;background:none;color:var(--muted)}
+#positions button[aria-pressed=true]{color:var(--brand);background:var(--tint)}
+#positions button:hover{color:var(--brand)}
+#range{font-size:13px;padding:7px 10px}
+#range[aria-pressed=true]{color:var(--brand);background:var(--tint)}
+#rank{margin:17px -8px}
+.item,.head{display:grid;align-items:center;grid-template-columns:1fr 66px 63px;gap:5px;text-align:right}
+.head{font-size:12px;color:var(--muted);padding:0 8px 8px;margin-top:24px;border-bottom:1px solid var(--line)}
+.head span:first-child{text-align:left}
+.item{width:100%;font-weight:500;border:0;padding:12px 8px;position:relative;background:none}
+.item:hover{background:var(--bg);color:var(--text)}
+.item>span:first-child{display:flex;align-items:center;gap:8px;white-space:nowrap;text-align:left}
+.item[aria-pressed=false]{opacity:.45}
+.item[aria-pressed=false] i{background:none}
+.item i{display:grid;place-items:center;color:var(--paper);background:var(--series);border:1.5px solid var(--series);width:15px;height:15px;border-radius:4px;font-style:normal;font-size:11px;line-height:1}
+.item b{font-weight:650}
+.item .gain{color:var(--mint)}
+.item strong{position:absolute;bottom:3px;left:31px;height:2px;border-radius:2px;background:var(--series);transition:width .18s}
+.item[aria-pressed=false] strong{display:none}
+.tools{margin-top:auto;flex-wrap:wrap;gap:8px}
+.tools button{font-size:13px;padding:6px 10px;color:var(--brand)}
+#note{margin-top:14px;line-height:1.65}
+footer{margin-top:18px;align-items:flex-start;gap:15px;flex-wrap:wrap}
+summary{cursor:pointer;color:var(--brand);font-weight:600}
+details{max-width:800px}
+details p{margin-top:9px}
+@media(max-width:1020px){
+  main{padding:0 16px 24px}.panels{grid-template-columns:minmax(0,1fr) 315px}section,aside,.controls{padding:16px}
+  .group button{font-size:13px;padding:7px 10px}.controls{gap:9px}.controls label{margin-left:0}
+  #positions button{padding:7px 5px;font-size:13px}
+}
+@media(max-width:820px){
+  .panels{display:block}aside{border:0;border-top:1px solid var(--line)}
+  #plot{height:280px}.intro{margin:16px 0}header{height:64px}.head{margin-top:13px}
+  #rank{margin:8px -8px 16px}.item,.head{grid-template-columns:1fr 23% 22%}
+}
+@media(max-width:530px){
+  main{padding:0 10px 20px}.brand{font-size:19px;gap:6px}.brand svg{width:24px;height:24px}
+  nav{gap:5px}nav button{padding:6px 9px;font-size:12px}#theme{padding:5px;font-size:16px;min-width:32px}
+  .intro{gap:14px}#mode{width:100%}#mode button{flex:1}.controls,section,aside{padding:13px}
+  .controls{display:grid;grid-template-columns:1fr 1fr}.controls label{display:block}.controls label span{display:none}
+  select{width:100%;padding:9px 3px;font-size:12px}#tip{font-size:11px;padding:6px 8px;min-width:148px}#tip div{gap:8px;margin-top:2px}
+  .group button{flex:1;padding:7px 5px}.sub{font-size:12px}#plot{height:238px}
+  .sweep{gap:5px;padding-top:10px}.sweep .sub{display:none}#play{min-width:32px;font-size:14px;padding:5px}
+  #positions button{font-size:12px;padding:5px 4px}h2{font-size:17px}#range{font-size:12px}
+  .sheet{border-radius:12px}.item{padding-block:9px}.item strong{bottom:1px}
+}
+@media(min-width:821px) and (max-height:900px){
+  header{height:60px}.intro{margin:14px 0}h1{font-size:30px}
+  .controls{padding-block:11px}section,aside{padding-block:15px}
+  .head{margin-top:14px}#rank{margin:8px -8px 12px}.item{padding-block:9px}
+  #note{margin-top:9px}.sweep{padding-top:12px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="brand" href="https://github.com/miyanyan/fastbdf"><svg xmlns="http://www.w3.org/2000/svg"  viewBox="0 0 96 96" aria-hidden="true">
+  <path fill="#405fff" d="M14 37 17 23Q21 3 42 3H94L91 17C80 30 70 32 55 23S30 19 14 37Z"/>
+  <path fill="#00c9a0" d="M12 46C29 26 38 22 53 31S78 38 89 26L85 43C74 55 64 57 49 48S24 43 8 63Z"/>
+  <path fill="#405fff" d="M6 72C22 52 32 48 47 57Q58 64 71 62Q68 74 53 74H31L27 93H2Z"/>
+</svg>fastbdf</a>
+    <nav><button id="lang"></button><button id="theme"></button><button id="download"></button></nav>
+  </header>
+  <div class="intro">
+    <div><h1 id="title"></h1><p class="sub" id="meta"></p></div>
+    <div class="group" id="mode"></div>
+  </div>
+  <div class="sheet">
+    <div class="controls">
+      <div class="group" id="format"></div>
+      <div class="group" id="op"></div>
+      <div class="group" id="metric"></div>
+      <label><span id="vs"></span><select id="base"></select></label>
+    </div>
+    <div class="panels">
+      <section>
+        <div class="row">
+          <div><h2 id="chartTitle"></h2><p class="sub" id="unit"></p></div>
+          <button id="range"></button>
+        </div>
+        <div class="graph">
+          <svg id="plot" role="img"></svg>
+          <div id="tip" hidden></div>
+        </div>
+        <div class="sweep">
+          <button id="play"></button><span class="sub" id="time"></span>
+          <div id="positions"></div>
+        </div>
+      </section>
+      <aside>
+        <div class="row"><h2 id="duration"></h2><span class="sub" id="reference"></span></div>
+        <div class="head"><span id="series"></span><span>ms</span><span id="factor"></span></div>
+        <div id="rank"></div>
+        <div class="tools"><button id="all"></button><button id="focus"></button></div>
+        <p class="sub" id="note"></p>
+      </aside>
+    </div>
+  </div>
+  <footer>
+    <details><summary id="more"></summary><p id="method"></p><p id="versions"></p></details>
+    <span>Google Benchmark + pyperf</span>
+  </footer>
+</main>
+<script id="data" type="application/json">{"channels":64,"rate":512,"repeats":7,"versions":{"fastbdf":"0.0.1","numpy":"2.5.5","edfio":"0.4.18","pyEDFlib":"0.1.42","mne":"1.13.2","pyperf":"2.11.0","EDFlib":"127","Google Benchmark":"v1.9.5","BioSig":"3.0.2"},"platform":"Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39","seconds":[15,30,60,120,300,600],"edf":{"full":{"fastbdf C++":[0.118305,0.235776,0.459405,1.434664,6.714217,13.233444],"fastbdf Python":[0.156553,0.297407,0.874195,1.411754,6.969674,13.54163],"edfio":[3.065065,4.416332,8.208353,15.206535,40.170728,80.153559],"pyEDFlib":[11.52054,21.759374,42.147789,84.28317,208.305319,414.797007],"MNE":[2.228359,2.936773,3.967234,6.940398,21.260985,42.231539],"EDFlib":[2.231382,4.591564,9.443813,18.329568,48.546489,96.210687],"BioSig":[0.932215,1.803644,4.225974,6.585573,20.075962,51.921137]},"full_mapped":{"fastbdf C++":[0.134126,0.260606,0.587395,1.509492,7.017551,13.68346],"fastbdf Python":[0.18642,0.315411,0.765039,1.604433,6.523242,12.4532]},"full_float32":{"fastbdf C++":[0.14394,0.27245,0.574244,1.197855,4.393813,8.843552],"fastbdf Python":[0.181805,0.334282,0.669746,1.271648,4.949728,8.874065]},"full_reuse":{"fastbdf C++":[0.118816,0.217656,0.520332,1.448658,4.229167,8.062866],"fastbdf Python":[0.166774,0.303469,0.830261,1.498427,4.509347,7.832246]},"write":{"fastbdf C++":[0.610088,1.266605,2.518898,4.977021,12.983932,25.281932],"fastbdf Python":[0.586803,1.076741,2.26242,4.814283,12.444365,25.171147],"edfio":[1.256752,2.061832,3.198204,5.981959,15.173159,41.080864],"pyEDFlib":[5.474973,9.613154,16.755319,31.258189,74.02217,143.892278],"MNE":[7.114068,6.836771,11.307737,19.765926,39.698433,88.449604],"EDFlib":[1.145011,2.557158,4.926029,9.391496,23.452083,45.118523],"BioSig":[1.095422,2.120616,4.417213,7.724805,19.197703,51.787313]},"write_clamp":{"fastbdf C++":[0.558096,1.116478,2.234964,4.688654,11.504927,23.977961],"fastbdf Python":[0.547223,1.006321,2.122901,4.085982,11.226409,22.482909]},"write_record":{"fastbdf C++":[0.574819,1.115588,2.208409,4.426878,11.635793,22.670503],"fastbdf Python":[0.591178,1.145615,2.37787,4.842501,10.801263,21.459732]},"write_record_clamp":{"fastbdf C++":[0.515647,0.920319,1.872856,3.612784,9.022382,19.258519],"fastbdf Python":[0.531616,1.055961,1.989719,3.785228,9.161048,17.865165]}},"bdf":{"full":{"fastbdf C++":[0.201911,0.506604,0.944707,1.92067,8.19601,16.499947],"fastbdf Python":[0.236319,0.501903,1.155459,2.045059,7.957498,16.200249],"edfio":[6.91851,13.273899,24.616376,51.716772,133.91767,314.271266],"pyEDFlib":[16.684004,30.072455,56.658053,116.423563,297.814883,624.649674],"MNE":[4.766384,6.230004,7.536989,12.510674,30.109645,58.904501],"EDFlib":[3.024084,5.984672,12.468253,23.279942,61.758181,118.766713],"BioSig":[0.873724,1.63675,3.221361,6.290592,18.806055,56.838206]},"full_mapped":{"fastbdf C++":[0.213747,0.44387,0.989401,2.07704,8.884561,16.594096],"fastbdf Python":[0.368825,0.492065,1.115985,2.150108,8.227396,15.652494]},"full_float32":{"fastbdf C++":[0.220947,0.454974,0.945223,1.974977,6.372422,12.650864],"fastbdf Python":[0.309809,0.529659,1.124736,2.076678,6.542377,13.669406]},"full_reuse":{"fastbdf C++":[0.183095,0.379275,0.890384,2.127907,5.58922,10.089572],"fastbdf Python":[0.25263,0.660009,1.103846,2.186376,5.713814,10.4889]},"write":{"fastbdf C++":[0.751084,1.62893,2.983804,6.172364,15.29608,30.063569],"fastbdf Python":[0.751111,1.320336,2.602933,5.754085,14.458343,29.740716],"edfio":[3.315997,5.652801,9.832069,20.862413,46.400332,86.100333],"pyEDFlib":[6.048867,10.693872,18.15772,34.164242,84.572318,171.693696],"MNE":[8.606069,11.092981,17.157457,31.801638,81.48274,161.927255],"EDFlib":[1.655931,3.117336,6.329679,12.400903,30.621141,62.219683],"BioSig":[1.326855,2.53995,4.938918,9.316596,22.689003,66.351882]},"write_clamp":{"fastbdf C++":[0.742012,1.427366,2.757194,5.551459,13.692083,27.682744],"fastbdf Python":[0.756198,1.309641,2.791964,5.389631,13.163477,25.695837]},"write_record":{"fastbdf C++":[0.691571,1.302586,2.651899,4.98572,12.379708,25.540004],"fastbdf Python":[0.77941,1.316751,2.753985,5.277079,12.905275,24.738578]},"write_record_clamp":{"fastbdf C++":[0.625158,1.145971,2.245334,4.342814,10.403331,21.411978],"fastbdf Python":[0.711869,1.183212,2.361048,4.702449,11.058185,21.836739]}}}</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("data").textContent);
+const language = new URLSearchParams(location.search).get("lang") || navigator.language;
+let zh = language.startsWith("zh");
+const tr = (en, cn) => zh ? cn : en;
+const state = {format:"bdf", op:"full", metric:"ms", mode:"all"};
+const defaults = {full:"float64", write:"Signals · reject"};
+const engines = ["fastbdf C++", "fastbdf Python", "MNE", "BioSig", "edfio", "EDFlib", "pyEDFlib"];
+let base = "EDFlib", index = data.seconds.length-1, zoom = false, timer = null;
+let rows = [], hidden = new Set(), xs = [];
+const duration = (s, long=false) => s<60 ? s+tr(long?" sec":"s"," 秒") : (s/60)+tr(long?" min":"m",long?" 分钟":" 分");
+const last = () => zoom ? data.seconds.findLastIndex(s => s<=120) : data.seconds.length-1;
+const value = (row, i) => state.metric==="ms" ? row.ms[i] : reference().ms[i]/row.ms[i];
+const reference = () => rows.find(r => r.name===base);
+const button = (text, click, active) => {
+  const el = document.createElement("button");
+  el.textContent = text;
+  el.onclick = click;
+  el.setAttribute("aria-pressed",active);
+  return el;
+};
+function choices(id, entries) {
+  const items = Object.entries(entries).map(([key,name]) => button(name, () => {
+    if (state[id]===key) return;
+    state[id]=key;
+    if (id==="mode" || (id==="op" && state.mode!=="all")) {
+      base = state.mode==="all" ? "EDFlib" : defaults[state.op];
+      hidden.clear();
+    }
+    render();
+    $(id).children[Object.keys(entries).indexOf(key)].focus({preventScroll:true});
+  }, state[id]===key));
+  $(id).replaceChildren(...items);
+}
+function series() {
+  const file=data[state.format], cases=file[state.op];
+  const colors=getComputedStyle(document.documentElement).getPropertyValue("--colors").trim().split(",");
+  if (state.mode==="all") {
+    return engines.filter(name=>cases[name]).map((name,i)=>({
+      name, ms:cases[name], color:colors[engines.indexOf(name)], dashed:i===1
+    }));
+  }
+  const variants=state.op==="full"
+    ? {"float64":"full", "mapped":"full_mapped", "float32":"full_float32", "Preallocated":"full_reuse"}
+    : {"Signals · reject":"write", "Signals · clamp":"write_clamp", "Record · reject":"write_record", "Record · clamp":"write_record_clamp"};
+  return Object.entries(variants).map(([name,key],i)=>({
+    name, ms:file[key]["fastbdf "+state.mode], color:colors[i], dashed:i%2===1
+  }));
+}
+function render() {
+  stop();
+  const all=state.mode==="all", read=state.op==="full", ms=state.metric==="ms";
+  document.documentElement.lang=zh?"zh-CN":"en";
+  $("lang").textContent=tr("中文","EN");
+  $("theme").textContent=document.documentElement.classList.contains("dark")?"☼":"☾";
+  $("theme").ariaLabel=tr("Toggle theme","切换主题");
+  $("download").textContent=tr("Export CSV ↓","导出 CSV ↓");
+  $("title").textContent=tr("I/O benchmarks","读写性能对比");
+  $("meta").textContent=tr("Synthetic data  ·  ","合成数据  ·  ")+data.channels+tr(" channels"," 通道")+"  ·  "+data.rate+" Hz  ·  "+data.repeats+tr(" timed runs"," 次测量")+tr("  ·  Warm cache","  ·  热缓存");
+  choices("mode",{all:tr("Libraries","跨库对比"),"C++":tr("C++ options","C++ 参数"),Python:tr("Python options","Python 参数")});
+  choices("format",{bdf:"BDF",edf:"EDF"});
+  choices("op",{full:tr("Read","读取"),write:tr("Write","写入")});
+  choices("metric",{ms:tr("Time","耗时"),speed:tr("Speedup","加速比")});
+  $("vs").textContent=tr("Baseline","对照基准");
+  $("base").ariaLabel=$("vs").textContent;
+  rows=series();
+  $("base").replaceChildren(...rows.map(r=>new Option(r.name,r.name,false,r.name===base)));
+  $("chartTitle").textContent=state.format.toUpperCase()+"  ·  "+(read?tr("Full read","全量读取"):tr("Write + close","写入并关闭"));
+  $("unit").textContent=ms?tr("Median time (ms)  ·  Lower is faster","中位耗时 (ms)  ·  越低越快"):tr("Speedup (×)  ·  Higher is faster","加速比 (×)  ·  越高越快");
+  $("plot").ariaLabel=$("chartTitle").textContent+" · "+$("unit").textContent;
+  $("time").textContent=tr("Duration","记录时长");
+  $("range").textContent=zoom?tr("Full range","全部时长"):tr("Zoom to 2 min","放大前 2 分钟");
+  $("range").setAttribute("aria-pressed",zoom);
+  $("positions").replaceChildren(...data.seconds.slice(0,last()+1).map((s,i)=>button(duration(s),()=>{stop();select(i)},index===i)));
+  $("reference").textContent=tr("vs ","基准  ")+base;
+  $("series").textContent=all?tr("Library","库"):tr("Configuration","参数");
+  $("factor").textContent=tr("Speedup","加速比");
+  $("all").textContent=tr("Show all","全部显示");
+  $("focus").textContent=all?tr("fastbdf + baseline","只看 fastbdf 和基准"):tr("Best + baseline","只看最快和基准");
+  $("note").textContent=tr("Select a row to hide or show its curve. Speedup is the baseline time divided by the row time.","点击行可隐藏或显示曲线。加速比为基准耗时除以该行耗时。");
+  $("more").textContent=tr("Method & environment","测试方法与环境");
+  $("method").textContent=tr("Each point is a median after one warm-up. Every library reads the same generated file at each duration. Reads include opening, decoding and closing. Writes include setup, encoding and close without a forced flush. Options use a fresh output unless preallocated. Mapped reads include mapping setup. Write inputs are finite and prepared before timing. CSV includes all series at all durations in this view.","每个点取预热一次后的中位数。同一格式和时长下，各库读取同一份合成文件。读取包括打开、解码和关闭。写入包括配置、编码和关闭，不强制刷盘。除预分配外，读取均新建输出，内存映射包含映射开销。写入数据均为有限值，布局在计时前准备好。CSV 包括当前对比的全部曲线和时长。");
+  $("versions").textContent=[data.platform,...Object.entries(data.versions).map(([k,v])=>k+" "+v)].join(" · ");
+  const ranking=rows.slice().sort((a,b)=>a.ms.at(-1)-b.ms.at(-1));
+  $("rank").replaceChildren(...ranking.map(row=>{
+    const el=button("",()=>{
+      if(hidden.has(row.name)) hidden.delete(row.name);
+      else if(hidden.size<rows.length-1) hidden.add(row.name);
+      else return;
+      stop(); draw();
+    },!hidden.has(row.name));
+    el.className="item";
+    el.style.setProperty("--series",row.color);
+    el.innerHTML="<span><i></i><span></span></span><span></span><b></b><strong></strong>";
+    el.querySelector("span span").textContent=row.name;
+    el.onpointerenter=()=>highlight(row);
+    el.onpointerleave=()=>highlight(null);
+    row.el=el;
+    return el;
+  }));
+  draw();
+}
+function highlight(row) {
+  for (const r of rows) {
+    if (r.group) r.group.style.opacity=(!row || r===row || hidden.has(row.name))?1:.15;
+  }
+}
+function select(i) {
+  index=i;
+  $("tip").hidden=true;
+  $("duration").textContent=duration(data.seconds[i],true);
+  [...$("positions").children].forEach((b,j)=>b.setAttribute("aria-pressed",j===i));
+  $("cursor").setAttribute("x1",xs[i]);
+  $("cursor").setAttribute("x2",xs[i]);
+  const max=Math.max(...rows.filter(r=>!hidden.has(r.name)).map(r=>value(r,i)));
+  for (const row of rows) {
+    const el=row.el, visible=!hidden.has(row.name);
+    el.setAttribute("aria-pressed",visible);
+    el.querySelector("i").textContent=visible?"✓":"";
+    const ms=row.ms[i], ratio=reference().ms[i]/ms;
+    el.children[1].textContent=ms.toFixed(ms<1?3:2);
+    el.children[2].textContent=ratio.toFixed(2)+"×";
+    el.children[2].className=ratio>1?"gain":"";
+    el.children[3].style.width="calc((100% - 40px) * "+(value(row,i)/max)+")";
+    if (visible) {
+      row.group.querySelectorAll("circle").forEach((c,j)=>{
+        c.setAttribute("r",(j===i?4.2:2.6)+(row.dashed?2:0));
+        c.setAttribute("fill",row.dashed?"none":row.color);
+      });
+    }
+  }
+}
+function draw() {
+  const svg=$("plot"), w=svg.clientWidth, h=svg.clientHeight;
+  const left=43, right=w-20, top=18, bottom=h-39;
+  const active=rows.filter(r=>!hidden.has(r.name));
+  const times=data.seconds.slice(0,last()+1);
+  xs=times.map(s=>left+(right-left)*s/times.at(-1));
+  const speed=state.metric==="speed";
+  const max=Math.max(speed?1:0,...active.flatMap(r=>times.map((_,i)=>value(r,i))));
+  const raw=max/(h>300?5:4), power=10**Math.floor(Math.log10(raw));
+  const step=power*([1,1.5,2,2.5,3,4,5,6,8].find(v=>v*power>=raw) || 10);
+  const ticks=Math.ceil(max/step);
+  const y=v=>bottom-(bottom-top)*v/(ticks*step);
+  const line=(x1,y1,x2,y2,extra="")=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${extra}/>`;
+  const text=(x,y,label,align="middle")=>`<text x="${x}" y="${y}" text-anchor="${align}">${label}</text>`;
+  let html="";
+  for(let i=0;i<=ticks;i++){
+    const v=step*i;
+    html+=line(left,y(v),right,y(v),'stroke="var(--line)"');
+    html+=text(left-9,y(v)+4,+v.toPrecision(4)+(speed?"×":""),"end");
+  }
+  if(speed)html+=line(left,y(1),right,y(1),'stroke="var(--muted)" stroke-dasharray="3 4"');
+  for(const s of (zoom?[0,30,60,90,120]:[0,120,240,360,480,600])){
+    html+=text(left+(right-left)*s/times.at(-1),bottom+23,s===0?"0":zoom?s+"s":s/60+"m");
+  }
+  html+=line(0,top,0,bottom,'id="cursor" stroke="var(--muted)" stroke-dasharray="3 4"');
+  for (const r of rows) r.group=null;
+  for(const r of active.slice().reverse()){
+    const points=xs.map((x,i)=>[x,y(value(r,i))]);
+    html+=`<g stroke="${r.color}" stroke-width="2"><polyline fill="none" points="${points.join(" ")}"
+      stroke-width="${r.name.startsWith("fastbdf")?3.5:2.5}" stroke-linejoin="round" ${r.dashed?'stroke-dasharray="7 5"':""}/>`;
+    html+=points.map(([x,y])=>`<circle cx="${x}" cy="${y}"/>`).join("")+"</g>";
+  }
+  svg.innerHTML=html;
+  active.reverse().forEach((r,i)=>r.group=svg.querySelectorAll("g")[i]);
+  select(index);
+}
+function stop(){
+  clearInterval(timer);
+  timer=null;
+  $("play").textContent="▶";
+  $("play").ariaLabel=tr("Play durations","依次播放各时长");
+}
+$("play").onclick=()=>{
+  if(timer){stop();return}
+  if(index===last()) select(0);
+  $("play").textContent="Ⅱ";
+  $("play").ariaLabel=tr("Pause","暂停");
+  timer=setInterval(()=>{
+    select(index+1);
+    if(index===last())stop();
+  },1200);
+};
+$("plot").onpointermove=$("plot").onpointerdown=e=>{
+  stop();
+  const x=e.clientX-$("plot").getBoundingClientRect().left;
+  const nearest=xs.reduce((best,v,i)=>Math.abs(x-v)<Math.abs(x-xs[best])?i:best,0);
+  if(nearest!==index)select(nearest);
+  const tip=$("tip");
+  tip.textContent=duration(data.seconds[index],true)+" · "+(state.metric==="ms"?"ms":"×");
+  for(const r of rows.filter(r=>!hidden.has(r.name)).sort((a,b)=>a.ms[index]-b.ms[index])){
+    const line=document.createElement("div"), label=document.createElement("span");
+    label.style.color=r.color;
+    label.textContent=r.name;
+    const v=value(r,index);
+    line.append(label,v.toFixed(v<1?3:2));
+    tip.append(line);
+  }
+  tip.hidden=false;
+  const width=$("plot").clientWidth, offset=tip.offsetWidth;
+  const left=x<width/2?x+15:x-offset-15;
+  tip.style.left=Math.max(0,Math.min(width-offset,left))+"px";
+};
+$("plot").onpointerleave=e=>{if(e.pointerType==="mouse") $("tip").hidden=true};
+document.addEventListener("pointerdown",e=>{if(!e.target.closest("#plot")) $("tip").hidden=true});
+$("range").onclick=()=>{zoom=!zoom;index=last();render()};
+$("base").onchange=e=>{base=e.target.value;hidden.delete(base);render()};
+$("all").onclick=()=>{stop();hidden.clear();draw()};
+$("focus").onclick=()=>{
+  stop();
+  const best=rows.reduce((a,b)=>a.ms[index]<b.ms[index]?a:b);
+  const keep=state.mode==="all"?["fastbdf C++","fastbdf Python"]:[best.name];
+  hidden=new Set(rows.map(r=>r.name).filter(n=>n!==base && !keep.includes(n)));
+  draw();
+};
+$("lang").onclick=()=>{zh=!zh;render()};
+$("theme").onclick=()=>{document.documentElement.classList.toggle("dark");render()};
+$("download").onclick=()=>{
+  const csv=["format,operation,mode,seconds,series,median_ms,baseline,speedup"];
+  for(const row of rows) data.seconds.forEach((s,i)=>{
+    csv.push([state.format,state.op,state.mode,s,row.name,row.ms[i],base,reference().ms[i]/row.ms[i]].join(","));
+  });
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(new Blob(["\ufeff"+csv.join("\r\n")],{type:"text/csv;charset=utf-8"}));
+  link.download="fastbdf-"+state.format+"-"+state.op+"-"+state.mode+".csv";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+};
+document.documentElement.classList.toggle("dark",matchMedia("(prefers-color-scheme: dark)").matches);
+render();
+new ResizeObserver(draw).observe($("plot"));
+</script>
+</body>
+</html>
