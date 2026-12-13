@@ -10,7 +10,7 @@
         "CMAKE_BUILD_TYPE": "Release",
         "FASTBDF_TESTS": "ON",
         "FASTBDF_INTEROP": "ON",
-        "FASTBDF_BENCHMARKS": "ON"
+        "FASTBDF_BENCHMARKS": "OFF"
       }
     },
     {
@@ -47,11 +47,14 @@
     {"name": "mne", "binaryDir": "${sourceDir}/build/mne",
      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "FASTBDF_MNE": "ON",
                         "Python3_ROOT_DIR": "$env{CONDA_PREFIX}"}},
-    {"name": "mne-bench", "inherits": "mne", "binaryDir": "${sourceDir}/build/mne-bench",
+    {"name": "bench", "binaryDir": "${sourceDir}/build/bench",
      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-     "cacheVariables": {"FASTBDF_BENCHMARKS": "ON", "FASTBDF_BENCHMARK_DATA": "$env{FASTBDF_BENCHMARK_DATA}"}}
+     "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "FASTBDF_BENCHMARKS": "ON"}},
+    {"name": "mne-bench", "inherits": "bench", "binaryDir": "${sourceDir}/build/mne-bench",
+     "cacheVariables": {"FASTBDF_MNE": "OFF"}}
   ],
-  "buildPresets": [{"name": "dev", "configurePreset": "dev", "configuration": "Release"},
+  "buildPresets": [{"name": "bench", "configurePreset": "bench", "configuration": "Release"},
+                   {"name": "dev", "configurePreset": "dev", "configuration": "Release"},
                    {"name": "sanitizers", "configurePreset": "sanitizers",
                     "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"}},
                    {"name": "coverage", "configurePreset": "coverage",
@@ -72,16 +75,8 @@
      "filter": {"include": {"name": "^mne_compare$"}}, "output": {"outputOnFailure": true}},
     {"name": "python-binding", "configurePreset": "mne", "configuration": "Release",
      "filter": {"include": {"name": "^python_(binding|interop)$"}}, "output": {"outputOnFailure": true}},
-    {"name": "mne-bench", "configurePreset": "mne-bench", "configuration": "Release",
-     "filter": {"include": {"name": "^mne_bench$"}}, "output": {"verbosity": "verbose"}},
-    {"name": "benchmark", "configurePreset": "mne-bench", "configuration": "Release",
-     "filter": {"include": {"label": "^comparison$"}},
-     "execution": {"jobs": 1, "noTestsAction": "error", "stopOnFailure": true},
-     "output": {"verbosity": "verbose", "outputLogFile": "${sourceDir}/build/mne-bench/results/benchmark.log"}},
     {"name": "dev", "configurePreset": "dev", "configuration": "Release",
-     "filter": {"exclude": {"label": "benchmark"}}, "output": {"outputOnFailure": true}},
-    {"name": "xclang", "inherits": "dev", "configurePreset": "xclang"},
-    {"name": "bench", "configurePreset": "dev", "configuration": "Release",
-     "filter": {"include": {"label": "benchmark"}}, "output": {"verbosity": "verbose"}}
+     "output": {"outputOnFailure": true}},
+    {"name": "xclang", "inherits": "dev", "configurePreset": "xclang"}
   ]
 }

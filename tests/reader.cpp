@@ -16,7 +16,7 @@
 
 #include <fastbdf/reader.hpp>
 #include <fastbdf/writer.hpp>
-#include <fastbdf_test/temp_directory.hpp>
+#include <fastbdf_dev/temp_directory.hpp>
 using namespace fastbdf;
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
@@ -97,7 +97,7 @@ void patch(const fs::path& path, std::uint64_t at, std::string_view value)
 class ReaderTest : public ::testing::Test
 {
 protected:
-    fastbdf_test::TempDirectory temp;
+    fastbdf_dev::TempDirectory temp;
     const fs::path path = temp.path() / "recording.edf";
 };
 

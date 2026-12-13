@@ -3,7 +3,7 @@ option(FASTBDF_TESTS "Build native GoogleTest tests" OFF)
 option(FASTBDF_INTEROP "Build EDFlib differential tests" OFF)
 option(FASTBDF_BIOSIG "Build BioSig differential tests" OFF)
 option(FASTBDF_BENCHMARKS "Build native Google Benchmark workloads" OFF)
-option(FASTBDF_MNE "Build Python/MNE comparison tools" OFF)
+option(FASTBDF_MNE "Build Python binding and MNE interoperability tests" OFF)
 option(FASTBDF_USE_SIMD "Use SIMD sample codec instructions available on the compilation target" ON)
 
 # The vcpkg toolchain reads manifest features during project().
@@ -60,10 +60,8 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/fastbdfConfigVersi
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/fastbdfConfigVersion.cmake"
     DESTINATION "${fastbdf_cmake_dir}")
 
-if(FASTBDF_TESTS OR FASTBDF_INTEROP OR FASTBDF_BIOSIG OR FASTBDF_MNE OR FASTBDF_BENCHMARKS)
-    enable_testing()
-endif()
 if(FASTBDF_TESTS OR FASTBDF_INTEROP OR FASTBDF_BIOSIG OR FASTBDF_MNE)
+    enable_testing()
     add_subdirectory(tests)
 endif()
 if(FASTBDF_BENCHMARKS)

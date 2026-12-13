@@ -10,7 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <fastbdf/writer.hpp>
-#include <fastbdf_test/temp_directory.hpp>
+#include <fastbdf_dev/temp_directory.hpp>
 
 using namespace fastbdf;
 
@@ -31,7 +31,7 @@ int sample(const std::string& s, std::size_t p)
 class WriterTest : public ::testing::Test
 {
 protected:
-    fastbdf_test::TempDirectory temp;
+    fastbdf_dev::TempDirectory temp;
     const std::filesystem::path path = temp.path() / "recording.edf";
     RecordingInfo info;
 

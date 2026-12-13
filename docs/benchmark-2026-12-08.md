@@ -67,4 +67,4 @@ The C++/MNE comparison reads 16 channels at 512 Hz for 512 seconds. Each timed r
 
 ## Reproduce
 
-Run `pixi run --locked -e mne benchmark-public` to fetch the two public recordings and run the suite. The suite runs the Python library comparison twice in separate processes. The driver opens `Reader(path)` for the default column and `Reader(path, mapped=True)` for the mapped column. [Setup, inputs and output files](../CONTRIBUTING.md#benchmarks)
+Run `pixi run --locked -e mne benchmark-public --suite libraries` to verify both recordings and collect one set of measurements. To reproduce the independent repeat in this report, run the same command again with `--output build/repeat`. The driver opens `Reader(path)` for the default column and `Reader(path, mapped=True)` for the mapped column. [Setup, inputs and output files](../CONTRIBUTING.md#benchmarks)

@@ -19,7 +19,7 @@
 
 #include <fastbdf/detail/sample_codec.hpp>
 #include <fastbdf/fastbdf.hpp>
-#include <fastbdf_test/temp_directory.hpp>
+#include <fastbdf_dev/temp_directory.hpp>
 
 using namespace std::chrono_literals;
 using namespace fastbdf;
@@ -107,7 +107,7 @@ void classic_fixture(const fs::path& path, bool bdf)
 class ClassicFormats : public ::testing::TestWithParam<bool>
 {
 protected:
-    fastbdf_test::TempDirectory temp;
+    fastbdf_dev::TempDirectory temp;
     const fs::path path = temp.path() / "classic.dat";
 
     void SetUp() override { classic_fixture(path, GetParam()); }
@@ -256,7 +256,7 @@ TEST_P(ClassicFormats, SupportsConcurrentReads)
 class NativeTest : public ::testing::Test
 {
 protected:
-    fastbdf_test::TempDirectory temp;
+    fastbdf_dev::TempDirectory temp;
 };
 
 TEST_F(NativeTest, RejectsTruncatedClassicFile)

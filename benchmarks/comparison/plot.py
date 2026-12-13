@@ -1,4 +1,4 @@
-"""Render the README figures from recorded benchmark observations."""
+"""Render detailed read and paired-write figures from archived observations."""
 
 import argparse
 import json
@@ -47,7 +47,7 @@ def write_figure(report, pairs, zh):
     fig = Figure(figsize=(9.2, 6.6), facecolor="white")
     axes = fig.subplots(2, 2, gridspec_kw={"height_ratios": [6, 2.8]})
     fig.subplots_adjust(
-        left=0.115, right=0.975, top=0.85, bottom=0.07, hspace=0.85, wspace=0.36
+        left=0.18, right=0.975, top=0.85, bottom=0.07, hspace=0.85, wspace=0.65
     )
     fig.text(
         0.025,
@@ -59,9 +59,9 @@ def write_figure(report, pairs, zh):
     fig.text(
         0.025,
         0.904,
-        "六库对比 · Linux · 中位耗时（ms），越短越快"
+        "中位耗时（ms），越短越快"
         if zh
-        else "Six libraries on Linux · median elapsed time in ms · shorter is faster",
+        else "Median elapsed time in ms · shorter is faster",
         color=INK,
     )
     results = [
@@ -69,8 +69,11 @@ def write_figure(report, pairs, zh):
         for fmt in ("edf", "bdf")
     ]
     # Keep a library on the same row across both formats.
-    engines = sorted(ENGINES, key=lambda name: results[0].get(name, float("inf")))
-    limit = max(max(times.values()) for times in results) * 1.15
+    engines = sorted(
+        report.get("engines", ENGINES),
+        key=lambda name: results[0].get(name, float("inf")),
+    )
+    limit = max(max(times.values()) for times in results) * 1.26
     paired = pairs["observations_ns"]
     pair_limit = (
         max(
@@ -92,7 +95,7 @@ def write_figure(report, pairs, zh):
                     ax,
                     y,
                     results[col][engine],
-                    TEAL if engine == "fastbdf" else BLUE,
+                    TEAL if engine.startswith("fastbdf") else BLUE,
                     0.55,
                 )
             else:
@@ -125,10 +128,11 @@ def write_figure(report, pairs, zh):
 
 
 def read_figure(report, zh):
+    engines = report.get("engines", ENGINES)
     fig = Figure(figsize=(9.2, 9.8), facecolor="white")
     axes = fig.subplots(3, 2)
     fig.subplots_adjust(
-        left=0.115, right=0.975, top=0.835, bottom=0.04, hspace=0.44, wspace=0.36
+        left=0.18, right=0.975, top=0.835, bottom=0.04, hspace=0.44, wspace=0.65
     )
     fig.text(
         0.025,
@@ -160,7 +164,7 @@ def read_figure(report, zh):
     for ax, (key, en, cn) in zip(
         axes.flat, (w for w in WORKLOADS if w[0] != "write"), strict=True
     ):
-        style_axis(ax, ENGINES)
+        style_axis(ax, engines)
         title = cn if zh else en
         ax.set_title(
             title if key == "digital64" else f"{title} (ms)",
@@ -170,7 +174,7 @@ def read_figure(report, zh):
         )
         for fmt, color, mark, shift in styles:
             times = report["files"][fmt]["workloads"][key]["summary_ms"]
-            for y, name in enumerate(ENGINES):
+            for y, name in enumerate(engines):
                 if name in times:
                     x = times[name] * (1000 if key == "digital64" else 1)
                     ax.plot(

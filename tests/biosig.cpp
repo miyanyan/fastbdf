@@ -9,8 +9,8 @@
 #include <gtest/gtest.h>
 
 #include <fastbdf/fastbdf.hpp>
+#include <fastbdf_dev/temp_directory.hpp>
 #include <fastbdf_test/mixed_rate_file.hpp>
-#include <fastbdf_test/temp_directory.hpp>
 
 namespace
 {
@@ -67,7 +67,7 @@ TEST_P(BioSigRead, MixedRateWaveformsAndEvents)
 {
     using fastbdf::Format;
     const auto format = GetParam();
-    fastbdf_test::TempDirectory temporary;
+    fastbdf_dev::TempDirectory temporary;
     const auto path =
         temporary.path() / (format == Format::bdf || format == Format::bdf_plus ? "test.bdf" : "test.edf");
     fastbdf_test::write_mixed_rate_file(path, format);

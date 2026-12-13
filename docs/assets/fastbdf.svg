@@ -1,9 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="title">
-  <title id="title">fastbdf waveform mark</title>
-  <rect x="3" y="3" width="90" height="90" rx="21" fill="#102f40"/>
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="5">
-    <path d="M20 33h12l6-10 8 21 8-15 6 4h16" stroke="#7fe4d3"/>
-    <path d="M20 55h17v-5h15v8h14v-5h10" stroke="#f2bd79"/>
-    <path d="M20 72h30m10 0h16" stroke="#9dbbc6" stroke-width="3"/>
-  </g>
+  <title id="title">fastbdf</title>
+  <path fill="#405fff" d="M14 37 17 23Q21 3 42 3H94L91 17C80 30 70 32 55 23S30 19 14 37Z"/>
+  <path fill="#00c9a0" d="M12 46C29 26 38 22 53 31S78 38 89 26L85 43C74 55 64 57 49 48S24 43 8 63Z"/>
+  <path fill="#405fff" d="M6 72C22 52 32 48 47 57Q58 64 71 62Q68 74 53 74H31L27 93H2Z"/>
 </svg>

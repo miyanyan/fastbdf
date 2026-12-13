@@ -16,6 +16,7 @@ import json
 import platform
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -37,6 +38,8 @@ def main():
     if not 1 <= args.records <= 4096:
         parser.error("--records must be in [1, 4096]")
 
+    if sys.platform == "win32" and not args.executable.suffix:
+        args.executable = args.executable.with_suffix(".exe")
     executable = str(args.executable.resolve(strict=True))
     print(
         f"Python {platform.python_version()} | MNE {mne.__version__} | NumPy {np.__version__} | {platform.platform()}"

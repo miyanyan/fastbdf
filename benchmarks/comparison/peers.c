@@ -3,14 +3,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
-#include <biosig.h>
+#ifdef WITH_BIOSIG
+#    include <biosig.h>
+#endif
 #include <edflib.h>
+
+#include "peers.h"
+
+#ifdef WITH_BIOSIG
 
 uint32_t biosig_library_version(void)
 {
     return get_biosig_version();
 }
+#endif
 
 int edf_library_version(void)
 {
@@ -20,17 +28,22 @@ int edf_library_version(void)
 struct reader
 {
     struct edf_hdr_struct edf;
+#ifdef WITH_BIOSIG
     HDRTYPE* bio;
+#endif
     int channels, rate, cached;
 };
 
 void peer_close(struct reader* r)
 {
+#ifdef WITH_BIOSIG
     if (r->bio) {
         sclose(r->bio);
         destructHDR(r->bio);
     }
-    else {
+    else
+#endif
+    {
         edfclose_file(r->edf.handle);
     }
     free(r);
@@ -42,6 +55,7 @@ struct reader* peer_open(const char* path, int bio, int channels, int rate)
     if (!r) return NULL;
     r->channels = channels;
     r->rate = rate;
+#ifdef WITH_BIOSIG
     if (bio) {
         r->bio = sopen(path, "r", NULL);
         if (!r->bio) {
@@ -51,7 +65,9 @@ struct reader* peer_open(const char* path, int bio, int channels, int rate)
         biosig_reset_flag(r->bio, BIOSIG_FLAG_OVERFLOWDETECTION | BIOSIG_FLAG_ROW_BASED_CHANNELS);
         if (!biosig_check_error(r->bio) && (!channels || (r->bio->NS == channels && r->bio->SPR == rate))) return r;
     }
-    else {
+    else
+#endif
+    {
         if (edfopen_file_readonly(path, &r->edf, EDFLIB_READ_ALL_ANNOTATIONS)) {
             free(r);
             return NULL;
@@ -62,19 +78,17 @@ struct reader* peer_open(const char* path, int bio, int channels, int rate)
     return NULL;
 }
 
-struct event
-{
-    double onset, duration;
-    char label[64];
-};
-
 int peer_events(struct reader* r, struct event* out, int capacity)
 {
-    size_t count = r->bio ? biosig_get_number_of_events(r->bio) : (size_t)r->edf.annotations_in_file;
+    size_t count = (size_t)r->edf.annotations_in_file;
+#ifdef WITH_BIOSIG
+    if (r->bio) count = biosig_get_number_of_events(r->bio);
+#endif
     if (count > (size_t)capacity) return -1;
     for (size_t i = 0; i < count; ++i) {
         const char* label;
         struct edf_annotation_struct annotation;
+#ifdef WITH_BIOSIG
         if (r->bio) {
             uint32_t onset, duration;
             double rate = biosig_get_eventtable_samplerate(r->bio);
@@ -82,7 +96,9 @@ int peer_events(struct reader* r, struct event* out, int capacity)
             out[i].onset = onset / rate;
             out[i].duration = duration / rate;
         }
-        else {
+        else
+#endif
+        {
             if (edf_get_annotation(r->edf.handle, (int)i, &annotation)) return -1;
             out[i].onset = annotation.onset / 1e7;
             out[i].duration = atof(annotation.duration);
@@ -96,10 +112,12 @@ int peer_events(struct reader* r, struct event* out, int capacity)
 
 int peer_physical(struct reader* r, int records, double* out)
 {
+#ifdef WITH_BIOSIG
     if (r->bio) {
         biosig_reset_flag(r->bio, BIOSIG_FLAG_UCAL);
         return sread(out, 0, records, r->bio) == (size_t)records ? 0 : -1;
     }
+#endif
     int samples = records * r->rate;
     for (int ch = 0; ch < r->channels; ++ch) {
         if (edfread_physical_samples(r->edf.handle, ch, samples, out + ch * samples) != samples) return -1;
@@ -109,6 +127,7 @@ int peer_physical(struct reader* r, int records, double* out)
 
 int peer_digital64(struct reader* r, int channel, int start, int32_t* out)
 {
+#ifdef WITH_BIOSIG
     if (r->bio) {
         if (!r->cached) {
             /* Decode once on the first request and serve subsequent windows from this reader's buffer. */
@@ -121,6 +140,7 @@ int peer_digital64(struct reader* r, int channel, int start, int32_t* out)
             out[i] = (int32_t)samples[i];
         return 0;
     }
+#endif
     return edfseek(r->edf.handle, channel, start, EDFSEEK_SET) == start &&
                    edfread_digital_samples(r->edf.handle, channel, 64, out) == 64
                ? 0
@@ -146,12 +166,15 @@ int edf_write(const char* path, int bdf, int channels, int rate, int records, do
     return edfclose_file(handle) || rc ? -1 : 0;
 }
 
+#ifdef WITH_BIOSIG
 int bio_write(const char* path, int bdf, int channels, int rate, int records, const double* data)
 {
     HDRTYPE* h = constructHDR(channels, 0);
     if (!h) return -1;
     int limit = bdf ? 8388608 : 32768;
     biosig_set_filetype(h, bdf ? BDF : EDF);
+    struct tm start = {.tm_year = 120, .tm_mon = 0, .tm_mday = 1};
+    biosig_set_startdatetime(h, start);
     biosig_set_number_of_samples(h, records, rate);
     biosig_set_samplerate(h, rate);
     biosig_reset_flag(h, BIOSIG_FLAG_UCAL | BIOSIG_FLAG_ROW_BASED_CHANNELS);
@@ -171,3 +194,4 @@ int bio_write(const char* path, int bdf, int channels, int rate, int records, co
     destructHDR(h);
     return ok ? 0 : -1;
 }
+#endif

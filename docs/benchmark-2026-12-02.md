@@ -65,18 +65,17 @@ The single-channel row uses the original native run. Both full-window cells use 
 Run from the repository root with Pixi, an MSVC C++20 toolchain and bootstrapped vcpkg (`VCPKG_ROOT`). Keep the public files under the names below, or pass their actual paths. Omitting both `--file` arguments measures only the four generated fixtures. Output paths can point to any existing directory.
 
 ```powershell
-cmake --preset dev
-cmake --build --preset dev
+pixi run --locked build-bench
 pixi run --locked -e mne install-binding
 pixi run --locked -e mne build-mne
 pixi run --locked -e mne python benchmarks/library_reads.py --repeats 9 --windows 240 --seed 2026 --file build/public-fixtures/SC4001E0-PSG-complete.edf --file build/public-fixtures/sub-001_task-26ByBiosemi_eeg.bdf --json python-reads.json
-build/dev/benchmarks/Release/fastbdf_bench.exe 1000 '--benchmark_filter=^(fastbdf|EDFlib)/(scan_single|full_window)/' --benchmark_min_warmup_time=0.1 --benchmark_min_time=0.15s --benchmark_repetitions=7 --benchmark_enable_random_interleaving=true --benchmark_display_aggregates_only=true --benchmark_out=native-reads.json --benchmark_out_format=json
-build/dev/benchmarks/Release/fastbdf_bench.exe 1000 '--benchmark_filter=^(fastbdf|EDFlib)/full_window/' --benchmark_min_warmup_time=0.1 --benchmark_min_time=0.15s --benchmark_repetitions=7 --benchmark_enable_random_interleaving=true --benchmark_display_aggregates_only=true --benchmark_out=native-full-window.json --benchmark_out_format=json
+build/bench/bin/fastbdf_bench.exe 1000 '--benchmark_filter=^(fastbdf|EDFlib)/(scan_single|full_window)/' --benchmark_min_warmup_time=0.1 --benchmark_min_time=0.15s --benchmark_repetitions=7 --benchmark_enable_random_interleaving=true --benchmark_display_aggregates_only=true --benchmark_out=native-reads.json --benchmark_out_format=json
+build/bench/bin/fastbdf_bench.exe 1000 '--benchmark_filter=^(fastbdf|EDFlib)/full_window/' --benchmark_min_warmup_time=0.1 --benchmark_min_time=0.15s --benchmark_repetitions=7 --benchmark_enable_random_interleaving=true --benchmark_display_aggregates_only=true --benchmark_out=native-full-window.json --benchmark_out_format=json
 ```
 
 ```powershell
 $env:FASTBDF_INTEROP_FILE = (Resolve-Path 'build/public-fixtures/SC4001E0-PSG-complete.edf').Path
-ctest --preset dev -j4
+pixi run --locked test -j4
 build/dev/tests/Release/fastbdf_interop.exe build/public-fixtures/SC4001EC-Hypnogram.edf
 pixi run --locked -e mne ctest --preset python-binding
 pixi run --locked -e mne ctest --preset mne

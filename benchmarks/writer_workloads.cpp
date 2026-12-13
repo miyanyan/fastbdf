@@ -14,7 +14,7 @@
 #include <vector>
 
 #include <fastbdf/fastbdf.hpp>
-#include <fastbdf_test/temp_directory.hpp>
+#include <fastbdf_dev/temp_directory.hpp>
 
 namespace
 {
@@ -219,7 +219,7 @@ int main(int argc, char** argv)
             run(workload, output);
         }
         else {
-            fastbdf_test::TempDirectory temporary;
+            fastbdf_dev::TempDirectory temporary;
             run(workload, temporary.path());
         }
     }
