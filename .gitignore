@@ -1,4 +1,5 @@
 .pixi/
+/.cache/datasets/
 .tools/
 build/
 /dist/

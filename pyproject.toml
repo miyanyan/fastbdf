@@ -69,6 +69,7 @@ cmake = ">=3.31,<5"
 ninja = ">=1.11,<2"
 
 [tool.pixi.feature.cpp.tasks]
+download-data = { cmd = "python tools/download_datasets.py", description = "Download and verify public recordings in .cache/datasets" }
 init = "python .cppkits/tools/dev.py prepare"
 configure = "cmake --preset dev"
 build = { cmd = "cmake --build --preset dev", depends-on = ["configure"] }
@@ -100,6 +101,12 @@ test-mne = { cmd = "ctest --preset mne", depends-on = ["build-mne"] }
 configure-mne-bench = "cmake --preset mne-bench"
 build-mne-bench = { cmd = "cmake --build --preset mne-bench", depends-on = ["configure-mne-bench"] }
 bench-mne = { cmd = "ctest --preset mne-bench", depends-on = ["build-mne-bench"] }
+
+[tool.pixi.feature.mne.tasks.benchmark-public]
+description = "Run the benchmark suite with verified Sleep-EDF and BioSemi recordings"
+depends-on = [{ task = "download-data", args = ["sleep-edf", "biosemi"] }, "install-binding"]
+env = { FASTBDF_BENCHMARK_DATA = "$PIXI_PROJECT_ROOT/.cache/datasets" }
+cmd = "cmake --preset mne-bench && cmake --build --preset mne-bench && ctest --preset benchmark"
 
 [tool.pixi.feature.native.target.win-64.activation]
 scripts = [".cppkits/tools/activate-msvc.bat"]
