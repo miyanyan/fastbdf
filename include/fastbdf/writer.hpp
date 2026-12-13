@@ -82,12 +82,12 @@ public:
         if (next_signal_ || samples.size() != layout_.data_bytes / layout_.sample_bytes)
             throw Error("record sample count or channel order mismatch");
 
-        detail::validate_finite_samples(samples);
+        if (options_.non_finite == NonFinitePolicy::reject) detail::validate_finite_samples(samples);
         record_buffer_.resize(layout_.data_bytes);
         std::size_t pos = 0;
         for (const auto& signal : info_.signals) {
-            detail::encode_finite_channel(layout_.sample_bytes, samples.subspan(pos, signal.samples_per_record), signal,
-                                          record_buffer_.data() + pos * layout_.sample_bytes);
+            detail::encode_channel(layout_.sample_bytes, samples.subspan(pos, signal.samples_per_record), signal,
+                                   record_buffer_.data() + pos * layout_.sample_bytes);
             pos += signal.samples_per_record;
         }
         emit_record(record_buffer_.data());
@@ -121,8 +121,10 @@ public:
         }
         check_record_batch_size(records);
 
-        for (const auto& channel : channels)
-            std::visit([](auto values) { detail::validate_finite_samples(values); }, channel);
+        if (options_.non_finite == NonFinitePolicy::reject) {
+            for (const auto& channel : channels)
+                std::visit([](auto values) { detail::validate_finite_samples(values); }, channel);
+        }
 
         // Submit every chunk, including the tail, before this call returns.
         const auto per_write = (std::max)(std::size_t{1}, chunk_bytes / layout_.record_bytes);
@@ -309,9 +311,9 @@ private:
         const auto& s = info_.signals[channel];
         if (samples.size() != s.samples_per_record) throw Error("channel sample count mismatch");
 
-        detail::validate_finite_samples(samples);
+        if (options_.non_finite == NonFinitePolicy::reject) detail::validate_finite_samples(samples);
         record_buffer_.resize(layout_.data_bytes);
-        detail::encode_finite_channel(layout_.sample_bytes, samples, s, record_buffer_.data() + channel_offset_);
+        detail::encode_channel(layout_.sample_bytes, samples, s, record_buffer_.data() + channel_offset_);
 
         if (channel + 1 == info_.signals.size()) {
             emit_record(record_buffer_.data());
@@ -357,8 +359,7 @@ private:
                 [&](auto values) {
                     for (std::size_t j = 0; j < count; ++j) {
                         auto* dest = record_buffer_.data() + j * layout_.record_bytes + offset;
-                        detail::encode_finite_channel(layout_.sample_bytes, values.subspan((first + j) * n, n), signal,
-                                                      dest);
+                        detail::encode_channel(layout_.sample_bytes, values.subspan((first + j) * n, n), signal, dest);
                     }
                 },
                 channels[i]);

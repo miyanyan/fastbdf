@@ -52,13 +52,20 @@ enum class AnnotationPosition
     end
 };
 
-/// Reserve annotation channels and bytes per channel in each Plus record.
-/// The byte count must be a multiple of 2 for EDF+ or 3 for BDF+.
+/// How the writer handles non-finite floating-point samples.
+enum class NonFinitePolicy
+{
+    reject, ///< Reject the entire write call before encoding any samples.
+    clamp   ///< Map NaN and -infinity to the lower physical endpoint, +infinity to the upper.
+};
+
+/// Configure sample encoding and the annotation space reserved in each Plus record.
 struct WriterOptions
 {
     std::size_t annotation_signals = 1;
-    std::size_t annotation_bytes_per_signal = 120;
+    std::size_t annotation_bytes_per_signal = 120; ///< Multiple of 2 for EDF+ or 3 for BDF+.
     AnnotationPosition annotation_position = AnnotationPosition::end;
+    NonFinitePolicy non_finite = NonFinitePolicy::reject;
 };
 
 /// EDF stores signed 16-bit samples and BDF stores signed 24-bit samples. Plus formats support events.

@@ -622,7 +622,7 @@ TEST(SampleCodec, BdfDigitalBlocksAndTailRespectRangeAndDestinationBounds)
                 for (unsigned j = 0; j < 3; ++j)
                     expected[1 + 3 * i + j] = static_cast<char>(code >> (8 * j));
             }
-            detail::encode_finite<3>(std::span(samples).first(n), signal, encoded.data() + 1);
+            detail::encode_samples<3>(std::span(samples).first(n), signal, encoded.data() + 1);
             EXPECT_EQ(encoded, expected);
         }
     }
@@ -660,7 +660,7 @@ TEST(SampleCodec, QuantizedBytesMatchScalarAtCodeBoundaries)
                     }
                     expected.push_back('!');
                     std::vector<char> encoded(expected.size(), '!');
-                    detail::encode_finite_channel(width, std::span<const T>(samples), signal, encoded.data() + 1);
+                    detail::encode_channel(width, std::span<const T>(samples), signal, encoded.data() + 1);
                     EXPECT_EQ(encoded, expected);
                 };
                 check.template operator()<float>();

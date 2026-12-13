@@ -64,17 +64,20 @@ def check_writer(path: Path) -> None:
     assert_type(fastbdf.Signal.bdf_status(sample_rate_hz=4).sample_rate_hz, float)
     info = fastbdf.RecordingInfo([eeg, status], format=fastbdf.Format.bdf_plus)
     info.patient_code = "X"
-    with fastbdf.Writer(path, info) as writer:
+    with fastbdf.Writer(path, info, non_finite="clamp") as writer:
         writer.write_signals([np.zeros(4, np.float32), np.zeros(4, np.int32)])
         writer.add_annotation(0, b"start")
         writer.add_event(0.25, "stimulus", duration_s=0.5)
         assert_type(writer.records_written, int)
 
 
-def check_rejections(reader: fastbdf.Reader, writer: fastbdf.Writer) -> None:
+def check_rejections(
+    reader: fastbdf.Reader, writer: fastbdf.Writer, info: fastbdf.RecordingInfo
+) -> None:
     # Strict mode reports unused ignores if the stubs start accepting these calls.
     fastbdf.Signal("EEG", 4, sample_rate_hz=4)  # type: ignore[call-overload]
     fastbdf.Reader("input.edf", record_count_policy="guess")  # type: ignore[arg-type]
+    fastbdf.Writer("output.edf", info, non_finite="ignore")  # type: ignore[arg-type]
     reader.header.patient = "X"  # type: ignore[misc]
     reader.read_physical(0, dtype=np.int32)  # type: ignore[arg-type]
     reader.read_digital_window(["EEG"], 0, 100)  # type: ignore[list-item]

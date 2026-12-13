@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- C++ and Python writers now accept a `non_finite` policy for floating-point
+  samples. The default `reject` still raises an error. Use `clamp` to map NaN
+  and negative infinity to the lower physical endpoint and positive infinity
+  to the upper endpoint.
 - Python wheels include type hints for readers, writers, metadata and NumPy
   sample arrays. Type checkers infer the output precision from `dtype`.
 - The Python source distribution keeps the build inputs and tests
