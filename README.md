@@ -12,16 +12,16 @@
 **English** · [简体中文](README.zh-CN.md) · [Python guide](docs/python-usage.md) · [C++ guide (中文)](docs/cpp-usage.md) · [Benchmarks](#benchmarks) · [Release notes](CHANGELOG.md)
 
 <p align="center">
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en">
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=sleep-edf&amp;platform=linux">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-bdf-read-dark.png">
-      <img src="docs/assets/benchmark-bdf-read-light.png" width="860" alt="BDF read times across seven interfaces. At 10 minutes, fastbdf C++ took 17.65 ms, Python 16.71 ms and EDFlib 124.59 ms.">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-sleep-edf-dark.png">
+      <img src="docs/assets/benchmark-sleep-edf-light.png" width="860" alt="fastbdf reads all 22 hours and 5 minutes of a seven-channel Sleep-EDF recording in 12.29 ms with C++ and 12.33 ms with Python. EDFlib takes 88.20 ms. Median of nine warm-cache reads on Linux (WSL2).">
     </picture>
   </a>
   <br>
-  <em>Linux (WSL2) · Synthetic BDF · 15 s to 10 min · 64 channels at 512 Hz · warm cache · speedups at 10 min</em>
+  <em>Full read of a 48.3 MB Sleep-EDF file at 1 and 100 Hz. On Windows 11, the same read took 26.07 ms in C++ and 25.78 ms in Python.</em>
   <br>
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en"><strong>Explore interactive benchmarks ↗</strong></a>
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=sleep-edf&amp;platform=linux"><strong>Compare readers and platforms ↗</strong></a>
 </p>
 
 - **Read on each channel’s sample grid.** A one-second window can return 256 EEG samples and one temperature sample in their original units. Select channels by label or index.
