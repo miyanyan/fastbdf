@@ -659,13 +659,18 @@ def check_non_finite_policy(path, file_format):
             rejects(writer.write_signals, [data])
             assert writer.records_written == 0
             writer.write_record(np.zeros_like(data))
-        with fastbdf.Writer(path, info, non_finite="reject") as writer:
+        with fastbdf.Writer(
+            path, info, non_finite=fastbdf.NonFinitePolicy.reject
+        ) as writer:
             rejects(writer.write_record, data)
             writer.write_record(np.zeros_like(data))
         original = path.read_bytes()
-        rejects(fastbdf.Writer, path, info, non_finite="ignore")
+        rejects(fastbdf.Writer, path, info, non_finite="clamp")
+        rejects(fastbdf.Writer, path, info, non_finite=fastbdf.AnnotationPosition.end)
         assert path.read_bytes() == original
-        with fastbdf.Writer(path, info, non_finite="clamp") as writer:
+        with fastbdf.Writer(
+            path, info, non_finite=fastbdf.NonFinitePolicy.clamp
+        ) as writer:
             rejects(writer.write_record, data[:-1])
             writer.write_samples(data.astype(np.float32))
             writer.write_record(data)

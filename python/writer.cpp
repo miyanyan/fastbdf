@@ -100,13 +100,10 @@ struct PythonWriter
 
     PythonWriter(const std::filesystem::path& path, const RecordingInfo& info, std::size_t annotation_signals,
                  std::size_t annotation_bytes_per_signal, AnnotationPosition annotation_position,
-                 const std::string& non_finite)
+                 NonFinitePolicy non_finite)
+        : writer(Writer::create(path, info,
+                                {annotation_signals, annotation_bytes_per_signal, annotation_position, non_finite}))
     {
-        if (non_finite != "reject" && non_finite != "clamp")
-            throw nb::value_error("non_finite must be 'reject' or 'clamp'");
-        const auto policy = non_finite == "clamp" ? NonFinitePolicy::clamp : NonFinitePolicy::reject;
-        writer.emplace(
-            Writer::create(path, info, {annotation_signals, annotation_bytes_per_signal, annotation_position, policy}));
     }
 
     Writer& get()
@@ -213,6 +210,10 @@ void bind_writer(nb::module_& m)
         .value("middle", AnnotationPosition::middle)
         .value("end", AnnotationPosition::end);
 
+    nb::enum_<NonFinitePolicy>(m, "NonFinitePolicy")
+        .value("reject", NonFinitePolicy::reject)
+        .value("clamp", NonFinitePolicy::clamp);
+
     nb::class_<RecordingInfo>(m, "RecordingInfo")
         .def(nb::new_(&recording_info), "signals"_a, nb::kw_only(), "format"_a, "record_duration_ns"_a = 1'000'000'000,
              "start"_a = nb::none(),
@@ -239,12 +240,12 @@ void bind_writer(nb::module_& m)
 
     nb::class_<PythonWriter> cls(m, "Writer");
     cls.def(nb::init<const std::filesystem::path&, const RecordingInfo&, std::size_t, std::size_t, AnnotationPosition,
-                     const std::string&>(),
+                     NonFinitePolicy>(),
             "path"_a, "info"_a, nb::kw_only(), "annotation_signals"_a = WriterOptions{}.annotation_signals,
             "annotation_bytes_per_signal"_a = WriterOptions{}.annotation_bytes_per_signal,
-            "annotation_position"_a = WriterOptions{}.annotation_position, "non_finite"_a = "reject",
+            "annotation_position"_a = WriterOptions{}.annotation_position, "non_finite"_a = WriterOptions{}.non_finite,
             "Create or overwrite a recording. Use with or call finish() explicitly. "
-            "By default NaN and infinity raise an error. With non_finite='clamp', NaN and negative infinity "
+            "By default NaN and infinity raise an error. With NonFinitePolicy.clamp, NaN and negative infinity "
             "map to the lower physical endpoint and positive infinity to the upper.")
         .def(
             "__enter__",

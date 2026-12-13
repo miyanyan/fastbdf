@@ -44,7 +44,7 @@
 ^fastbdf\.Writer\.__init__$:
     def __init__(self, path: _Path, info: RecordingInfo, *, annotation_signals: int = ...,
                  annotation_bytes_per_signal: int = ..., annotation_position: AnnotationPosition = ...,
-                 non_finite: Literal["reject", "clamp"] = "reject") -> None:
+                 non_finite: NonFinitePolicy = NonFinitePolicy.reject) -> None:
         \doc
 
 # The output precision depends on dtype. Only index-based nanosecond windows

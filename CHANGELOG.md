@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- C++ and Python writers now accept a `non_finite` policy for floating-point
-  samples. The default `reject` still raises an error. Use `clamp` to map NaN
+- C++ and Python writers now accept a `NonFinitePolicy` enum for the `non_finite`
+  option. The default `reject` still raises an error. Use `clamp` to map NaN
   and negative infinity to the lower physical endpoint and positive infinity
   to the upper endpoint.
 - Python wheels include type hints for readers, writers, metadata and NumPy
