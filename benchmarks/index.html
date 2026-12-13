@@ -120,7 +120,12 @@ details p{margin-top:9px}
 #recordName:hover{text-decoration:underline}
 #recordName{font-size:13px}
 #recordInfo{margin-top:10px}
-#slider{flex:1;accent-color:var(--brand);min-width:0}
+.public .sweep{display:none}
+.public #plot{height:clamp(330px,42vh,418px);cursor:default}
+#plot .bar-value{font-weight:650;fill:var(--text)}
+#plot .bar-name{font-weight:550}
+#plot .compact text{font-size:10px}
+.public #recordInfo{border-top:1px solid var(--line);padding-top:12px}
 .sheet.public .panels{grid-template-columns:minmax(0,1fr) 390px}
 @media(max-width:1020px){
   .sheet.public .panels{grid-template-columns:minmax(0,1fr) 350px}
@@ -137,9 +142,7 @@ details p{margin-top:9px}
   .public .item>span:first-child span{min-width:0;overflow-wrap:anywhere}
   .public .item i{flex-shrink:0}
   .public .row{flex-wrap:wrap}
-  .public .sweep{gap:4px}
-  .public #positions{gap:1px}
-  .public #positions button{padding-inline:3px;flex:1}
+  .public #plot{height:300px}
 }
 </style>
 </head>
@@ -179,7 +182,6 @@ details p{margin-top:9px}
         <div class="sweep">
           <button id="play"></button><span class="sub" id="time"></span>
           <div id="positions"></div>
-          <input id="slider" type="range" min="0" hidden>
         </div>
         <p class="sub" id="recordInfo" hidden><a id="recordName"></a></p>
       </section>
@@ -213,7 +215,7 @@ let rows = [], hidden = new Set(), xs = [];
 const duration = (s, long=false) => s<60 ? s+tr(long?" sec":"s"," 秒") : (s/60)+tr(long?" min":"m",long?" 分钟":" 分");
 const isPublic = () => dataset!=="synthetic";
 const randomRead = () => isPublic() && state.work==="digital64";
-const last = () => isPublic() ? rows[0].ms.length-1 : zoom ? data.seconds.findLastIndex(s => s<=120) : data.seconds.length-1;
+const last = () => zoom ? data.seconds.findLastIndex(s => s<=120) : data.seconds.length-1;
 const speedup = () => !isPublic() && state.metric==="speed";
 const value = (row, i) => !speedup() ? row.ms[i] : reference().ms[i]/row.ms[i];
 const reference = () => rows.find(r => r.name===base);
@@ -279,23 +281,20 @@ function recording(){
   $("recordName").href=sources[dataset];
   const random=randomRead();
   const unit=random?"µs":"ms";
-  const axis=random?tr("Request number","请求序号"):tr("Measurement number","测量序号");
+  const statistic=random?tr("P95 latency","P95 延迟"):tr("Median time","中位耗时");
   $("chartTitle").textContent=recordNames[dataset]+"  ·  "+metrics[state.work];
-  $("unit").textContent=tr("Time","耗时")+" ("+unit+")  ·  "+axis+" 1–"+(random?file.windows:file.repeats);
-  $("time").textContent=axis;
+  $("unit").textContent=statistic+" ("+unit+")  ·  "+(random?file.windows+tr(" requests"," 次请求"):file.repeats+tr(" measurements"," 次测量"))+tr("  ·  Lower is faster","  ·  越低越快");
   $("units").textContent=unit;
-  $("note").textContent=random?
-    tr("Each point is a single request. Speedups compare P95 latency.","每个点代表一次随机请求。加速比按 P95 耗时计算。"):
-    tr("Each point is one measurement on the same file. Speedups compare medians.","每个点都是对同一份文件的一次测量。加速比按中位耗时计算。");
+  $("note").textContent=tr("Select a row to hide or show a bar. Speedups use the selected baseline.","点击库名可隐藏或显示对应的柱子。加速比为基准耗时除以该项耗时。");
   $("method").textContent=tr(
-    "One original file per dataset. Full read covers all channels at their native rates. After one warm-up, each reader records "+file.repeats+" timings including open and close. The horizontal axis follows each reader’s own measurement order. Random access uses the same "+file.windows+" requests for 64 digital samples on an open reader. CSV includes individual observations and summaries.",
-    "每个数据集使用一份原始文件，全量读取覆盖所有通道的完整记录，保留原始采样率。各库预热一次后测量 "+file.repeats+" 次，含打开与关闭。横轴按各库自己的测量顺序排列。随机读取在已打开的文件上执行相同的 "+file.windows+" 次请求，每次读取单通道连续 64 个数字样本。CSV 包含逐次耗时和汇总结果。");
+    "One original file per dataset. Full read covers all channels at their native rates. Full read, preview and open use the median of "+file.repeats+" measurements after one warm-up, including open and close. Random access uses the same "+file.windows+" requests for 64 digital samples on an open reader and reports P95 latency. CSV includes individual observations and summaries.",
+    "每个数据集使用一份原始文件，全量读取覆盖所有通道的完整记录，保留原始采样率。全量读取、前 10 秒和打开文件均预热一次后测量 "+file.repeats+" 次，取单次操作耗时的中位数，含打开与关闭。随机读取在已打开的文件上执行相同的 "+file.windows+" 次请求，每次读取单通道连续 64 个数字样本，取 P95 延迟。CSV 包含逐次耗时和汇总结果。");
   $("versions").textContent=[file.platform,...Object.entries(file.versions).map(([k,v])=>k+" "+v)].join(" · ");
   const colors=palette();
   return ["fastbdf C++","fastbdf","fastbdf C++ mapped","fastbdf-mapped","edfio","EDFlib","pyEDFlib"].map((name,i)=>({
     name:displayName(name), ms:file.observations[state.work][name], summary:file.times[state.work][name],
-    color:colors[i], dashed:i===1 || i===3
-  }));
+    color:colors[i]
+  })).sort((a,b)=>a.summary-b.summary);
 }
 function publicCsv(){
   const file=data.public[dataset];
@@ -314,7 +313,6 @@ function choices(id, entries) {
   const items = Object.entries(entries).map(([key,name]) => button(name, () => {
     if (state[id]===key) return;
     state[id]=key;
-    if(id==="work") index=0;
     if (id==="mode" || (id==="op" && state.mode!=="all")) {
       base = state.mode==="all" ? "EDFlib" : defaults[state.op];
       hidden.clear();
@@ -358,9 +356,6 @@ function synthetic(){
   $("versions").textContent=[data.platform,...Object.entries(data.versions).map(([k,v])=>k+" "+v)].join(" · ");
   return series();
 }
-function axisValues(){
-  return isPublic()?rows[0].ms.map((_,i)=>i+1):data.seconds.slice(0,last()+1);
-}
 function render() {
   stop();
   const real=isPublic(), all=real || state.mode==="all";
@@ -376,22 +371,18 @@ function render() {
   $("base").ariaLabel=$("vs").textContent;
   $("base").replaceChildren(...rows.map(r=>new Option(r.name,r.name,false,r.name===base)));
   $("plot").ariaLabel=$("chartTitle").textContent+" · "+$("unit").textContent;
-  const axis=axisValues();
-  const slider=real && axis.length>10;
-  $("positions").hidden=slider;
-  $("slider").hidden=!slider;
-  $("slider").max=last();
-  $("slider").ariaLabel=$("time").textContent;
-  $("positions").replaceChildren(...(slider?[]:axis.map((s,i)=>button(real?s:duration(s),()=>{
-    stop();select(i);if(real) showTip(xs[i]);
-  },index===i))));
+  if(!real){
+    $("positions").replaceChildren(...data.seconds.slice(0,last()+1).map((s,i)=>button(duration(s),()=>{
+      stop();select(i);
+    },index===i)));
+  }
   $("reference").textContent=tr("vs ","基准  ")+base;
   $("series").textContent=all?tr("Library","库"):tr("Configuration","参数");
   $("factor").textContent=tr("Speedup","加速比");
   $("all").textContent=tr("Show all","全部显示");
   $("focus").textContent=real?tr("Only fastbdf","只看 fastbdf"):all?tr("fastbdf + baseline","只看 fastbdf 和基准"):tr("Best + baseline","只看最快和基准");
   $("more").textContent=tr("Method & environment","测试方法与环境");
-  const ranking=rows.slice().sort((a,b)=>(a.summary??a.ms.at(-1))-(b.summary??b.ms.at(-1)));
+  const ranking=real?rows:rows.slice().sort((a,b)=>a.ms.at(-1)-b.ms.at(-1));
   $("rank").replaceChildren(...ranking.map(row=>{
     const el=button("",()=>{
       if(hidden.has(row.name)) hidden.delete(row.name);
@@ -419,11 +410,11 @@ function select(i) {
   index=i;
   $("tip").hidden=true;
   $("duration").textContent=isPublic()?(randomRead()?"P95":tr("Median","中位数")):duration(data.seconds[i],true);
-  $("slider").value=i;
-  $("slider").ariaValueText=String(i+1);
-  [...$("positions").children].forEach((b,j)=>b.setAttribute("aria-pressed",j===i));
-  $("cursor").setAttribute("x1",xs[i]);
-  $("cursor").setAttribute("x2",xs[i]);
+  if(!isPublic()){
+    [...$("positions").children].forEach((b,j)=>b.setAttribute("aria-pressed",j===i));
+    $("cursor").setAttribute("x1",xs[i]);
+    $("cursor").setAttribute("x2",xs[i]);
+  }
   const scale=r=>r.summary??value(r,i);
   const max=Math.max(...rows.filter(r=>!hidden.has(r.name)).map(scale));
   for (const row of rows) {
@@ -435,9 +426,9 @@ function select(i) {
     el.children[2].textContent=factor(ratio);
     el.children[2].className=ratio>1?"gain":"";
     el.children[3].style.width="calc((100% - 40px) * "+(scale(row)/max)+")";
-    if (visible) {
+    if (visible && !isPublic()) {
       row.group.querySelectorAll("circle").forEach((c,j)=>{
-        c.setAttribute("r",randomRead()?(j===i?3.5:0):(j===i?4.2:2.6)+(row.dashed?2:0));
+        c.setAttribute("r",(j===i?4.2:2.6)+(row.dashed?2:0));
         c.setAttribute("fill",row.dashed?"none":row.color);
       });
     }
@@ -448,13 +439,16 @@ function formatTime(ms){
 }
 function draw() {
   const svg=$("plot"), w=svg.clientWidth, h=svg.clientHeight;
-  const left=43, right=w-20, top=18, bottom=h-39;
   const active=rows.filter(r=>!hidden.has(r.name));
-  const times=axisValues();
-  const origin=isPublic()?1:0;
-  xs=times.map(s=>left+(right-left)*(s-origin)/Math.max(1,times.at(-1)-origin));
-  const speed=speedup();
-  const max=Math.max(speed?1:0,...active.flatMap(r=>times.map((_,i)=>value(r,i))));
+  const bars=isPublic(), speed=speedup();
+  const left=43, right=w-(bars?12:20);
+  const slot=(right-left)/active.length, compact=slot<62;
+  const tilt=bars && slot<50;
+  const top=bars?(tilt?50:28):18;
+  const bottom=h-(bars?(compact?92:65):39);
+  const times=bars?[]:data.seconds.slice(0,last()+1);
+  const max=bars?Math.max(...active.map(r=>r.summary)):
+    Math.max(speed?1:0,...active.flatMap(r=>times.map((_,i)=>value(r,i))));
   const raw=(max||1)/(h>300?5:4), power=10**Math.floor(Math.log10(raw));
   const step=power*([1,1.5,2,2.5,3,4,5,6,8].find(v=>v*power>=raw) || 10);
   const ticks=Math.ceil(max/step);
@@ -468,21 +462,43 @@ function draw() {
     html+=text(left-9,y(v)+4,+(randomRead()?v*1000:v).toPrecision(4)+(speed?"×":""),"end");
   }
   if(speed)html+=line(left,y(1),right,y(1),'stroke="var(--muted)" stroke-dasharray="3 4"');
-  if(isPublic()){
-    const step=times.length>10?Math.ceil(times.length/5):1;
-    for(let i=0;i<times.length;i++){
-      if(i===0 || i===times.length-1 || ((i+1)%step===0 && times.length-1-i>=step/2))
-        html+=text(xs[i],bottom+23,times[i]);
-    }
-  }else for(const s of (zoom?[0,30,60,90,120]:[0,120,240,360,480,600])){
+  for(const r of rows)r.group=null;
+  if(bars){
+    const width=Math.min(78,slot*0.64);
+    xs=active.map((_,i)=>left+(i+0.5)*slot);
+    active.forEach((row,i)=>{
+      const x=xs[i], height=bottom-y(row.summary);
+      const parts=row.name.replace(" · "," ").split(" ");
+      const label=formatTime(row.summary);
+      html+='<g class="'+(compact?'compact':'')+'">';
+      html+='<rect x="'+(x-width/2)+'" y="'+y(row.summary)+'" width="'+width+'" height="'+height+'" rx="'+Math.min(5,height/4)+'" fill="'+row.color+'"/>';
+      const valuePosition=tilt?'transform="translate('+x+' '+(y(row.summary)-7)+') rotate(-60)"':
+        'x="'+x+'" y="'+(y(row.summary)-8)+'" text-anchor="middle"';
+      html+='<text class="bar-value" '+valuePosition+'>'+label+'</text>';
+      if(compact){
+        const name=parts.length===3?[parts[0]+" "+parts[1],parts[2]]:[row.name];
+        html+='<text class="bar-name" transform="translate('+x+' '+(bottom+12)+') rotate(-65)" text-anchor="end">';
+        name.forEach((part,j)=>{html+='<tspan x="0" dy="'+(j?12:0)+'">'+part+'</tspan>'});
+        html+='</text>';
+      }else{
+        parts.forEach((part,j)=>{html+='<text class="bar-name" x="'+x+'" y="'+(bottom+18+j*16)+'" text-anchor="middle">'+part+'</text>'});
+      }
+      html+='</g>';
+    });
+    svg.innerHTML=html;
+    active.forEach((r,i)=>r.group=svg.querySelectorAll("g")[i]);
+    select(index);
+    return;
+  }
+  xs=times.map(s=>left+(right-left)*s/times.at(-1));
+  for(const s of (zoom?[0,30,60,90,120]:[0,120,240,360,480,600])){
     html+=text(left+(right-left)*s/times.at(-1),bottom+23,s===0?"0":zoom?s+"s":s/60+"m");
   }
   html+=line(0,top,0,bottom,'id="cursor" stroke="var(--muted)" stroke-dasharray="3 4"');
-  for (const r of rows) r.group=null;
   for(const r of active.slice().reverse()){
     const points=xs.map((x,i)=>[x,y(value(r,i))]);
     html+=`<g stroke="${r.color}" stroke-width="2"><polyline fill="none" points="${points.join(" ")}"
-      stroke-width="${randomRead()?1.4:r.name.startsWith("fastbdf")?3.5:2.5}" stroke-linejoin="round" ${r.dashed?'stroke-dasharray="7 5"':""}/>`;
+      stroke-width="${r.name.startsWith("fastbdf")?3.5:2.5}" stroke-linejoin="round" ${r.dashed?'stroke-dasharray="7 5"':""}/>`;
     html+=points.map(([x,y])=>`<circle cx="${x}" cy="${y}"/>`).join("")+"</g>";
   }
   svg.innerHTML=html;
@@ -493,39 +509,50 @@ function stop(){
   clearInterval(timer);
   timer=null;
   $("play").textContent="▶";
-  $("play").ariaLabel=isPublic()?tr("Play observations","逐次播放测量结果"):tr("Play durations","依次播放各时长");
+  $("play").ariaLabel=tr("Play durations","依次播放各时长");
 }
 $("play").onclick=()=>{
   if(timer){stop();return}
   if(index===last()) select(0);
-  if(isPublic())showTip(xs[index]);
   $("play").textContent="Ⅱ";
   $("play").ariaLabel=tr("Pause","暂停");
   timer=setInterval(()=>{
     select(index+1);
-    if(isPublic())showTip(xs[index]);
     if(index===last())stop();
-  },randomRead()?120:1200);
+  },1200);
 };
 $("plot").onpointermove=$("plot").onpointerdown=e=>{
   stop();
   const x=e.clientX-$("plot").getBoundingClientRect().left;
   const nearest=xs.reduce((best,v,i)=>Math.abs(x-v)<Math.abs(x-xs[best])?i:best,0);
-  if(nearest!==index)select(nearest);
-  showTip(x);
-};
-$("slider").oninput=e=>{stop();select(+e.target.value);showTip(xs[index])};
-function showTip(x){
   const tip=$("tip");
-  const label=isPublic()?$("time").textContent+" "+(index+1):duration(data.seconds[index],true);
-  tip.textContent=label+" · "+(speedup()?"×":$("units").textContent);
-  for(const r of rows.filter(r=>!hidden.has(r.name)).sort((a,b)=>a.ms[index]-b.ms[index])){
-    const line=document.createElement("div"), label=document.createElement("span");
-    label.style.color=r.color;
-    label.textContent=r.name;
-    const v=value(r,index);
-    line.append(label,isPublic()?formatTime(v):v.toFixed(v<1?3:2));
-    tip.append(line);
+  if(isPublic()){
+    const row=rows.filter(r=>r.group)[nearest];
+    const unit=" "+$("units").textContent;
+    tip.textContent=row.name;
+    const info=[
+      [$("duration").textContent,formatTime(row.summary)+unit],
+      [tr("Min","最短"),formatTime(Math.min(...row.ms))+unit],
+      [tr("Max","最长"),formatTime(Math.max(...row.ms))+unit],
+      [tr("Speedup","加速比"),factor(reference().summary/row.summary)]
+    ];
+    for(const [label,value] of info){
+      const line=document.createElement("div"), name=document.createElement("span");
+      name.textContent=label;
+      line.append(name,value);
+      tip.append(line);
+    }
+  }else{
+    if(nearest!==index)select(nearest);
+    tip.textContent=duration(data.seconds[index],true)+" · "+(speedup()?"×":"ms");
+    for(const r of rows.filter(r=>!hidden.has(r.name)).sort((a,b)=>a.ms[index]-b.ms[index])){
+      const line=document.createElement("div"), label=document.createElement("span");
+      label.style.color=r.color;
+      label.textContent=r.name;
+      const v=value(r,index);
+      line.append(label,v.toFixed(v<1?3:2));
+      tip.append(line);
+    }
   }
   tip.hidden=false;
   const width=$("plot").clientWidth, offset=tip.offsetWidth;
@@ -539,7 +566,7 @@ $("base").onchange=e=>{base=e.target.value;hidden.delete(base);render()};
 $("all").onclick=()=>{stop();hidden.clear();draw()};
 $("focus").onclick=()=>{
   stop();
-  const best=rows.reduce((a,b)=>a.ms[index]<b.ms[index]?a:b);
+  const best=!isPublic() && rows.reduce((a,b)=>a.ms[index]<b.ms[index]?a:b);
   const keep=isPublic()?rows.filter(r=>r.name.startsWith("fastbdf")).map(r=>r.name):
     state.mode==="all"?[base,"fastbdf C++","fastbdf Python"]:[base,best.name];
   hidden=new Set(rows.map(r=>r.name).filter(n=>!keep.includes(n)));
