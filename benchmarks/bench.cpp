@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -25,15 +26,20 @@
 #endif
 
 #include <benchmark/benchmark.h>
+#ifdef WITH_BIOSIG
+#    include <biosig.h>
+#endif
 #include <edflib.h>
 
 #include <fastbdf/detail/sample_codec.hpp>
 #include <fastbdf/fastbdf.hpp>
-#include <fastbdf_test/temp_directory.hpp>
+#include <fastbdf_dev/temp_directory.hpp>
 
 namespace
 {
 using Clock = std::chrono::steady_clock;
+// Google Benchmark reports SkipWithError in the output but does not set the process exit code.
+bool failed = false;
 constexpr unsigned channels = 16;
 constexpr unsigned spr = 1024;
 constexpr unsigned windows = 512;
@@ -61,6 +67,216 @@ struct EdfReader
               static_cast<int>(out.size()));
     }
 };
+
+#ifdef WITH_BIOSIG
+struct BioReader
+{
+    static void close(HDRTYPE* h)
+    {
+        sclose(h);
+        destructHDR(h);
+    }
+
+    std::unique_ptr<HDRTYPE, decltype(&close)> header;
+
+    BioReader(const std::filesystem::path& path, std::size_t count)
+        : header(sopen(path.string().c_str(), "r", nullptr), close)
+    {
+        auto* h = header.get();
+        check(h && !biosig_check_error(h) && h->NS == count);
+        biosig_reset_flag(h, BIOSIG_FLAG_OVERFLOWDETECTION | BIOSIG_FLAG_ROW_BASED_CHANNELS | BIOSIG_FLAG_UCAL);
+        for (std::size_t ch = 0; ch < count; ++ch) {
+            // BioSig disables the BioSemi Status channel by default.
+            h->CHANNEL[ch].OnOff = 1;
+            check(h->CHANNEL[ch].SPR && h->SPR % h->CHANNEL[ch].SPR == 0);
+        }
+    }
+
+    void physical(std::span<const std::size_t> sizes, std::vector<std::unique_ptr<double[]>>& storage,
+                  std::vector<std::span<double>>& rows)
+    {
+        auto* h = header.get();
+        const auto spr = h->CHANNEL[0].SPR;
+        const auto records = (sizes.front() + spr - 1) / spr;
+        const auto samples = records * h->SPR;
+        check(samples && samples <= std::numeric_limits<std::size_t>::max() / sizes.size());
+        auto* buffer = storage.emplace_back(std::make_unique_for_overwrite<double[]>(samples * sizes.size())).get();
+        check(sread(buffer, 0, records, h) == records);
+        check(h->data.size[0] == samples && h->data.size[1] == sizes.size());
+        for (std::size_t ch = 0; ch < sizes.size(); ++ch) {
+            auto* data = buffer + ch * samples;
+            const auto stride = h->SPR / h->CHANNEL[ch].SPR;
+            check(sizes[ch] <= records * h->CHANNEL[ch].SPR);
+            // BioSig repeats the slower Sleep-EDF channels on its common time grid.
+            if (stride > 1) {
+                for (std::size_t i = 0; i < sizes[ch]; ++i)
+                    data[i] = data[i * stride];
+            }
+            rows.emplace_back(data, sizes[ch]);
+        }
+    }
+
+    void cache_codes()
+    {
+        auto* h = header.get();
+        biosig_set_flag(h, BIOSIG_FLAG_UCAL);
+        const auto records = static_cast<std::size_t>(h->NRec);
+        check(sread(nullptr, 0, records, h) == records);
+        check(h->data.size[0] == records * h->SPR && h->data.size[1] == h->NS);
+    }
+
+    void read(unsigned ch, std::size_t offset, std::span<std::int32_t> out)
+    {
+        auto* h = header.get();
+        const auto* data = h->data.block + ch * h->data.size[0];
+        const auto stride = h->SPR / h->CHANNEL[ch].SPR;
+        check(offset + out.size() <= h->data.size[0] / stride);
+        for (std::size_t i = 0; i < out.size(); ++i)
+            out[i] = static_cast<std::int32_t>(data[(offset + i) * stride]);
+    }
+};
+#endif
+
+// Run the same windows and channel offsets as library_reads.py on the original file.
+// All native paths return fresh float64 rows at each channel's own rate.
+void public_reads(const std::filesystem::path& path)
+{
+    unsigned repeats, count;
+    check(bool(std::cin >> repeats >> count) && repeats && count);
+    std::vector<std::pair<unsigned, std::size_t>> requests(count);
+    for (auto& [channel, offset] : requests)
+        check(bool(std::cin >> channel >> offset));
+
+    fastbdf::Reader source(path);
+    std::vector<std::size_t> ids(source.signals().size());
+    std::iota(ids.begin(), ids.end(), 0);
+    const auto end = source.header().record_duration * static_cast<std::int64_t>(source.record_count());
+    using Block = std::array<std::int32_t, 64>;
+    std::vector<Block> codes(count);
+    std::vector<std::vector<double>> reference(ids.size());
+    {
+        EdfReader oracle(path);
+        check(oracle.header->edfsignals == static_cast<int>(ids.size()));
+        for (auto ch : ids) {
+            check(source.sample_count(ch) <= std::numeric_limits<int>::max());
+            reference[ch].resize(source.sample_count(ch));
+            const auto n = static_cast<int>(reference[ch].size());
+            check(edfread_physical_samples(oracle.header->handle, ch, n, reference[ch].data()) == n);
+        }
+        for (unsigned i = 0; i < count; ++i)
+            oracle.read(requests[i].first, requests[i].second, codes[i]);
+    }
+    benchmark::AddCustomContext("EDFlib", std::to_string(edflib_version()));
+    std::vector<std::string> engines{"fastbdf C++", "fastbdf C++ mapped", "EDFlib"};
+#ifdef WITH_BIOSIG
+    engines.emplace_back("BioSig");
+    const auto version = get_biosig_version();
+    benchmark::AddCustomContext("BioSig", std::to_string(version >> 16 & 255) + "." +
+                                              std::to_string(version >> 8 & 255) + "." + std::to_string(version & 255));
+#endif
+    for (const auto& engine : engines) {
+        const bool edf = engine == "EDFlib";
+        const auto access =
+            engine == "fastbdf C++ mapped" ? fastbdf::FileAccess::mapped : fastbdf::FileAccess::positional;
+        for (const std::string work : {"open", "first10s", "full", "digital64"}) {
+            auto run = [&, work, access, edf, engine](benchmark::State& state) {
+                if (work == "digital64") {
+                    std::vector<Block> result(count);
+                    std::vector<double> elapsed(count);
+                    auto measure = [&](auto read) {
+                        for (auto _ : state) {
+                            for (unsigned i = 0; i < count; ++i) {
+                                const auto [ch, offset] = requests[i];
+                                auto begin = Clock::now();
+                                read(ch, offset, result[i]);
+                                elapsed[i] = std::chrono::duration<double, std::nano>(Clock::now() - begin).count();
+                            }
+                        }
+                    };
+                    // Warm the same first request as the Python readers.
+#ifdef WITH_BIOSIG
+                    if (engine == "BioSig") {
+                        BioReader reader(path, ids.size());
+                        // Match the synthetic BioSig adapter. Requests measure cached slices.
+                        reader.cache_codes();
+                        reader.read(requests.front().first, requests.front().second, result.front());
+                        measure([&](unsigned ch, std::size_t offset, Block& out) { reader.read(ch, offset, out); });
+                    }
+                    else
+#endif
+                        if (edf) {
+                        EdfReader reader(path);
+                        reader.read(requests.front().first, requests.front().second, result.front());
+                        measure([&](unsigned ch, std::size_t offset, Block& out) { reader.read(ch, offset, out); });
+                    }
+                    else {
+                        fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, access);
+                        check(reader.read_at(requests.front().first, requests.front().second, result.front()) == 64);
+                        measure([&](unsigned ch, std::size_t offset, Block& out) {
+                            check(reader.read_at(ch, offset, out) == out.size());
+                        });
+                    }
+                    check(result == codes);
+                    for (unsigned i = 0; i < count; ++i)
+                        state.counters["request_" + std::to_string(i)] = elapsed[i];
+                    return;
+                }
+                const bool open_only = work == "open";
+                const fastbdf::TimeRange range{{}, work == "full" ? end : std::chrono::seconds{10}};
+                std::vector<std::size_t> sizes;
+                for (auto ch : ids)
+                    sizes.push_back(source.sample_index_at_or_after(ch, range.end));
+                std::vector<std::unique_ptr<double[]>> storage;
+                std::vector<std::span<double>> rows;
+                auto allocate = [&] {
+                    for (auto n : sizes) {
+                        storage.push_back(std::make_unique_for_overwrite<double[]>(n));
+                        rows.emplace_back(storage.back().get(), n);
+                    }
+                };
+                for (auto _ : state) {
+#ifdef WITH_BIOSIG
+                    if (engine == "BioSig") {
+                        BioReader reader(path, ids.size());
+                        if (open_only) continue;
+                        reader.physical(sizes, storage, rows);
+                    }
+                    else
+#endif
+                        if (edf) {
+                        EdfReader reader(path);
+                        if (open_only) continue;
+                        allocate();
+                        for (auto ch : ids) {
+                            const auto n = static_cast<int>(sizes[ch]);
+                            check(edfread_physical_samples(reader.header->handle, ch, n, rows[ch].data()) == n);
+                        }
+                    }
+                    else {
+                        fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, access);
+                        if (open_only) continue;
+                        allocate();
+                        reader.read_physical_into(ids, range, rows);
+                    }
+                }
+                for (std::size_t ch = 0; ch < rows.size(); ++ch) {
+                    const auto& spec = source.signals()[ch];
+                    const auto tol = 64 * std::numeric_limits<double>::epsilon() *
+                                     std::max(std::abs(spec.physical_range.min), std::abs(spec.physical_range.max));
+                    for (std::size_t j = 0; j < rows[ch].size(); ++j) {
+                        const auto expected = reference[ch][j];
+                        check(std::abs(rows[ch][j] - expected) <= tol + std::abs(expected) * 1e-12);
+                    }
+                }
+            };
+            benchmark::RegisterBenchmark((work + "/" + engine).c_str(), run)
+                ->Iterations(1)
+                ->Repetitions(work == "digital64" ? 1 : repeats + 1)
+                ->UseRealTime();
+        }
+    }
+    benchmark::RunSpecifiedBenchmarks();
+}
 
 struct Dataset
 {
@@ -165,6 +381,7 @@ void Write(benchmark::State& state)
         state.SetBytesProcessed(state.iterations() * data.records * std::int64_t(channels) * spr * 3);
     }
     catch (const std::exception& error) {
+        failed = true;
         state.SkipWithError(error.what());
     }
 }
@@ -305,6 +522,7 @@ void Read(benchmark::State& state)
         state.counters["checksum"] = static_cast<double>(checksum);
     }
     catch (const std::exception& error) {
+        failed = true;
         state.SkipWithError(error.what());
     }
 }
@@ -348,7 +566,7 @@ void DecodeSamples(benchmark::State& state)
 
 void ShortReadAcrossRecords(benchmark::State& state)
 {
-    fastbdf_test::TempDirectory directory;
+    fastbdf_dev::TempDirectory directory;
     const auto path = directory.path() / "boundary.edf";
     const auto samples = static_cast<std::uint32_t>(state.range(0));
     fastbdf::RecordingInfo info{.format = state.range(1) ? fastbdf::Format::edf_plus : fastbdf::Format::edf};
@@ -373,6 +591,11 @@ void ShortReadAcrossRecords(benchmark::State& state)
 int main(int argc, char** argv)
 {
     benchmark::Initialize(&argc, argv);
+    if (argc == 3 && std::string_view(argv[1]) == "public") {
+        public_reads(argv[2]);
+        benchmark::Shutdown();
+        return 0;
+    }
     unsigned records = 1000;
     if (argc == 2) {
         const std::string_view text = argv[1];
@@ -409,4 +632,5 @@ int main(int argc, char** argv)
         std::cerr << "Peak working set (whole benchmark process): " << memory.PeakWorkingSetSize / 1048576.0
                   << " MiB\n";
 #endif
+    return failed ? 1 : 0;
 }

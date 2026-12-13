@@ -30,6 +30,7 @@ include = [
     "/pyproject.toml", "/LICENSE", "/CHANGELOG.md", "/CMakeLists.txt", "/vcpkg.json",
     "/include/fastbdf/**/*.hpp",
     "/python/CMakeLists.txt", "/python/*.cpp", "/python/stubgen.patterns", "/python/README.md",
+    "/tools/include/fastbdf_dev/temp_directory.hpp",
     "/tests/**/CMakeLists.txt", "/tests/**/*.cpp", "/tests/**/*.hpp", "/tests/*.py",
     "/assets/README.md", "/assets/biosemi/*.bdf",
 ]
@@ -75,7 +76,9 @@ init = "python .cppkits/tools/dev.py prepare"
 configure = "cmake --preset dev"
 build = { cmd = "cmake --build --preset dev", depends-on = ["configure"] }
 test = { cmd = "ctest --preset dev", depends-on = ["build"] }
-bench = { cmd = "ctest --preset bench", depends-on = ["build"] }
+configure-bench = { cmd = "cmake --preset bench", depends-on = ["init"] }
+build-bench = { cmd = "cmake --build --preset bench", depends-on = ["configure-bench"] }
+bench = { cmd = "build/bench/bin/fastbdf_bench", depends-on = ["build-bench"] }
 
 [tool.pixi.feature.mne.dependencies]
 python = "3.12.*"
@@ -86,28 +89,28 @@ nanobind = ">=3.1.0,<4"
 scikit-build-core = ">=1.1.2,<2"
 pip = ">=26.2.2,<27"
 pyedflib = ">=0.1.40,<0.2"
+pyperf = ">=2.7,<3"
 
 [tool.pixi.feature.mne.tasks]
-configure-comparison = { cmd = "cmake -S benchmarks/comparison -B build/comparison -DCMAKE_BUILD_TYPE=Release" }
+configure-comparison = { cmd = "cmake -S benchmarks/comparison -B build/comparison -DCMAKE_BUILD_TYPE=Release", depends-on = ["init"] }
 build-comparison = { cmd = "cmake --build build/comparison --config Release", depends-on = ["configure-comparison"] }
-bench-comparison = { cmd = "ctest --test-dir build/comparison -C Release --output-on-failure", depends-on = ["install-binding", "build-comparison"], description = "Benchmark the checkout against all five EDF/BDF libraries in the README" }
+bench-comparison = { cmd = "python benchmarks/comparison/run.py --native build/comparison/bin/comparison --output build/comparison", depends-on = ["install-binding", "build-comparison"], description = "Run Google Benchmark and pyperf, validate results and generate the README comparison" }
 install-binding = "python -m pip install --no-build-isolation --no-deps ."
-benchmark = { cmd = "ctest --preset benchmark", depends-on = ["install-binding", "build-mne-bench"], description = "Run the larger-file and native C++ comparison suites" }
+benchmark = { cmd = "python benchmarks/run.py", depends-on = ["install-binding", "build-mne-bench"], description = "Run the larger-file and native C++ comparison suites" }
 test-binding = { cmd = "ctest --preset python-binding", depends-on = ["install-binding", "build-mne"] }
 bench-binding = { cmd = "python benchmarks/python_bench.py", depends-on = ["install-binding"] }
 bench-libraries = { cmd = "python benchmarks/library_reads.py", depends-on = ["install-binding"] }
 configure-mne = "cmake --preset mne"
 build-mne = { cmd = "cmake --build --preset mne", depends-on = ["configure-mne"] }
 test-mne = { cmd = "ctest --preset mne", depends-on = ["build-mne"] }
-configure-mne-bench = "cmake --preset mne-bench"
+configure-mne-bench = { cmd = "cmake --preset mne-bench", depends-on = ["init"] }
 build-mne-bench = { cmd = "cmake --build --preset mne-bench", depends-on = ["configure-mne-bench"] }
-bench-mne = { cmd = "ctest --preset mne-bench", depends-on = ["build-mne-bench"] }
+bench-mne = { cmd = "python benchmarks/mne_bench.py build/mne-bench/bin/fastbdf_mne_bench", depends-on = ["build-mne-bench"] }
 
 [tool.pixi.feature.mne.tasks.benchmark-public]
 description = "Run the benchmark suite with verified Sleep-EDF and BioSemi recordings"
-depends-on = [{ task = "download-data", args = ["sleep-edf", "biosemi"] }, "install-binding"]
-env = { FASTBDF_BENCHMARK_DATA = "$PIXI_PROJECT_ROOT/.cache/datasets" }
-cmd = "cmake --preset mne-bench && cmake --build --preset mne-bench && ctest --preset benchmark"
+depends-on = [{ task = "download-data", args = ["sleep-edf", "biosemi"] }, "install-binding", "build-mne-bench"]
+cmd = "python benchmarks/run.py --public"
 
 [tool.pixi.feature.native.target.win-64.activation]
 scripts = [".cppkits/tools/activate-msvc.bat"]

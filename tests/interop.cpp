@@ -17,8 +17,8 @@
 #include <gtest/gtest.h>
 
 #include <fastbdf/fastbdf.hpp>
+#include <fastbdf_dev/temp_directory.hpp>
 #include <fastbdf_test/edflib_file.hpp>
-#include <fastbdf_test/temp_directory.hpp>
 
 using namespace fastbdf;
 using namespace std::chrono_literals;
@@ -643,7 +643,7 @@ static void verify_writer_formats(const std::filesystem::path& dir, bool bdf)
 class Interop : public testing::TestWithParam<bool>
 {
 protected:
-    fastbdf_test::TempDirectory directory;
+    fastbdf_dev::TempDirectory directory;
 };
 
 TEST(InteropVersion, RequiresEdflib127)
@@ -711,7 +711,7 @@ INSTANTIATE_TEST_SUITE_P(Formats, Interop, testing::Bool(),
 class AnnotationModes : public testing::TestWithParam<std::tuple<bool, std::size_t, AnnotationMode>>
 {
 protected:
-    fastbdf_test::TempDirectory directory;
+    fastbdf_dev::TempDirectory directory;
 };
 
 TEST_P(AnnotationModes, MatchesEdflib)

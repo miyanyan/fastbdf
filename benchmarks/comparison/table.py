@@ -1,4 +1,4 @@
-"""Render the English or Chinese README table from one benchmark JSON report."""
+"""Render the English or Chinese results table from one benchmark JSON report."""
 
 import argparse
 import json
@@ -17,15 +17,16 @@ WORKLOADS = (
 
 
 def table(report, language):
+    engines = report.get("engines", ENGINES)
     chinese = language == "zh"
     titles = ("格式", "场景") if chinese else ("Format", "Workload")
-    yield "| " + " | ".join((*titles, *ENGINES)) + " |"
-    yield "| --- | --- |" + " ---: |" * len(ENGINES)
+    yield "| " + " | ".join((*titles, *engines)) + " |"
+    yield "| --- | --- |" + " ---: |" * len(engines)
     for fmt in ("edf", "bdf"):
         for key, english, translated in WORKLOADS:
             result = report["files"][fmt]["workloads"][key]
             row = [fmt.upper(), translated if chinese else english]
-            for name in ENGINES:
+            for name in engines:
                 if name in result["unavailable"]:
                     row.append("—")
                 else:

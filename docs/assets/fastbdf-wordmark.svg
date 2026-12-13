@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="356" height="96" viewBox="0 0 356 96" role="img" aria-labelledby="title">
+  <title id="title">fastbdf</title>
+  <style>
+    @media (prefers-color-scheme: dark) { g { fill: #f0f4ff; } }
+  </style>
+  <g fill="#131c38" fill-rule="evenodd" transform="translate(5) skewX(-4)">
+    <path id="f" d="M9 81V42H2V30H9V28Q9 9 30 9H39V21H32Q23 21 23 29V30H38V42H23V81Z"/>
+    <path d="M79 30H93V81H79V75Q73 82 63 82C49 82 39 71 39 55.5S49 29 63 29Q73 29 79 36ZM66 42C49 42 49 69 66 69S83 42 66 42Z"/>
+    <path d="M100 66H114Q115 72 124 72Q132 72 132 67C132 58 101 66 101 45Q101 29 123 29Q143 29 145 46H131Q130 40 122 40Q115 40 115 44C115 53 146 45 146 66Q146 82 123 82Q102 82 100 66Z"/>
+    <path d="M157 15H171V30H184V42H171V62Q171 69 178 69H184V81H175Q157 81 157 64V42H150V30H157Z"/>
+    <path id="b" d="M192 10H206V36Q212 29 222 29C236 29 246 40 246 55.5S236 82 222 82Q212 82 206 75V81H192ZM219 42C202 42 202 69 219 69S236 42 219 42Z"/>
+    <use href="#b" transform="translate(498) scale(-1 1)"/>
+    <use href="#f" x="310"/>
+  </g>
+</svg>

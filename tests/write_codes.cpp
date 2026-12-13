@@ -11,8 +11,8 @@
 #include <gtest/gtest.h>
 
 #include <fastbdf/fastbdf.hpp>
+#include <fastbdf_dev/temp_directory.hpp>
 #include <fastbdf_test/edflib_file.hpp>
-#include <fastbdf_test/temp_directory.hpp>
 
 using namespace fastbdf;
 
@@ -185,13 +185,13 @@ void negative_gain(const std::filesystem::path& dir, Format fmt)
 
 TEST(WriteCodes, EdfShortChannelsAndBlocks)
 {
-    fastbdf_test::TempDirectory directory;
+    fastbdf_dev::TempDirectory directory;
     short_edf(directory.path());
 }
 
 TEST(WriteCodes, BdfDigitalAndPackedBlocks)
 {
-    fastbdf_test::TempDirectory directory;
+    fastbdf_dev::TempDirectory directory;
     digital_bdf(directory.path());
 }
 
@@ -201,7 +201,7 @@ class NegativeGain : public testing::TestWithParam<Format>
 
 TEST_P(NegativeGain, PhysicalChannelsAndBlocks)
 {
-    fastbdf_test::TempDirectory directory;
+    fastbdf_dev::TempDirectory directory;
     negative_gain(directory.path(), GetParam());
 }
 

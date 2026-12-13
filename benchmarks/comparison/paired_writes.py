@@ -1,4 +1,4 @@
-"""Compare two installed fastbdf builds using the six-library suite's write workload."""
+"""Compare two installed fastbdf builds on the original 120-second write workload."""
 
 import argparse
 import json
@@ -12,19 +12,18 @@ from time import perf_counter_ns
 
 def worker():
     import numpy as np
-    import run as bench
+    import python_runner as bench
 
-    data = np.random.default_rng(2026).uniform(
-        -90, 90, (bench.CHANNELS, bench.SECONDS * bench.RATE)
-    )
+    labels = [f"EEG {i:02d}" for i in range(16)]
+    data = np.random.default_rng(2026).uniform(-90, 90, (16, 120 * 256))
     with tempfile.TemporaryDirectory() as directory:
         for fmt in sys.stdin:
             path = Path(directory) / ("waves." + fmt.strip())
             path.unlink(missing_ok=True)
             start = perf_counter_ns()
-            bench.write("fastbdf", path, data, None)
+            bench.write("fastbdf Python", path, data, rate=256, labels=labels)
             ns = perf_counter_ns() - start
-            bench.check_written(path, data)
+            bench.check_written(path, data, rate=256, labels=labels)
             print(ns, flush=True)
 
 

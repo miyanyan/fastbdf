@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import platform
+import subprocess
 import tempfile
 import time
 from contextlib import ExitStack, contextmanager
@@ -49,7 +50,7 @@ def synthetic(path, events=()):
 
 
 @contextmanager
-def open_reader(engine, path, bdf, full=False):
+def open_reader(engine, path, bdf, full=False, groups=None):
     if engine in ("fastbdf", "fastbdf-mapped"):
         recording = (
             fastbdf.Reader(path, mapped=True)
@@ -58,6 +59,27 @@ def open_reader(engine, path, bdf, full=False):
         )
         with recording as reader:
             yield reader
+    elif engine == "MNE":
+        import mne
+
+        read = mne.io.read_raw_bdf if bdf else mne.io.read_raw_edf
+        # One Raw per rate avoids interpolation on mixed-rate Sleep-EDF files.
+        with ExitStack() as stack:
+            readers = []
+            for channels in groups:
+                raw = stack.enter_context(
+                    read(
+                        path,
+                        include=[c[1] for c in channels],
+                        stim_channel=None,
+                        preload=False,
+                        verbose="ERROR",
+                    )
+                )
+                if raw.ch_names != [c[1] for c in channels]:
+                    raise ValueError("Unexpected MNE channel order")
+                readers.append((raw, channels))
+            yield readers
     elif engine == "pyEDFlib":
         with pyedflib.EdfReader(str(path)) as reader:
             yield reader
@@ -70,8 +92,8 @@ def open_reader(engine, path, bdf, full=False):
         )
 
 
-def open_close(engine, path, bdf):
-    with open_reader(engine, path, bdf):
+def open_close(engine, path, bdf, groups):
+    with open_reader(engine, path, bdf, groups=groups):
         pass
 
 
@@ -89,13 +111,20 @@ def read_events(engine, reader):
     return tuple((a.onset, a.duration, a.text) for a in reader.annotations)
 
 
-def physical(engine, path, bdf, ids, sizes, stop, full, with_events):
-    with open_reader(engine, path, bdf, full) as reader:
+def physical(engine, path, bdf, ids, sizes, stop, full, with_events, groups=None):
+    with open_reader(engine, path, bdf, full, groups) as reader:
         events = read_events(engine, reader) if with_events else ()
         if engine in ("fastbdf", "fastbdf-mapped"):
             values = reader.read_physical_window(
                 ids, 0, stop * 1_000_000_000, as_list=True
             )
+        elif engine == "MNE":
+            values = [None] * len(ids)
+            for raw, channels in reader:
+                data = raw.get_data(stop=sizes[channels[0][0]])
+                for (ch, _, scale, *_), row in zip(channels, data, strict=True):
+                    row *= scale
+                    values[ch] = row
         elif engine == "pyEDFlib":
             values = [
                 reader.readSignal(i, n=n) for i, n in zip(ids, sizes, strict=True)
@@ -117,6 +146,15 @@ def digital(engine, readers, channel, start, rate):
         return out
     if engine == "pyEDFlib":
         return reader.readSignal(channel, start=start, n=64, digital=True)
+    if engine == "MNE":
+        # The Raw API returns physical values. Recover codes using file calibration
+        # inside the timer, then check the exact int32 result against every peer.
+        for raw, channels in reader:
+            for i, (ch, _, scale, gain, offset) in enumerate(channels):
+                if ch == channel:
+                    row = raw.get_data(picks=[i], start=start, stop=start + 64)[0]
+                    return np.rint((row * scale - offset) / gain).astype(np.int32)
+        raise ValueError(f"Missing channel {channel}")
     raw = reader.signals[channel].get_digital_slice(start / rate, (start + 64) / rate)
     # Detach views of edfio's resident signal and return the common int32 dtype.
     return np.array(raw, dtype=np.int32, copy=True)
@@ -136,7 +174,7 @@ def measure(iteration, times, operation, *args):
     return outputs
 
 
-def short_read_sessions(path, bdf, requests, rates, engines, repeats):
+def short_read_sessions(path, bdf, requests, rates, engines, repeats, groups):
     """One reader at a time. Include open, all requests (including setup), and close."""
     sessions = {e: [] for e in engines}
     for run in range(repeats + 1):
@@ -146,7 +184,7 @@ def short_read_sessions(path, bdf, requests, rates, engines, repeats):
             elapsed = []
             codes = []
             begin = time.perf_counter_ns()
-            with open_reader(engine, path, bdf) as reader:
+            with open_reader(engine, path, bdf, groups=groups) as reader:
                 readers = {engine: reader}
                 for channel, offset in requests:
                     start = time.perf_counter_ns()
@@ -169,6 +207,52 @@ def short_read_sessions(path, bdf, requests, rates, engines, repeats):
     return sessions
 
 
+def native_reads(executable, path, repeats, requests, timings):
+    # The C++ process reads the original file. Only request coordinates and
+    # observations cross the process boundary, outside the timed regions.
+    spec = [f"{repeats} {len(requests)}", *(f"{ch} {i}" for ch, i in requests)]
+    result = subprocess.run(
+        [executable, "public", path, "--benchmark_format=json"],
+        input="\n".join(spec) + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    report = json.loads(result.stdout)
+    for row in report["benchmarks"]:
+        if row["run_type"] == "aggregate":
+            continue
+        if (
+            row.get("error_occurred")
+            or row["iterations"] != 1
+            or row["time_unit"] != "ns"
+        ):
+            raise ValueError(row)
+        work, name, _ = row["run_name"].split("/", 2)
+        if work == "digital64":
+            timings[work][name] = [
+                row[f"request_{i}"] / 1e6 for i in range(len(requests))
+            ]
+        elif row["repetition_index"]:
+            timings[work].setdefault(name, []).append(round(row["real_time"]) / 1e6)
+    context = report["context"]
+    names = ["EDFlib", "fastbdf C++", "fastbdf C++ mapped"]
+    if "BioSig" in context:
+        names.append("BioSig")
+    for work, cases in timings.items():
+        expected = len(requests) if work == "digital64" else repeats
+        for name in names:
+            if len(cases[name]) != expected or min(cases[name]) < 0:
+                raise ValueError(f"Invalid native timings for {work}/{name}")
+    versions = {
+        "EDFlib": context["EDFlib"],
+        "Google Benchmark": context["library_version"],
+    }
+    if "BioSig" in context:
+        versions["BioSig"] = context["BioSig"]
+    return versions
+
+
 def benchmark(
     path,
     repeats,
@@ -177,6 +261,7 @@ def benchmark(
     expected_events=(),
     engines=ENGINES,
     include_sessions=False,
+    native=None,
 ):
     with path.open("rb") as stream:
         fixed = stream.read(256)
@@ -197,6 +282,17 @@ def benchmark(
         rates = [reader.sample_rate(i) for i in ids]
         bounds = [max(abs(s.physical_min), abs(s.physical_max)) for s in reader.signals]
         per_record = [s.samples_per_record for s in reader.signals]
+        groups = {}
+        if "MNE" in engines:
+            for i, s in enumerate(reader.signals):
+                gain = (s.physical_max - s.physical_min) / (
+                    s.digital_max - s.digital_min
+                )
+                offset = s.physical_min - gain * s.digital_min
+                scale = 1e6 if s.unit == "uV" else 1
+                groups.setdefault(rates[i], []).append(
+                    (i, s.label, scale, gain, offset)
+                )
         layout = [
             {
                 "label": s.label,
@@ -206,6 +302,7 @@ def benchmark(
             for s in reader.signals
         ]
 
+    groups = list(groups.values())
     duration = Fraction(fixed[244:252].decode().strip())
     eligible = [i for i in ids if counts[i] >= 64]
     if not eligible:
@@ -216,7 +313,7 @@ def benchmark(
         for work in ("open", "first10s", "full", "digital64")
     }
     for run in range(repeats + 1):
-        measure(run, timings["open"], open_close, path, bdf)
+        measure(run, timings["open"], open_close, path, bdf, groups)
     for work in ("first10s", "full"):
         full = work == "full"
         stop = math.ceil((counts[0] // per_record[0]) * duration) if full else 10
@@ -230,7 +327,17 @@ def benchmark(
         )
         for run in range(repeats + 1):
             outputs = measure(
-                run, timings[work], physical, path, bdf, ids, sizes, stop, full, plus
+                run,
+                timings[work],
+                physical,
+                path,
+                bdf,
+                ids,
+                sizes,
+                stop,
+                full,
+                plus,
+                groups,
             )
             for engine, (_, events) in outputs.items():
                 if events != expected_events:
@@ -256,7 +363,10 @@ def benchmark(
         channel = int(rng.choice(eligible))
         requests.append((channel, int(rng.integers(counts[channel] - 64 + 1))))
     with ExitStack() as stack:
-        readers = {e: stack.enter_context(open_reader(e, path, bdf)) for e in engines}
+        readers = {
+            e: stack.enter_context(open_reader(e, path, bdf, groups=groups))
+            for e in engines
+        }
         for run, (ch, start) in enumerate([requests[0], *requests]):
             outputs = measure(
                 run, timings["digital64"], digital, readers, ch, start, rates[ch]
@@ -269,11 +379,13 @@ def benchmark(
                 )
                 np.testing.assert_array_equal(codes, outputs["fastbdf"])
 
+    if native:
+        native_versions = native_reads(native, path, repeats, requests, timings)
     summary = {}
     for work, samples in timings.items():
         percentile = 95 if work == "digital64" else 50
         summary[work] = {
-            e: float(np.percentile(samples[e], percentile)) for e in engines
+            e: float(np.percentile(values, percentile)) for e, values in samples.items()
         }
 
     report = {
@@ -288,9 +400,12 @@ def benchmark(
         "summary_ms": summary,
         "observations_ms": timings,
     }
+    if native:
+        report["native_versions"] = native_versions
+        report["duration_s"] = float(duration * (counts[0] // per_record[0]))
     if include_sessions:
         report["short_read_sessions"] = short_read_sessions(
-            path, bdf, requests, rates, engines, repeats
+            path, bdf, requests, rates, engines, repeats, groups
         )
     return report
 
@@ -303,6 +418,16 @@ def main():
         action="append",
         default=[],
         help="additional classic EDF or BDF",
+    )
+    parser.add_argument(
+        "--public-native",
+        type=Path,
+        help="Google Benchmark executable for --file inputs",
+    )
+    parser.add_argument(
+        "--public-mne",
+        action="store_true",
+        help="Compare MNE on the pinned Sleep-EDF and BioSemi recordings",
     )
     parser.add_argument("--repeats", type=int, default=6)
     parser.add_argument("--windows", type=int, default=200)
@@ -333,6 +458,8 @@ def main():
         "windows": args.windows,
         "files": [],
     }
+    if args.public_mne:
+        report["versions"]["MNE"] = version("mne")
     engines = (*ENGINES, "fastbdf-mapped") if args.include_mapped else ENGINES
     with tempfile.TemporaryDirectory(prefix="fastbdf-bench-") as directory:
         fixtures = []
@@ -348,8 +475,9 @@ def main():
                 args.windows,
                 args.seed,
                 events,
-                engines,
+                (*engines, "MNE") if args.public_mne and path in args.file else engines,
                 args.include_sessions,
+                args.public_native if path in args.file else None,
             )
             report["files"].append(result)
             print(path.name, json.dumps(result["summary_ms"]), flush=True)

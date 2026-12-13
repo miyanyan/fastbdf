@@ -90,8 +90,7 @@ For MNE-Python 1.13.2 the Python drivers returned matching float64 matrices in v
 Check out commit `a07835c`. Use the locked Pixi environment and the same public files as the [baseline report](benchmark-2026-12-07.md#python-waveform-io). Run the first two timing commands as separate processes. Appending `--include-sessions` collects the additional isolated-reader measurements. Its JSON `short_read_sessions` fields are archived separately above.
 
 ```powershell
-cmake --preset dev
-cmake --build --preset dev
+pixi run --locked build-bench
 pixi run --locked -e mne install-binding
 $argsRead = @('--include-mapped', '--repeats', '9', '--windows', '240', '--seed', '2026',
               '--file', 'build/public-fixtures/SC4001E0-PSG-complete.edf',
@@ -99,7 +98,7 @@ $argsRead = @('--include-mapped', '--repeats', '9', '--windows', '240', '--seed'
 pixi run --locked -e mne python benchmarks/library_reads.py @argsRead --json python-reads.json
 pixi run --locked -e mne python benchmarks/library_reads.py @argsRead --json python-repeat.json
 pixi run --locked -e mne python benchmarks/library_reads.py @argsRead --include-sessions --json sessions.json
-build/dev/benchmarks/Release/fastbdf_bench.exe 1000 '--benchmark_filter=^(fastbdf|EDFlib)/(write|scan_single|scan_all|full_window|random_windows|random_request_p95|first_screen_p95)/' --benchmark_min_warmup_time=0.1 --benchmark_min_time=0.15s --benchmark_repetitions=7 --benchmark_enable_random_interleaving=true --benchmark_display_aggregates_only=true --benchmark_out=native.json --benchmark_out_format=json
+build/bench/bin/fastbdf_bench.exe 1000 '--benchmark_filter=^(fastbdf|EDFlib)/(write|scan_single|scan_all|full_window|random_windows|random_request_p95|first_screen_p95)/' --benchmark_min_warmup_time=0.1 --benchmark_min_time=0.15s --benchmark_repetitions=7 --benchmark_enable_random_interleaving=true --benchmark_display_aggregates_only=true --benchmark_out=native.json --benchmark_out_format=json
 pixi run --locked -e mne python benchmarks/python_bench.py --file build/public-fixtures/sub-001_task-26ByBiosemi_eeg.bdf
 pixi run --locked -e mne bench-mne
 ```

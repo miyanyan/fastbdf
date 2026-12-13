@@ -1,364 +1,300 @@
-"""Compare installed waveform APIs on the same EDF and BDF inputs. See README.md."""
+"""Generate shared fixtures, run Google Benchmark and pyperf, and merge validated results."""
 
 import argparse
-import ctypes as ct
 import hashlib
 import json
-import os
 import platform
+import subprocess
+import sys
 import tempfile
-import time
-from contextlib import contextmanager
+from collections import defaultdict
 from importlib.metadata import version
 from pathlib import Path
 
 import edfio
-import fastbdf
-import mne
 import numpy as np
-import pyedflib
+import pyperf
+from python_runner import (
+    CHANNELS,
+    EVENTS,
+    OPTIONS,
+    PYTHON,
+    RATE,
+    SECONDS,
+    WORK,
+    check_written,
+    write,
+)
+from table import table
 
-RATE = 256
-CHANNELS = 16
-SECONDS = 120
-LABELS = [f"EEG {i:02d}" for i in range(CHANNELS)]
-LIBRARIES = ("fastbdf", "edfio", "pyEDFlib", "MNE", "EDFlib", "BioSig")
-NATIVE = ("EDFlib", "BioSig")
-
-
-class Event(ct.Structure):
-    _fields_ = [
-        ("onset", ct.c_double),
-        ("duration", ct.c_double),
-        ("label", ct.c_char * 64),
-    ]
-
-
-def load_peers(path):
-    lib = ct.CDLL(str(path.resolve()))
-    matrix = np.ctypeslib.ndpointer(np.float64, ndim=2, flags="C_CONTIGUOUS")
-    codes = np.ctypeslib.ndpointer(np.int32, ndim=1, flags="C_CONTIGUOUS")
-    lib.peer_open.argtypes = [ct.c_char_p, ct.c_int, ct.c_int, ct.c_int]
-    lib.peer_open.restype = ct.c_void_p
-    lib.peer_events.argtypes = [ct.c_void_p, ct.POINTER(Event), ct.c_int]
-    lib.peer_close.argtypes = [ct.c_void_p]
-    lib.peer_close.restype = None
-    lib.peer_physical.argtypes = [ct.c_void_p, ct.c_int, matrix]
-    lib.peer_digital64.argtypes = [ct.c_void_p, ct.c_int, ct.c_int, codes]
-    for write in (lib.edf_write, lib.bio_write):
-        write.argtypes = [ct.c_char_p] + [ct.c_int] * 4 + [matrix]
-    return lib
+HERE = Path(__file__).resolve().parent
+FORMATS = ("edf", "bdf")
+CURVE_SECONDS = (15, 30, 60, 120, 300)
 
 
-@contextmanager
-def opened(name, path, lib, full=False, metadata_only=False):
-    bdf = path.suffix == ".bdf"
-    if name in NATIVE:
-        handle = lib.peer_open(
-            os.fsencode(path), name == "BioSig", 0 if metadata_only else CHANNELS, RATE
-        )
-        if not handle:
-            raise OSError(f"{name} could not open {path}")
-        try:
-            yield handle
-        finally:
-            lib.peer_close(handle)
-    elif name == "edfio":
-        yield (
-            edfio.read_bdf(path)
-            if bdf
-            else edfio.read_edf(path, lazy_load_data=not full)
-        )
-    elif name == "MNE":
-        read = mne.io.read_raw_bdf if bdf else mne.io.read_raw_edf
-        with read(path, preload=False, stim_channel=None, verbose="ERROR") as raw:
-            yield raw
-    elif name == "fastbdf":
-        with fastbdf.Reader(path) as reader:
-            yield reader
-    else:
-        with pyedflib.EdfReader(str(path)) as reader:
-            yield reader
-
-
-def physical(name, reader, seconds, lib):
-    n = seconds * RATE
-    if name in NATIVE:
-        out = np.empty((CHANNELS, n))
-        if lib.peer_physical(reader, seconds, out):
-            raise OSError(f"{name} waveform read failed")
-        return out
-    if name == "MNE":
-        return reader.get_data(start=0, stop=n, units="uV")
-    if name == "fastbdf":
-        out = np.empty((CHANNELS, n))
-        reader.read_physical_window_into(list(range(CHANNELS)), 0, seconds * 10**9, out)
-        return out
-    if name == "edfio":
-        return np.stack(
-            [
-                s.data if seconds == SECONDS else s.get_data_slice(0, seconds)
-                for s in reader.signals
-            ]
-        )
-    return np.stack([reader.readSignal(ch, n=n) for ch in range(CHANNELS)])
-
-
-def digital64(name, reader, channel, start, lib):
-    if name in NATIVE:
-        out = np.empty(64, np.int32)
-        if lib.peer_digital64(reader, channel, start, out):
-            raise OSError(f"{name} digital read failed")
-        return out
-    if name == "fastbdf":
-        return reader.read_digital(channel, start, 64)
-    if name == "edfio":
-        view = reader.signals[channel].get_digital_slice(
-            start / RATE, (start + 64) / RATE
-        )
-        return np.array(view, dtype=np.int32, copy=True)
-    return reader.readSignal(channel, start=start, n=64, digital=True)
-
-
-def events(name, reader, lib):
-    if name in NATIVE:
-        items = (Event * SECONDS)()
-        count = lib.peer_events(reader, items, len(items))
-        if count < 0:
-            raise OSError(f"{name} annotation read failed")
-        return [(e.onset, e.duration, e.label.decode()) for e in items[:count]]
-    if name == "fastbdf":
-        return list(reader.events)
-    if name == "MNE":
-        a = reader.annotations
-        return list(zip(a.onset, a.duration, a.description, strict=True))
-    if name == "edfio":
-        return list(reader.annotations)
-    return list(zip(*reader.readAnnotations(), strict=True))
-
-
-def write(name, path, data, lib):
-    bdf = path.suffix == ".bdf"
-    if name in NATIVE:
-        fn = lib.bio_write if name == "BioSig" else lib.edf_write
-        if fn(os.fsencode(path), bdf, CHANNELS, RATE, SECONDS, data):
-            raise OSError(f"{name} waveform write failed")
-    elif name == "fastbdf":
-        signals = [
-            fastbdf.Signal(label, RATE, unit="uV", physical_range=(-100, 100))
-            for label in LABELS
-        ]
-        info = fastbdf.RecordingInfo(
-            signals, format=fastbdf.Format.bdf if bdf else fastbdf.Format.edf
-        )
-        with fastbdf.Writer(path, info) as writer:
-            writer.write_signals(list(data))
-    elif name == "edfio":
-        signal, file = (
-            (edfio.BdfSignal, edfio.Bdf) if bdf else (edfio.EdfSignal, edfio.Edf)
-        )
-        signals = [
-            signal(
-                row,
-                RATE,
-                label=label,
-                physical_dimension="uV",
-                physical_range=(-100, 100),
-            )
-            for label, row in zip(LABELS, data, strict=True)
-        ]
-        file(signals, data_record_duration=1).write(path)
-    elif name == "pyEDFlib":
-        limit = 8388608 if bdf else 32768
-        with pyedflib.EdfWriter(
-            str(path), CHANNELS, pyedflib.FILETYPE_BDF if bdf else pyedflib.FILETYPE_EDF
-        ) as w:
-            w.setSignalHeaders(
-                [
-                    {
-                        "label": label,
-                        "dimension": "uV",
-                        "sample_frequency": RATE,
-                        "physical_min": -100,
-                        "physical_max": 100,
-                        "digital_min": -limit,
-                        "digital_max": limit - 1,
-                        "transducer": "",
-                        "prefilter": "",
-                    }
-                    for label in LABELS
-                ]
-            )
-            w.writeSamples(data)
-    else:
-        info = mne.create_info(LABELS, RATE, "eeg", verbose="ERROR")
-        with mne.io.RawArray(data * 1e-6, info, verbose="ERROR") as raw:
-            raw.export(
-                path,
-                fmt=path.suffix[1:],
-                physical_range=(-100, 100),
-                overwrite=True,
-                verbose="ERROR",
-            )
-
-
-def check_written(path, expected):
-    bdf = path.suffix == ".bdf"
-    with path.open("rb") as stream:
-        assert stream.read(8) == (b"\xffBIOSEMI" if bdf else b"0       ")
-    file = edfio.read_bdf(path) if bdf else edfio.read_edf(path)
-    assert [s.label for s in file.signals] == LABELS
-    # Writers can use different rounding and reserve one digital endpoint.
-    lsb = 200 / ((1 << (24 if bdf else 16)) - 2)
-    for row, signal in zip(expected, file.signals, strict=True):
-        assert signal.sampling_frequency == RATE and signal.physical_dimension in (
-            "uV",
-            "µV",
-            "μV",
-        )
-        np.testing.assert_allclose(signal.data, row, rtol=0, atol=lsb * 1.01)
-
-
-def run_format(directory, suffix, data, lib, args):
-    path = directory / ("waves." + suffix)
-    write("edfio", path, data, lib)
-    ref = edfio.read_bdf(path) if suffix == "bdf" else edfio.read_edf(path)
-    plus_path = directory / ("annotated." + suffix)
-    expected_events = [(i + 0.25, 0.125, f"trial {i:03d}") for i in range(SECONDS)]
-    type(ref)(
-        ref.signals,
-        data_record_duration=1,
-        annotations=[edfio.EdfAnnotation(*e) for e in expected_events],
-    ).write(plus_path)
-    samples = np.stack([signal.data for signal in ref.signals])
-    codes = np.stack([signal.digital for signal in ref.signals])
-    result = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "workloads": {}}
-    result["plus_sha256"] = hashlib.sha256(plus_path.read_bytes()).hexdigest()
+def fixtures(directory, data, args):
+    duration = data.shape[1] // RATE
     rng = np.random.default_rng(args.seed)
     requests = [
-        (int(rng.integers(CHANNELS)), int(rng.integers(RATE * SECONDS - 63)))
+        (int(rng.integers(CHANNELS)), int(rng.integers(RATE * duration - 63)))
         for _ in range(args.windows)
     ]
-    for work in ("open", "first10s", "full", "digital64", "annotations", "write"):
-        observations = {name: [] for name in LIBRARIES}
-        sessions = {name: [] for name in LIBRARIES}
-        unavailable = {}
-        if work == "digital64":
-            unavailable["MNE"] = (
-                "Raw exposes calibrated samples, without a public digital-code read."
-            )
-        engines = [name for name in LIBRARIES if name not in unavailable]
-        for run in range(args.repeats + 1):
-            for name in engines[run % len(engines) :] + engines[: run % len(engines)]:
-                if work == "digital64":
-                    batch = []
-                    latencies = []
-                    session_start = time.perf_counter_ns()
-                    with opened(name, path, lib) as reader:
-                        for ch, start in requests:
-                            begin = time.perf_counter_ns()
-                            values = digital64(name, reader, ch, start, lib)
-                            elapsed = time.perf_counter_ns() - begin
-                            latencies.append(elapsed)
-                            batch.append(values)
-                    del reader
-                    session_ns = time.perf_counter_ns() - session_start
-                    for values, (ch, start) in zip(batch, requests, strict=True):
-                        np.testing.assert_array_equal(
-                            values, codes[ch, start : start + 64], err_msg=name
-                        )
-                    if run:
-                        observations[name].extend(latencies)
-                        sessions[name].append(session_ns)
-                    continue
-                dest = directory / (name + "." + suffix)
-                if work == "write":
-                    dest.unlink(missing_ok=True)
-                seconds = 10 if work == "first10s" else SECONDS
-                begin = time.perf_counter_ns()
-                if work == "write":
-                    write(name, dest, data, lib)
-                elif work == "annotations":
-                    with opened(name, plus_path, lib, metadata_only=True) as reader:
-                        values = events(name, reader, lib)
-                    del reader
-                else:
-                    with opened(name, path, lib, full=work == "full") as reader:
-                        if work != "open":
-                            values = physical(name, reader, seconds, lib)
-                    del reader
-                elapsed = time.perf_counter_ns() - begin
-                if work == "write":
-                    check_written(dest, data)
-                elif work == "annotations":
-                    assert values == expected_events, (name, values[:3])
-                elif work != "open":
-                    np.testing.assert_allclose(
-                        values, samples[:, : seconds * RATE], rtol=0, atol=1e-10
-                    )
-                    del values
-                if run:
-                    observations[name].append(elapsed)
-        percentile = 95 if work == "digital64" else 50
-        timings = {name: times for name, times in observations.items() if times}
-        result["workloads"][work] = {
-            "percentile": percentile,
-            "observations_ns": timings,
-            "unavailable": unavailable,
-            "summary_ms": {
-                name: float(np.percentile(times, percentile)) / 1e6
-                for name, times in timings.items()
-            },
+    with (directory / "workload.txt").open("w", encoding="ascii") as out:
+        print(CHANNELS, RATE, duration, args.repeats, args.windows, file=out)
+        for channel, offset in requests:
+            print(channel, offset, file=out)
+    data.tofile(directory / "input.f64")
+    files = {}
+    for fmt in FORMATS:
+        path = directory / f"waves.{fmt}"
+        write("edfio", path, data)
+        ref = edfio.read_bdf(path) if fmt == "bdf" else edfio.read_edf(path)
+        if duration == SECONDS:
+            plus = directory / f"annotated.{fmt}"
+            type(ref)(
+                ref.signals,
+                data_record_duration=1,
+                annotations=[edfio.EdfAnnotation(*e) for e in EVENTS],
+            ).write(plus)
+        with (directory / f"{fmt}.f64").open("wb") as out:
+            for signal in ref.signals:
+                signal.data.astype(np.float64, copy=False).tofile(out)
+        with (directory / f"{fmt}.i32").open("wb") as out:
+            for ch, start in requests:
+                ref.signals[ch].digital[start : start + 64].astype(np.int32).tofile(out)
+        files[fmt] = {
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "workloads": {},
         }
-        if work == "digital64":
-            result["workloads"]["digital_session"] = {
-                "percentile": 50,
-                "observations_ns": {n: sessions[n] for n in engines},
+        if duration == SECONDS:
+            files[fmt]["plus_sha256"] = hashlib.sha256(plus.read_bytes()).hexdigest()
+    return files
+
+
+def native(directory, args, data, versions):
+    print("Running Google Benchmark", flush=True)
+    exe = args.native.resolve()
+    if sys.platform == "win32" and not exe.suffix:
+        exe = exe.with_suffix(".exe")
+    raw = directory / "cpp.json"
+    checked = 0
+    command = [exe, "--benchmark_out=cpp.json", "--benchmark_out_format=json"]
+    if data.shape[1] != SECONDS * RATE:
+        command.append(
+            "--benchmark_filter=^(edf|bdf)/(full(_mapped|_float32|_reuse)?|write[^/]*)/"
+        )
+    with subprocess.Popen(
+        command,
+        cwd=directory,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        for line in proc.stdout:
+            if line.startswith("validate "):
+                filename = line.removeprefix("validate ").strip()
+                if Path(filename).name != filename or Path(filename).suffix not in (
+                    ".edf",
+                    ".bdf",
+                ):
+                    raise ValueError(f"unexpected output path {filename!r}")
+                path = directory / filename
+                check_written(path, data)
+                path.unlink()
+                checked += 1
+                print("ok", file=proc.stdin, flush=True)
+        if proc.wait():
+            raise RuntimeError("Google Benchmark failed")
+    report = json.loads(raw.read_bytes())
+    context = report["context"]
+    versions["EDFlib"] = context["EDFlib"]
+    versions["Google Benchmark"] = context.get("library_version")
+    engines = ["fastbdf C++", "EDFlib"]
+    if "BioSig" in context:
+        versions["BioSig"] = context["BioSig"]
+        engines.append("BioSig")
+    else:
+        print("BioSig unavailable, using six interfaces", flush=True)
+    writers = len(engines) + sum(key.startswith("write") for key in OPTIONS)
+    if checked != len(FORMATS) * writers * (args.repeats + 1):
+        raise ValueError("missing native write validation")
+    times = defaultdict(list)
+    for row in report["benchmarks"]:
+        if row["run_type"] == "aggregate":
+            continue
+        if (
+            row.get("error_occurred")
+            or row["iterations"] != 1
+            or row["time_unit"] != "ns"
+        ):
+            raise ValueError(row)
+        fmt, work, name = row["run_name"].split("/")[:3]
+        if row["repetition_index"] == 0:
+            continue
+        times[fmt, work, name].append(round(row["real_time"]))
+        if work == "digital_session":
+            times[fmt, "digital64", name].extend(
+                round(row[f"request_{i}"]) for i in range(args.windows)
+            )
+    return engines, times, context.get("allocation", "new[]")
+
+
+def python_times(directory, args):
+    print("Running pyperf", flush=True)
+    subprocess.run(
+        [
+            sys.executable,
+            HERE / "python_runner.py",
+            "--quiet",
+            # MNE resolves its config directory from USERPROFILE on Windows.
+            "--inherit-environ",
+            "USERPROFILE",
+            "--processes",
+            "1",
+            "--loops",
+            "1",
+            "--warmups",
+            "1",
+            "--values",
+            str(args.repeats),
+            "-o",
+            "python.json",
+        ],
+        cwd=directory,
+        check=True,
+    )
+    times = {}
+    for bench in pyperf.BenchmarkSuite.load(str(directory / "python.json")):
+        fmt, work, name = bench.get_name().split("/")
+        times[fmt, work, name] = [round(v * 1e9) for v in bench.get_values()]
+        if work == "digital_session":
+            rows = (directory / f"{fmt}-{name}.jsonl").read_text().splitlines()
+            times[fmt, "digital64", name] = [
+                ns for row in rows[1:] for ns in json.loads(row)
+            ]
+    return times
+
+
+def summarize(report, times):
+    for fmt, file in report["files"].items():
+        file["options"] = {}
+        tasks = (
+            (*WORK, "digital64") if report["seconds"] == SECONDS else ("full", "write")
+        )
+        for work in (*tasks, *OPTIONS):
+            unavailable = {}
+            if work in ("digital_session", "digital64"):
+                unavailable["MNE"] = (
+                    "Raw exposes calibrated samples without a public digital-code read."
+                )
+            observations = {}
+            count = report["repeats"] * (
+                report["windows"] if work == "digital64" else 1
+            )
+            engines = (
+                ("fastbdf C++", "fastbdf Python")
+                if work in OPTIONS
+                else report["engines"]
+            )
+            for name in engines:
+                if name in unavailable:
+                    continue
+                values = times[fmt, work, name]
+                if len(values) != count or min(values) <= 0:
+                    raise ValueError(
+                        f"Invalid {fmt}/{work}/{name} observations, expected {count} positive timings"
+                    )
+                observations[name] = values
+            percentile = 95 if work == "digital64" else 50
+            group = "options" if work in OPTIONS else "workloads"
+            file[group][work] = {
+                "percentile": percentile,
+                "observations_ns": observations,
                 "unavailable": unavailable,
-                "summary_ms": {n: float(np.median(sessions[n])) / 1e6 for n in engines},
+                "summary_ms": {
+                    name: float(np.percentile(values, percentile)) / 1e6
+                    for name, values in observations.items()
+                },
             }
-        print(suffix, work, result["workloads"][work]["summary_ms"], flush=True)
-    return result
+
+
+def run_duration(args, duration, output):
+    print(f"Recording length {duration} s", flush=True)
+    versions = {
+        name: version(name)
+        for name in ("fastbdf", "numpy", "edfio", "pyEDFlib", "mne", "pyperf")
+    }
+    data = np.random.default_rng(args.seed).uniform(
+        -90, 90, size=(CHANNELS, RATE * duration)
+    )
+    output.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(prefix="fastbdf-comparison-") as tmp:
+        directory = Path(tmp)
+        files = fixtures(directory, data, args)
+        engines, times, allocation = native(directory, args, data, versions)
+        times.update(python_times(directory, args))
+        report = {
+            "platform": platform.platform(),
+            "python": platform.python_version(),
+            "versions": versions,
+            "engines": [engines[0], *PYTHON, *engines[1:]],
+            "timer": "Google Benchmark real_time and pyperf wall time, one operation per value",
+            "channels": CHANNELS,
+            "rate": RATE,
+            "seconds": duration,
+            "repeats": args.repeats,
+            "windows": args.windows,
+            "seed": args.seed,
+            "files": files,
+        }
+        report["native_matrix_allocation"] = allocation
+        if duration == SECONDS and allocation == "MADV_HUGEPAGE":
+            report["native_full_new_ns"] = {
+                fmt: {name: times[fmt, "full_new", name] for name in engines}
+                for fmt in FORMATS
+            }
+            for controls in report["native_full_new_ns"].values():
+                if any(
+                    len(v) != args.repeats or min(v) <= 0 for v in controls.values()
+                ):
+                    raise ValueError("invalid native allocation control")
+        summarize(report, times)
+        for file in ("cpp.json", "python.json"):
+            (output / file).write_bytes((directory / file).read_bytes())
+    return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--peers", type=Path, required=True)
-    parser.add_argument("--json", type=Path, required=True)
+    parser.add_argument("--native", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--windows", type=int, default=64)
     parser.add_argument("--seed", type=int, default=2026)
     args = parser.parse_args()
     if min(args.windows, args.repeats) < 1:
         parser.error("repeats and windows must be positive")
-    lib = load_peers(args.peers)
-    versions = {
-        name: version(name) for name in ("fastbdf", "numpy", "edfio", "pyEDFlib", "mne")
-    }
-    versions["EDFlib"] = lib.edf_library_version()
-    biosig = lib.biosig_library_version()
-    versions["BioSig"] = ".".join(str((biosig >> shift) & 255) for shift in (16, 8, 0))
-    data = np.random.default_rng(args.seed).uniform(
-        -90, 90, size=(CHANNELS, RATE * SECONDS)
+    output = args.output.resolve()
+    report = run_duration(args, SECONDS, output)
+    series = [
+        run_duration(args, duration, output / f"{duration}s")
+        for duration in CURVE_SECONDS
+    ]
+    (output / "curves.json").write_text(
+        json.dumps(series, indent=2) + "\n", encoding="utf8"
     )
-    report = {
-        "platform": platform.platform(),
-        "python": platform.python_version(),
-        "versions": versions,
-        "channels": CHANNELS,
-        "rate": RATE,
-        "seconds": SECONDS,
-        "repeats": args.repeats,
-        "windows": args.windows,
-        "seed": args.seed,
-        "files": {},
-    }
-    with tempfile.TemporaryDirectory(prefix="fastbdf-comparison-") as directory:
-        for suffix in ("edf", "bdf"):
-            report["files"][suffix] = run_format(
-                Path(directory), suffix, data, lib, args
-            )
-    args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    (output / "comparison.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf8"
+    )
+    for lang in ("en", "zh"):
+        markdown = "\n".join(table(report, lang)) + "\n"
+        (output / f"table-{lang}.md").write_text(markdown, encoding="utf8")
+        if lang == "en":
+            print(markdown.replace("µs", "us").replace("—", "-"))
+    subprocess.run(
+        [sys.executable, HERE.parent / "plot_io.py", output, output], check=True
+    )
+    print(f"Comparison results in {output}")
 
 
 if __name__ == "__main__":

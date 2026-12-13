@@ -100,11 +100,10 @@ The separate C++ comparison generates continuous Plus recordings, reads the comp
 From the repository root, use a C++20 toolchain, bootstrapped vcpkg with `VCPKG_ROOT` set, and Pixi. Download the two linked public files into `build/public-fixtures` under the names used below, or substitute their paths. The Python driver also runs standalone with just its four synthetic inputs.
 
 ```powershell
-cmake --preset dev
-cmake --build --preset dev
+pixi run --locked build-bench
 pixi run --locked -e mne install-binding
 pixi run --locked -e mne python benchmarks/library_reads.py --include-mapped --repeats 9 --windows 240 --seed 2026 --file build/public-fixtures/SC4001E0-PSG-complete.edf --file build/public-fixtures/sub-001_task-26ByBiosemi_eeg.bdf --json python-reads.json
-build/dev/benchmarks/Release/fastbdf_bench.exe 1000 '--benchmark_filter=^(fastbdf|EDFlib)/(write|scan_single|scan_all|full_window|random_windows|random_request_p95|first_screen_p95)/' --benchmark_min_warmup_time=0.1 --benchmark_min_time=0.15s --benchmark_repetitions=7 --benchmark_enable_random_interleaving=true --benchmark_display_aggregates_only=true --benchmark_out=native.json --benchmark_out_format=json
+build/bench/bin/fastbdf_bench.exe 1000 '--benchmark_filter=^(fastbdf|EDFlib)/(write|scan_single|scan_all|full_window|random_windows|random_request_p95|first_screen_p95)/' --benchmark_min_warmup_time=0.1 --benchmark_min_time=0.15s --benchmark_repetitions=7 --benchmark_enable_random_interleaving=true --benchmark_display_aggregates_only=true --benchmark_out=native.json --benchmark_out_format=json
 pixi run --locked -e mne python benchmarks/python_bench.py --file build/public-fixtures/sub-001_task-26ByBiosemi_eeg.bdf
 pixi run --locked -e mne bench-mne
 ```

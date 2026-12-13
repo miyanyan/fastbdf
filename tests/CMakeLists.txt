@@ -4,7 +4,7 @@ if(FASTBDF_TESTS OR FASTBDF_INTEROP OR FASTBDF_BIOSIG)
 
     function(fastbdf_add_test target)
         add_executable(${target} ${ARGN})
-        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/tools/include")
         target_link_libraries(${target} PRIVATE fastbdf::fastbdf GTest::gtest)
         gtest_discover_tests(${target} NO_PRETTY_VALUES DISCOVERY_MODE PRE_TEST)
     endfunction()

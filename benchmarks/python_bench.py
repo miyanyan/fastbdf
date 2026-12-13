@@ -28,14 +28,16 @@ NANOSECONDS_PER_SECOND = 1_000_000_000
 
 
 def synthetic(path, records, rate=512, channels=64):
-    """Independent BDF fixture; avoids an optional BDF export dependency."""
+    """Stream a deterministic EDF or BDF fixture one record at a time."""
 
     def field(value, width):
         encoded = str(value).encode("ascii")
         assert len(encoded) <= width
         return encoded.ljust(width, b" ")
 
-    header = b"\xffBIOSEMI" + field("benchmark", 80) + field("benchmark", 80)
+    bdf = path.suffix == ".bdf"
+    half = 1 << (23 if bdf else 15)
+    header = (b"\xffBIOSEMI" if bdf else b"0       ") + field("benchmark", 80) * 2
     header += field("01.01.24", 8) + field("00.00.00", 8)
     header += field(256 * (channels + 1), 8) + field("", 44)
     header += field(records, 8) + field(1, 8) + field(channels, 4)
@@ -45,8 +47,8 @@ def synthetic(path, records, rate=512, channels=64):
         (["uV"] * channels, 8),
         ([-200] * channels, 8),
         ([300] * channels, 8),
-        ([-8388608] * channels, 8),
-        ([8388607] * channels, 8),
+        ([-half] * channels, 8),
+        ([half - 1] * channels, 8),
         ([""] * channels, 80),
         ([rate] * channels, 8),
         ([""] * channels, 32),
@@ -58,7 +60,10 @@ def synthetic(path, records, rate=512, channels=64):
         channel = np.arange(channels, dtype=np.int64)[:, None]
         for record in range(records):
             sample = np.arange(record * rate, (record + 1) * rate, dtype=np.int64)
-            code = (sample * 7919 + channel * 104729) % 16777216 - 8388608
+            code = (sample * 7919 + channel * 104729) % (2 * half) - half
+            if not bdf:
+                output.write(code.astype("<i2").tobytes())
+                continue
             packed = np.empty((channels, rate, 3), dtype=np.uint8)
             for byte in range(3):
                 packed[:, :, byte] = (code >> (byte * 8)) & 255

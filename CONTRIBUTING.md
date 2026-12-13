@@ -23,7 +23,7 @@ pixi run --locked typecheck
 
 ## C++ and EDFlib
 
-Use a C++20 compiler and standard library with chrono formatting support. Install Pixi and a native C++ toolchain. Run `init` once to prepare the vcpkg revision pinned in `vcpkg.json`, or set `VCPKG_ROOT` to use an existing checkout. The `dev` preset installs GoogleTest, EDFlib and Google Benchmark from the project's vcpkg manifest.
+Use a C++20 compiler and standard library with chrono formatting support. Install Pixi and a native C++ toolchain. Run `init` once to prepare the vcpkg revision pinned in `vcpkg.json`, or set `VCPKG_ROOT` to use an existing checkout. The `dev` preset installs GoogleTest and EDFlib from the project's vcpkg manifest.
 
 ```sh
 pixi run --locked init
@@ -61,7 +61,7 @@ pixi run --locked -e xclang cmake --build --preset xclang-linux
 Copy `build/xclang-linux/tests/fastbdf_tests` to an x86-64 glibc Linux
 machine and run `chmod +x fastbdf_tests && ./fastbdf_tests`.
 GoogleTest and the C++ runtime are linked into this executable.
-The native presets also build the EDFlib comparisons and benchmarks.
+The `dev` preset also builds the EDFlib interoperability tests.
 
 ### Linux core tests
 
@@ -151,11 +151,14 @@ PRs and manual workflow runs produce downloadable artifacts only.
 
 ## Benchmarks
 
-The [six-library waveform benchmark](benchmarks/comparison/README.md) generates the English and Chinese README tables. With the EDFlib and BioSig development libraries installed, `pixi run --locked -e mne bench-comparison` builds the adapters, benchmarks the checkout and checks each supported result. The benchmark guide also shows how to reproduce the published wheel measurements.
+The [read and write benchmarks](docs/benchmark-2026-12-13.md#reproduce) compare fastbdf C++, its Python bindings and EDFlib. The same guide covers the Python option sweep, large-file previews and rendering the README figures from archived results.
 
-The larger-file and native C++ suites can also be run from the repository root with the C++ prerequisites above. Pixi builds the Python binding and Release executables. CTest runs one benchmark process at a time.
+Run `pixi run --locked bench-comparison` to reproduce the [README waveform comparison](benchmarks/comparison/README.md). The task prepares vcpkg, builds the checkout, runs Google Benchmark and pyperf, verifies outputs and generates an offline interactive report (`benchmark.html`), 10-minute tables and curves from 15 seconds to 10 minutes in `build/comparison/`. Install `libbiosig-dev` on Ubuntu to include the optional seventh interface.
+
+The `bench` preset builds the standalone C++ workloads with Google Benchmark. The `mne-bench` preset supplies the native binaries for the larger suite. Pixi starts the executables directly or through the [sequential Python runner](benchmarks/run.py). CTest only runs correctness tests.
 
 ```sh
+pixi run --locked bench
 pixi run --locked -e mne benchmark
 ```
 
@@ -165,7 +168,7 @@ The Python library comparison uses four generated EDF/BDF files by default (16 f
 pixi run --locked -e mne benchmark-public
 ```
 
-This task downloads about 109 MiB on first use and verifies the [pinned SHA-256 hashes](assets/datasets.toml) on every run. The library comparison adds the Sleep-EDF PSG and BioSemi EEG recordings. The Python MNE comparison adds the BioSemi recording. The Sleep-EDF hypnogram is available for annotation checks and is excluded from timings.
+This task downloads about 109 MiB on first use and verifies the [pinned SHA-256 hashes](assets/datasets.toml) on every run. The [public report](benchmarks/comparison/README.md#public-recordings) compares native and Python readers on Sleep-EDF PSG and BioSemi EEG. Open `build/mne-bench/results/benchmark.html` or inspect `public.json` in the same directory. The report includes MNE and automatically adds BioSig when CMake finds its development files. On Ubuntu, install `libbiosig-dev` before configuring to include all nine reader configurations. The separate EEG-only MNE comparison also uses BioSemi. The Sleep-EDF hypnogram is available for annotation checks and is excluded from timings.
 
 To fetch data without running benchmarks, use `pixi run --locked download-data` for all datasets or append one or more names, e.g. `pixi run --locked download-data sleep-edf`. Files live under `.cache/datasets/sleep-edf/` and `.cache/datasets/biosemi/`. The downloader reuses verified files and replaces missing or corrupt files only after a successful checksum check.
 
@@ -178,14 +181,16 @@ For existing local copies, set `FASTBDF_BENCHMARK_DATA` to the absolute path of 
 | `SC4001E0-PSG-complete.edf` | [Sleep-EDF PSG](https://physionet.org/files/sleep-edfx/1.0.0/sleep-cassette/SC4001E0-PSG.edf) |
 | `sub-001_task-26ByBiosemi_eeg.bdf` | [BioSemi EEG](https://s3.amazonaws.com/openneuro.org/ds005284/sub-001/eeg/sub-001_task-26ByBiosemi_eeg.bdf) |
 
-| CTest name | What it measures |
-| --- | --- |
-| `python_libraries_reads`, `python_libraries_repeat` | Two independent runs against edfio and pyEDFlib. Each uses nine repetitions for open and waveform reads and 240 individual requests for random-read P95. |
-| `native_edflib` | Google Benchmark compares C++ and EDFlib over seven interleaved repetitions. |
-| `python_mne` | Python fastbdf and MNE read EEG in volts. Reports window latency, full-read time and peak process memory. |
-| `mne_bench` | C++ fastbdf and MNE read the same generated EDF+ and BDF+ files and verify every sample in volts. |
+For files in `build/public-fixtures/`, use `$env:FASTBDF_BENCHMARK_DATA = (Resolve-Path build/public-fixtures).Path` in PowerShell or `export FASTBDF_BENCHMARK_DATA="$PWD/build/public-fixtures"` in a POSIX shell.
 
-To run one comparison, append a CTest filter, for example `pixi run --locked -e mne benchmark -R '^native_edflib$'`. Each run writes a combined log to `build/mne-bench/results/benchmark.log`. The two Python library runs and Google Benchmark also save their raw JSON in that directory. Running a comparison again replaces its local output. Published measurements from these suites are linked in the [benchmark report](docs/benchmark-2026-12-08.md).
+| `--suite` | What it measures |
+| --- | --- |
+| `libraries` | Compares fastbdf Python, edfio and pyEDFlib. Public recordings also run MNE, fastbdf C++, its mapped mode, EDFlib and optionally BioSig. Each uses nine repetitions for open and waveform reads and 240 individual requests for random-read P95. |
+| `native` | Google Benchmark compares C++ and EDFlib over seven interleaved repetitions. |
+| `python-mne` | Python fastbdf and MNE read EEG in volts. Reports window latency, full-read time and peak process memory. |
+| `mne` | C++ fastbdf and MNE read the same generated EDF+ and BDF+ files and verify every sample in volts. |
+
+Each selected suite runs once and handles its own warm-up and repetitions. Use `pixi run --locked -e mne benchmark --suite native` for the native comparison or `pixi run --locked -e mne benchmark-public --suite libraries` for the public report. The default output directory is `build/mne-bench/results/`. It holds `benchmark.log`, `python-reads.json` for `libraries` and `native.json` for `native`. Use `--output build/another-run` to keep a separate set of results. Published measurements from these suites are linked in the [benchmark report](docs/benchmark-2026-12-08.md).
 
 For profiling a particular implementation change, the [reader workloads](docs/reader-performance.md) cover scrolling and concurrent reads, and the [writer workloads](docs/writer-performance.md) cover batching and finalization.
 

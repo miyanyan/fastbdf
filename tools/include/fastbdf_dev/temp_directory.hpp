@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace fastbdf_test
+namespace fastbdf_dev
 {
 class TempDirectory
 {
@@ -17,7 +17,7 @@ public:
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         for (unsigned attempt = 0; attempt < 100; ++attempt) {
             directory_ = std::filesystem::temp_directory_path() /
-                         ("fastbdf-test-" + std::to_string(stamp) + "-" + std::to_string(sequence.fetch_add(1)));
+                         ("fastbdf-dev-" + std::to_string(stamp) + "-" + std::to_string(sequence.fetch_add(1)));
             if (std::filesystem::create_directory(directory_)) return;
         }
         throw std::runtime_error("temporary directory unavailable");
@@ -37,4 +37,4 @@ public:
 private:
     std::filesystem::path directory_;
 };
-}  // namespace fastbdf_test
+}  // namespace fastbdf_dev
