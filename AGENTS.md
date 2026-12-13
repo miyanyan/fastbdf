@@ -10,6 +10,18 @@
 - Use dedicated tools where needed for distribution builds, isolated
   installation tests, and system dependencies.
 
+## Test and benchmark data
+
+- Keep small regression fixtures and their provenance under `assets/`.
+  Register larger public recordings in `assets/datasets.toml` with their
+  source, version and SHA-256. Keep downloaded files out of Git.
+- Use `pixi run --locked download-data [dataset ...]` to populate
+  `.cache/datasets/<dataset>/`. Verify the checksum before reusing a file.
+- Keep regular tests and benchmarks independent of dataset downloads.
+  Use `pixi run --locked -e mne benchmark-public` locally and in CI for
+  public recordings. Cache `.cache/datasets/` by the hash of
+  `assets/datasets.toml` in CI and let the task verify restored files.
+
 ## Python bindings
 
 - Let nanobind infer types from the bindings whenever possible. Use

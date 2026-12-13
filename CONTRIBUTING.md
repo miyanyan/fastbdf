@@ -159,14 +159,24 @@ The larger-file and native C++ suites can also be run from the repository root w
 pixi run --locked -e mne benchmark
 ```
 
-The Python library comparison uses four generated EDF/BDF files by default (16 file/workload pairs). To reproduce all 24 pairs in the larger-file report, place the two public files below in one directory and set `FASTBDF_BENCHMARK_DATA` to its absolute path before running the same command.
+The Python library comparison uses four generated EDF/BDF files by default (16 file/workload pairs), even when public recordings are cached. To reproduce all 24 pairs in the larger-file report, run the following command from the repository root.
+
+```sh
+pixi run --locked -e mne benchmark-public
+```
+
+This task downloads about 109 MiB on first use and verifies the [pinned SHA-256 hashes](assets/datasets.toml) on every run. The library comparison adds the Sleep-EDF PSG and BioSemi EEG recordings. The Python MNE comparison adds the BioSemi recording. The Sleep-EDF hypnogram is available for annotation checks and is excluded from timings.
+
+To fetch data without running benchmarks, use `pixi run --locked download-data` for all datasets or append one or more names, e.g. `pixi run --locked download-data sleep-edf`. Files live under `.cache/datasets/sleep-edf/` and `.cache/datasets/biosemi/`. The downloader reuses verified files and replaces missing or corrupt files only after a successful checksum check.
+
+The [Public dataset benchmarks workflow](.github/workflows/benchmark-public.yml) runs on pushes to `main` and can also be started manually in GitHub Actions. It caches `.cache/datasets/` by the hash of `assets/datasets.toml` and runs the same `benchmark-public` task even on a cache hit. Download the log and JSON reports from the `public-benchmark-results` artifact. Pull requests keep the synthetic benchmark smoke test.
+
+For existing local copies, set `FASTBDF_BENCHMARK_DATA` to the absolute path of the directory containing the following files and run `pixi run --locked -e mne benchmark`. This skips the download task.
 
 | Filename in that directory | Input |
 | --- | --- |
 | `SC4001E0-PSG-complete.edf` | [Sleep-EDF PSG](https://physionet.org/files/sleep-edfx/1.0.0/sleep-cassette/SC4001E0-PSG.edf) |
 | `sub-001_task-26ByBiosemi_eeg.bdf` | [BioSemi EEG](https://s3.amazonaws.com/openneuro.org/ds005284/sub-001/eeg/sub-001_task-26ByBiosemi_eeg.bdf) |
-
-For files in `build/public-fixtures/`, use `$env:FASTBDF_BENCHMARK_DATA = (Resolve-Path build/public-fixtures).Path` in PowerShell or `export FASTBDF_BENCHMARK_DATA="$PWD/build/public-fixtures"` in a POSIX shell.
 
 | CTest name | What it measures |
 | --- | --- |

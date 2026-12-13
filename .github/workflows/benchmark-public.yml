@@ -1,0 +1,35 @@
+name: Public dataset benchmarks
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      VCPKG_ROOT: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: prefix-dev/setup-pixi@82d477f15f3a381dbcc8adc1206ce643fe110fb7 # v0.9.3
+        with:
+          pixi-version: v0.76.2
+          manifest-path: pyproject.toml
+          environments: mne
+          locked: true
+      - run: pixi run --locked -e mne init
+      - name: Cache public recordings
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/datasets
+          key: datasets-${{ hashFiles('assets/datasets.toml') }}
+      - run: pixi run --locked -e mne benchmark-public
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-benchmark-results
+          path: build/mne-bench/results/
+          if-no-files-found: error
