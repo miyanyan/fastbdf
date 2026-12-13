@@ -38,7 +38,7 @@
 
 ^fastbdf\.Reader\.__init__$:
     def __init__(self, path: _Path, annotation_mode: AnnotationMode = ..., *,
-                 mapped: bool = False, record_count_policy: Literal["strict", "infer"] = "strict") -> None:
+                 mapped: bool = False, record_count_policy: RecordCountPolicy = RecordCountPolicy.strict) -> None:
         \doc
 
 ^fastbdf\.Writer\.__init__$:

@@ -10,6 +10,9 @@
   sample arrays. Type checkers infer the output precision from `dtype`.
 - The Python source distribution keeps the build inputs and tests
   while omitting historical benchmark data and plots.
+- Python readers now take a `RecordCountPolicy` enum for `record_count_policy`.
+  The default is `RecordCountPolicy.strict`. Use `RecordCountPolicy.infer` to
+  recover complete records from interrupted recordings.
 
 ## 0.0.1
 
