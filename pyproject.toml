@@ -31,6 +31,7 @@ include = [
     "/include/fastbdf/**/*.hpp",
     "/python/CMakeLists.txt", "/python/*.cpp", "/python/stubgen.patterns", "/python/README.md",
     "/tests/**/CMakeLists.txt", "/tests/**/*.cpp", "/tests/**/*.hpp", "/tests/*.py",
+    "/assets/README.md", "/assets/biosemi/*.bdf",
 ]
 
 [tool.cibuildwheel]
