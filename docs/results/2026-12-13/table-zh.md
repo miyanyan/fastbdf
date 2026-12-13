@@ -1,6 +1,6 @@
-# 10 分钟合成记录 · 七种接口的测试结果
+# Linux（WSL2）· 10 分钟合成记录 · 七种接口的测试结果
 
-[交互式图表](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh) · [方法与环境](../../../benchmarks/comparison/README.md) · [原始数据](comparison.json)
+[交互式图表](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&platform=linux) · [方法与环境](../../../benchmarks/comparison/README.md) · [合成数据计时](comparison.json) · [真实记录计时](public.json) · [Windows](windows/table-zh.md)
 
 除随机 64 点外，均为中位耗时（毫秒）。随机请求按每种接口、每种格式的 448 次请求计算 P95（微秒）。一次随机会话包括打开、64 次请求和关闭。MNE 不提供原始数字码读取，相关位置用横线标出。BioSig 在首次数字码请求时解码全文件，edfio 在打开 BDF 时加载全部波形。
 

@@ -29,6 +29,8 @@ The task writes to `build/comparison/`. It leaves the published files unchanged.
 
 GitHub Pages serves `benchmarks/index.html` from the `benchmark-report` branch. To refresh the live results, publish the verified [archived HTML](../../docs/assets/benchmark.html) at that path. Running the benchmark or updating the README does not publish a report.
 
+Choose [Linux (WSL2)](https://blog.miyan.site/fastbdf/benchmarks/?platform=linux&lang=en) or [Windows 11](https://blog.miyan.site/fastbdf/benchmarks/?platform=windows&lang=en) to see that platform’s measurements. Changing platforms keeps the dataset, workload, duration and options. A BioSig baseline falls back to EDFlib on Windows. The URL preserves the platform and dataset. CSV exports include the selected platform in the filename and in each row. Single-platform local reports omit the switch.
+
 Choose a format, operation and baseline. Hover over the chart or select a duration to inspect the medians. Select a row to toggle its curve, or use **fastbdf + baseline** to zoom in on the comparison. Switching to C++ or Python options changes the baseline to the default configuration. **Export CSV** includes all series and durations for the selected format, operation and comparison, even if some curves are hidden.
 
 [The plotting script](../plot_io.py) computes the same synthetic medians for the PNGs and HTML from `comparison.json` and `curves.json`. When present, `public.json` supplies the two additional tabs. The archived HTML doubles as the template. Edit its markup, style or script directly. The plotter replaces only the JSON inside `script#data` when regenerating the report.
@@ -44,7 +46,7 @@ Run `pixi run --locked -e mne benchmark-public` to verify the [pinned downloads]
 
 Each dataset contributes one original file. Full read covers the entire recording. The first 10 seconds and random 64-sample requests are separate workloads, so each dataset has just one full-read duration.
 
-Each bar shows one reader’s elapsed time on the same file. Bars are ordered from fastest to slowest on a linear scale starting at zero. Full read, first 10 seconds and open use median times. Random reads use P95 latency. Select a baseline, hide readers or export all individual observations to CSV. The [published measurements](../../docs/results/2026-12-13/public.json) cover all nine reader configurations on the same Ryzen 7 9700X running Ubuntu 24.04 under WSL2. The [earlier Windows runs](../../docs/results/2026-12-13/public-windows.json) remain separate. The write button in the combined report opens the synthetic comparison for the corresponding format. No recording is rewritten.
+Each bar shows one reader’s elapsed time on the same file. Bars are ordered from fastest to slowest on a linear scale starting at zero. Full read, first 10 seconds and open use median times. Random reads use P95 latency. Select a baseline, hide readers or export all individual observations to CSV. The [Linux results](../../docs/results/2026-12-13/public.json) cover nine reader configurations. The [Windows results](../../docs/results/2026-12-13/windows/public.json) cover eight, with BioSig unavailable. Both runs use the same Ryzen 7 9700X, recordings and request seed. The [earlier Windows runs](../../docs/results/2026-12-13/public-windows.json) remain separate. The write button in the combined report opens the synthetic comparison for the corresponding format. No recording is rewritten.
 
 [Google Benchmark](../bench.cpp) runs EDFlib, fastbdf C++ and BioSig directly. Install `libbiosig-dev` on Ubuntu before configuring to include BioSig. [The Python driver](../library_reads.py) times fastbdf Python, edfio, pyEDFlib and MNE with `perf_counter_ns`. Both fastbdf interfaces also run with memory mapping. Readers return a fresh float64 row for each channel at its original rate and in its original units.
 
@@ -70,7 +72,9 @@ The charts combine the [five shorter recordings](../../docs/results/2026-12-13/c
 - **Speedup.** Divide native EDFlib's median by fastbdf's median for the same format, operation and duration. Only these charts use a logarithmic duration axis to separate the shorter recordings. The dotted line marks parity at 1×. At 2×, fastbdf takes half as long.
 - **Options.** Median milliseconds on a linear vertical axis. The C++ and Python charts share a scale for each operation within a format.
 
-The December 13 run used fastbdf headers and bindings from `8bd63b4`, a Ryzen 7 9700X and Ubuntu 24.04 under WSL2. Temporary files lived on the Linux filesystem. We used GCC 13.3, Google Benchmark 1.9.5, pyperf 2.11.0, EDFlib 1.27 and Ubuntu libbiosig-dev 2.6.0-1ubuntu1 (runtime 3.0.2).
+The December 13 Linux run used fastbdf headers and bindings from `8bd63b4`, a Ryzen 7 9700X and Ubuntu 24.04 under WSL2. Temporary files lived on the Linux filesystem. We used GCC 13.3, Google Benchmark 1.9.5, pyperf 2.11.0, EDFlib 1.27 and Ubuntu libbiosig-dev 2.6.0-1ubuntu1 (runtime 3.0.2).
+
+The [Windows run](../../docs/results/2026-12-13/windows/table-en.md) used Windows 11 build 26300, MSVC 19.51 Release and the default Windows allocator on the same machine. The same Pixi tasks generated both reports. The compiler, filesystem, OS and memory allocation policy differ across platforms. Compare libraries within a platform when interpreting speedups.
 
 ### Comparing fastbdf options
 
@@ -123,7 +127,9 @@ For measurements with preallocated buffers, see the [separate Windows experiment
 
 ### Regenerate the overview and interactive report
 
-The archived figures include the light and dark BDF overview and the Windows preview. Omit `--overview-only` to render the other comparisons locally. The loop prints the full data tables for both languages.
+For a dual-platform report, place the Linux `comparison.json`, `curves.json` and `public.json` in the results directory. Put their Windows counterparts under `windows/` in that directory. The plotter checks that the workloads and recording hashes match, then embeds both runs in the standalone HTML. A results directory without `windows/` produces a single-platform report.
+
+The archived figures include the light and dark Linux BDF overview and the Windows preview. Omit `--overview-only` to render the other comparisons locally. The loop prints the full data tables for both languages.
 
 ```sh
 results=docs/results/2026-12-13

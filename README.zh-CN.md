@@ -19,7 +19,7 @@
     </picture>
   </a>
   <br>
-  <em>合成 BDF · 15 秒至 10 分钟 · 64 通道 · 512 Hz · 热缓存 · 加速比以 10 分钟记录为准</em>
+  <em>Linux（WSL2）· 合成 BDF · 15 秒至 10 分钟 · 64 通道 · 512 Hz · 热缓存 · 加速比以 10 分钟记录为准</em>
   <br>
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh"><strong>查看交互式基准测试 ↗</strong></a>
 </p>
@@ -160,9 +160,11 @@ C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_i
 
 ## 基准测试
 
-**[打开交互式图表](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh)**，可对比七种接口、切换基准库，或查看内存映射、预分配和不同写入策略的效果。
+**交互式图表** · [Linux（WSL2）](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&platform=linux) · [Windows 11](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&platform=windows)
 
-每种格式生成 6 份时长不同的文件，曲线上的每个点表示整文件读取或写入的中位耗时。下表列出 10 分钟文件的结果（毫秒），包含打开与关闭文件。每项在热缓存下测量 7 次，使用 Ryzen 7 9700X 和 Ubuntu 24.04（WSL2）。各库均使用相同的 [glibc 内存分配设置](benchmarks/comparison/README.md#output-allocation-on-linux)。
+切换平台可查看同一项测试的结果，也可以切换基准库，比较内存映射、预分配和不同写入策略的效果。Linux 测了含 BioSig 在内的 7 种接口，Windows 测了其中除 BioSig 外的 6 种。
+
+每种格式生成 6 份时长不同的文件，曲线上的每个点表示整文件读取或写入的中位耗时。下表列出 Linux 上 10 分钟文件的结果（毫秒），包含打开与关闭文件。每项在热缓存下测量 7 次，使用 Ryzen 7 9700X 和 Ubuntu 24.04（WSL2）。各库均使用相同的 [glibc 内存分配设置](benchmarks/comparison/README.md#output-allocation-on-linux)。
 
 | 格式 | 操作 | fastbdf C++ | fastbdf Python | EDFlib |
 | --- | --- | ---: | ---: | ---: |
@@ -173,7 +175,7 @@ C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_i
 
 **真实记录读取**　fastbdf C++ 和 Python 各测默认与内存映射两种方式，对比 EDFlib、pyEDFlib、edfio、MNE 和 BioSig。[Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=sleep-edf) 覆盖 22 小时 5 分钟的混合采样率信号，[BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=biosemi) 时长 5 分 28 秒，包含 65 个 1024 Hz 通道。柱状图按库对比全量读取、前 10 秒和打开文件的中位耗时，以及随机读取的 P95 延迟。写入对比统一使用合成 EDF 和 BDF 文件。
 
-[合成数据完整结果](docs/results/2026-12-13/table-zh.md) · [测试方法与复现](benchmarks/comparison/README.md) · [真实记录原始计时](docs/results/2026-12-13/public.json)
+[测试方法与复现](benchmarks/comparison/README.md) · [Linux 测试结果](docs/results/2026-12-13/table-zh.md) · [Windows 测试结果](docs/results/2026-12-13/windows/table-zh.md)
 
 ## 格式支持
 

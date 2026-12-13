@@ -1,6 +1,6 @@
-# Seven interfaces on 10-minute synthetic recordings
+# Linux (WSL2) · Seven interfaces on 10-minute synthetic recordings
 
-[Interactive charts](https://blog.miyan.site/fastbdf/benchmarks/?lang=en) · [Method and environment](../../../benchmarks/comparison/README.md) · [Raw results](comparison.json)
+[Interactive charts](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=linux) · [Method and environment](../../../benchmarks/comparison/README.md) · [Synthetic timings](comparison.json) · [Public timings](public.json) · [Windows](windows/table-en.md)
 
 Times are medians in milliseconds except for random reads, which report P95 in microseconds across 448 requests per interface and format. Each session includes open, 64 requests and close. A dash marks unavailable digital codes in MNE. BioSig decodes the full file on the first digital request. edfio loads BDF samples on open.
 

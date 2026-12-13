@@ -284,11 +284,54 @@ def public_data(runs):
     return records
 
 
-def interactive(reports, target, recordings=None):
-    """Render a standalone report without mixing public and synthetic workloads."""
+def read_results(directory):
+    main = json.loads((directory / "comparison.json").read_bytes())
+    reports = json.loads((directory / "curves.json").read_bytes()) + [main]
+    archive = directory / "public.json"
+    recordings = json.loads(archive.read_bytes()) if archive.exists() else None
+    return reports, recordings
+
+
+def platform_data(reports, recordings):
+    # Keep platform-specific versions, reader sets and raw observations together.
+    runs = [*reports, *(recordings or [])]
+    platform = runs[0]["platform"]
+    if any(r["platform"] != platform for r in runs):
+        raise ValueError("Cannot mix platforms within a benchmark run")
     data = synthetic_data(reports) if reports else {}
     if recordings:
         data["public"] = public_data(recordings)
+    return platform.split("-")[0].lower(), data
+
+
+def interactive(reports, target, recordings=None, *, windows=None):
+    """Render one local run or a matched pair of Linux and Windows archives."""
+    system, first = platform_data(reports, recordings)
+    data = {system: first}
+    if windows is not None:
+        other, public = read_results(windows)
+        name, second = platform_data(other, public)
+        if system != "linux" or name != "windows":
+            raise ValueError("Expected Linux results and a Windows archive")
+        for left, right in zip(reports, other, strict=True):
+            for key in ("channels", "rate", "seconds", "repeats", "seed"):
+                if left[key] != right[key]:
+                    raise ValueError(f"Different synthetic {key} across platforms")
+            for fmt in ("edf", "bdf"):
+                if left["files"][fmt]["sha256"] != right["files"][fmt]["sha256"]:
+                    raise ValueError(
+                        f"Different synthetic {fmt} inputs across platforms"
+                    )
+        if bool(recordings) != bool(public):
+            raise ValueError("Both platforms must cover the same datasets")
+        if public:
+            for key in ("seed", "repeats", "windows"):
+                if recordings[0][key] != public[0][key]:
+                    raise ValueError(f"Different public {key} across platforms")
+            for key, item in recordings[0]["files"].items():
+                if item["sha256"] != public[0]["files"][key]["sha256"]:
+                    raise ValueError(f"Different recordings for {key}")
+        data[name] = second
     # The archived example doubles as the template for local benchmark runs.
     template = Path(__file__).resolve().parents[1] / "docs/assets/benchmark.html"
     head, marker, rest = template.read_text(encoding="utf8").partition(
@@ -365,11 +408,14 @@ if __name__ == "__main__":
         )
         interactive([], args.assets / "benchmark.html", runs)
         raise SystemExit(0)
-    report = json.loads((args.results / "comparison.json").read_bytes())
-    reports = json.loads((args.results / "curves.json").read_bytes()) + [report]
-    archive = args.results / "public.json"
-    runs = json.loads(archive.read_bytes()) if archive.exists() else None
-    interactive(reports, args.assets / "benchmark.html", runs)
+    reports, runs = read_results(args.results)
+    windows = args.results / "windows"
+    interactive(
+        reports,
+        args.assets / "benchmark.html",
+        runs,
+        windows=windows if windows.is_dir() else None,
+    )
     for theme in ("light", "dark"):
         for stem, operation, fmt, language in charts():
             if args.overview_only and stem != "bdf-read":

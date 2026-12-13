@@ -19,7 +19,7 @@
     </picture>
   </a>
   <br>
-  <em>Synthetic BDF · 15 s to 10 min · 64 channels at 512 Hz · warm cache · speedups at 10 min</em>
+  <em>Linux (WSL2) · Synthetic BDF · 15 s to 10 min · 64 channels at 512 Hz · warm cache · speedups at 10 min</em>
   <br>
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en"><strong>Explore interactive benchmarks ↗</strong></a>
 </p>
@@ -160,9 +160,11 @@ In C++, the third constructor argument defaults to `fastbdf::FileAccess::positio
 
 ## Benchmarks
 
-**[Open the interactive charts](https://blog.miyan.site/fastbdf/benchmarks/?lang=en)** to compare seven interfaces, choose a baseline or explore memory mapping, preallocated buffers and write options.
+**Interactive charts** · [Linux (WSL2)](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=linux) · [Windows 11](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=windows)
 
-Each format has six synthetic files of different durations. Each point shows the median time to read or write one whole file. The table shows the 10-minute results in milliseconds, including open and close. Each case ran seven times with a warm cache on a Ryzen 7 9700X running Ubuntu 24.04 under WSL2. All workers used the same [glibc allocation settings](benchmarks/comparison/README.md#output-allocation-on-linux).
+Switch platforms to compare the same workload. Choose a baseline or explore memory mapping, preallocated buffers and write options. The Linux build includes BioSig (seven interfaces). The Windows build covers the other six.
+
+Each format has six synthetic files of different durations. Each point shows the median time to read or write one whole file. The table shows the 10-minute Linux results in milliseconds, including open and close. Each case ran seven times with a warm cache on a Ryzen 7 9700X running Ubuntu 24.04 under WSL2. All workers used the same [glibc allocation settings](benchmarks/comparison/README.md#output-allocation-on-linux).
 
 | Format | Operation | fastbdf C++ | fastbdf Python | EDFlib |
 | --- | --- | ---: | ---: | ---: |
@@ -173,7 +175,7 @@ Each format has six synthetic files of different durations. Each point shows the
 
 **Public recordings** · We compare fastbdf C++ and Python, each with and without memory mapping, against EDFlib, pyEDFlib, edfio, MNE and BioSig. [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=sleep-edf) spans 22 h 5 min at mixed rates. [BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=biosemi) spans 5 min 28 s with 65 channels at 1024 Hz. Bar charts compare median times by library for full reads, the first 10 seconds and opening the file, plus P95 latency for random reads. Write comparisons use synthetic EDF and BDF files.
 
-[Full synthetic results](docs/results/2026-12-13/table-en.md) · [Method and reproduction](benchmarks/comparison/README.md) · [Raw public timings](docs/results/2026-12-13/public.json)
+[Method and reproduction](benchmarks/comparison/README.md) · [Linux results](docs/results/2026-12-13/table-en.md) · [Windows results](docs/results/2026-12-13/windows/table-en.md)
 
 ## Format support
 
