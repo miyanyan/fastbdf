@@ -18,7 +18,9 @@
 - Use `pixi run --locked download-data [dataset ...]` to populate
   `.cache/datasets/<dataset>/`. Verify the checksum before reusing a file.
 - Keep regular tests and benchmarks independent of dataset downloads.
-  Use `pixi run --locked -e mne benchmark-public` for public recordings.
+  Use `pixi run --locked -e mne benchmark-public` locally and in CI for
+  public recordings. Cache `.cache/datasets/` by the hash of
+  `assets/datasets.toml` in CI and let the task verify restored files.
 
 ## Python bindings
 

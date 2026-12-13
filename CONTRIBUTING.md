@@ -169,6 +169,8 @@ This task downloads about 109 MiB on first use and verifies the [pinned SHA-256 
 
 To fetch data without running benchmarks, use `pixi run --locked download-data` for all datasets or append one or more names, e.g. `pixi run --locked download-data sleep-edf`. Files live under `.cache/datasets/sleep-edf/` and `.cache/datasets/biosemi/`. The downloader reuses verified files and replaces missing or corrupt files only after a successful checksum check.
 
+The [Public dataset benchmarks workflow](.github/workflows/benchmark-public.yml) runs on pushes to `main` and can also be started manually in GitHub Actions. It caches `.cache/datasets/` by the hash of `assets/datasets.toml` and runs the same `benchmark-public` task even on a cache hit. Download the log and JSON reports from the `public-benchmark-results` artifact. Pull requests keep the synthetic benchmark smoke test.
+
 For existing local copies, set `FASTBDF_BENCHMARK_DATA` to the absolute path of the directory containing the following files and run `pixi run --locked -e mne benchmark`. This skips the download task.
 
 | Filename in that directory | Input |
