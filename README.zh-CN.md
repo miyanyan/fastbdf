@@ -12,16 +12,16 @@
 [English](README.md) · **简体中文** · [Python 指南](docs/python-usage.zh-CN.md) · [C++ 指南](docs/cpp-usage.md) · [基准测试](#基准测试) · [更新日志](CHANGELOG.md)
 
 <p align="center">
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh">
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=sleep-edf&amp;platform=linux">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-bdf-read-dark.png">
-      <img src="docs/assets/benchmark-bdf-read-light.png" width="860" alt="七种接口全量读取 BDF 的耗时。读取 10 分钟记录，fastbdf C++ 用时 17.65 ms，Python 用时 16.71 ms，EDFlib 用时 124.59 ms。">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-sleep-edf-dark.png">
+      <img src="docs/assets/benchmark-sleep-edf-light.png" width="860" alt="读完 22 小时 5 分钟的 7 通道 Sleep-EDF 记录，fastbdf C++ 用时 12.29 毫秒，Python 用时 12.33 毫秒，EDFlib 用时 88.20 毫秒。Linux（WSL2）热缓存下测量 9 次，取中位数。">
     </picture>
   </a>
   <br>
-  <em>Linux（WSL2）· 合成 BDF · 15 秒至 10 分钟 · 64 通道 · 512 Hz · 热缓存 · 加速比以 10 分钟记录为准</em>
+  <em>全量读取 48.3 MB 的 Sleep-EDF 文件，保留 1 Hz 和 100 Hz 两种采样率。Windows 11 上，C++ 用时 26.07 毫秒，Python 用时 25.78 毫秒。</em>
   <br>
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh"><strong>查看交互式基准测试 ↗</strong></a>
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=sleep-edf&amp;platform=linux"><strong>切换平台，查看各库实测结果 ↗</strong></a>
 </p>
 
 - **保留各通道的采样率。** 同一秒的时间窗可以返回 256 个脑电样本和 1 个温度样本，各自保留原始单位。支持按标签或索引选择通道。

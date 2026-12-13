@@ -129,7 +129,7 @@ For measurements with preallocated buffers, see the [separate Windows experiment
 
 For a dual-platform report, place the Linux `comparison.json`, `curves.json` and `public.json` in the results directory. Put their Windows counterparts under `windows/` in that directory. The plotter checks that the workloads and recording hashes match, then embeds both runs in the standalone HTML. A results directory without `windows/` produces a single-platform report.
 
-The archived figures include the light and dark Linux BDF overview and the Windows preview. Omit `--overview-only` to render the other comparisons locally. The loop prints the full data tables for both languages.
+The README highlights the full Sleep-EDF read on Linux (WSL2). The chart uses the median of nine warm-cache reads per default reader and excludes the two additional mapped configurations. The caption reports the corresponding Windows timings. The archived figures also include synthetic BDF read curves in [light](../../docs/assets/benchmark-bdf-read-light.png) and [dark](../../docs/assets/benchmark-bdf-read-dark.png) themes and the Windows preview. Omit `--overview-only` to render the other comparisons locally. The loop prints the full data tables for both languages.
 
 ```sh
 results=docs/results/2026-12-13

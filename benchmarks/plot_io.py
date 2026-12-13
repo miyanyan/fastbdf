@@ -344,6 +344,87 @@ def interactive(reports, target, recordings=None, *, windows=None):
     target.write_text(head + marker + payload + end + tail, encoding="utf8")
 
 
+def sleep_overview(run, dark):
+    """Compare default full reads of the same public recording on a linear scale."""
+    recording = run["files"]["sleep-edf"]
+    samples = recording["observations_ms"]["full"]
+    times = {
+        ("fastbdf Python" if name == "fastbdf" else name): median(values)
+        for name, values in samples.items()
+        if name in ENGINES or name == "fastbdf"
+    }
+    hours, minutes = divmod(int(recording["duration_s"] // 60), 60)
+    system = (
+        "Linux (WSL2)" if "WSL2" in run["platform"] else run["platform"].split("-")[0]
+    )
+    bg, ink, muted, line, cpp, python, peer = (
+        ("#0d1117", "#f0f6fc", "#abbad0", "#293344", "#8eabff", "#44dbc1", "#768aa6")
+        if dark
+        else (
+            "#ffffff",
+            "#13223e",
+            "#4f627f",
+            "#e1e8f1",
+            "#3452ef",
+            "#008373",
+            "#8597b1",
+        )
+    )
+    height = 168 + 30 * len(times)
+    fig = Figure(figsize=(8.6, height / 100), facecolor=bg)
+    ax = fig.add_axes((0, 0, 1, 1), xlim=(0, 860), ylim=(height, 0))
+    ax.set_axis_off()
+
+    def label(x, y, text, size, color, bold=False, align="left"):
+        ax.text(
+            x,
+            y,
+            text,
+            fontsize=size,
+            color=color,
+            weight="bold" if bold else "normal",
+            va="center",
+            ha=align,
+        )
+
+    label(20, 22, "SLEEP-EDF    /    RECORDING LENGTH", 10, muted, True)
+    label(840, 22, "fastbdf C++    /    FULL READ", 10, cpp, True, "right")
+    label(16, 68, f"{hours} h {minutes:02} min", 36, ink, True)
+    label(844, 68, f"{times['fastbdf C++']:.2f} ms", 39, cpp, True, "right")
+    ax.annotate(
+        "",
+        xy=(515, 68),
+        xytext=(380, 68),
+        arrowprops={"arrowstyle": "->", "lw": 2.3, "color": cpp, "mutation_scale": 19},
+    )
+    label(
+        20,
+        110,
+        f"{recording['channels']} channels  ·  {recording['samples']:,} samples",
+        11,
+        muted,
+    )
+    label(
+        840,
+        110,
+        f"{system}  ·  Warm cache  ·  Median of {run['repeats']} runs",
+        11,
+        muted,
+        align="right",
+    )
+    ax.axhline(137, color=line, lw=1)
+    scale = 545 / max(times.values())
+    for i, (name, value) in enumerate(sorted(times.items(), key=lambda row: row[1])):
+        y = 163 + 30 * i
+        color = {"fastbdf C++": cpp, "fastbdf Python": python}.get(name, peer)
+        fast = name.startswith("fastbdf")
+        label(20, y, name, 11, color if fast else ink, fast)
+        width = value * scale
+        ax.barh(y, width, height=13, left=175, color=color)
+        label(187 + width, y, f"{value:.2f} ms", 11, color if fast else ink, fast)
+    return fig
+
+
 def preview(report):
     fig = Figure(figsize=(9.2, 3.9), facecolor="white")
     axes = fig.subplots(1, 2, sharey=True)
@@ -417,6 +498,10 @@ if __name__ == "__main__":
         windows=windows if windows.is_dir() else None,
     )
     for theme in ("light", "dark"):
+        if runs:
+            sleep_overview(runs[0], theme == "dark").savefig(
+                args.assets / f"benchmark-sleep-edf-{theme}.png", dpi=200
+            )
         for stem, operation, fmt, language in charts():
             if args.overview_only and stem != "bdf-read":
                 continue
