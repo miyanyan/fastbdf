@@ -114,6 +114,37 @@ details p{margin-top:9px}
   #note{margin-top:9px}.sweep{padding-top:12px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+[hidden]{display:none!important}
+#datasets{margin-bottom:16px;width:fit-content}
+#recordName{color:var(--brand);font-weight:600;overflow-wrap:anywhere;text-decoration:none}
+#recordName:hover{text-decoration:underline}
+#recordInfo{margin:6px 0 16px}
+#recording table{border-collapse:collapse;width:100%;text-align:right;font-size:14px}
+#recording th,#recording td{padding:9px 12px;border-bottom:1px solid var(--line)}
+#recording td:first-child{text-align:left;font-weight:600}
+#recording thead td{color:var(--muted)}
+#columns button{background:none;color:var(--muted);border:none;padding:6px 0}
+#columns button[aria-pressed=true],#columns button:hover,.best{color:var(--brand)}
+#measurements tr:hover{background:var(--bg)}
+#measurements small{display:block;color:var(--muted)}
+#measurements .gain{color:var(--mint)}
+#hint{margin-top:14px}
+@media(max-width:740px){
+  #recording table,#measurements{display:block}
+  #columns{display:flex;flex-wrap:wrap;gap:0 12px}
+  #columns td,#columns th{padding:0;border:none}
+  #columns button{font-size:12px}
+  #columns td:first-child{display:none}
+  #measurements tr{display:grid;grid-template-columns:1fr 1fr}
+  #measurements td:first-child{grid-column:span 2;background:var(--bg)}
+  #measurements td{display:block;text-align:left;padding:7px}
+  #measurements td[data-label]:before{content:attr(data-label);display:block;color:var(--muted);font-size:12px}
+  #measurements small{display:inline;margin-left:6px}
+  #run{grid-column:span 2}
+  #recording .controls label{grid-column:span 2;display:flex;margin-left:0}
+  #recording .controls label span{display:inline}
+  #recording select{width:auto;flex:1}
+}
 </style>
 </head>
 <body>
@@ -130,7 +161,23 @@ details p{margin-top:9px}
     <div><h1 id="title"></h1><p class="sub" id="meta"></p></div>
     <div class="group" id="mode"></div>
   </div>
-  <div class="sheet">
+  <div class="group" id="datasets" hidden></div>
+  <div class="sheet" id="recording" hidden>
+    <div class="controls">
+      <div class="group" id="run"></div>
+      <label><span id="realVs"></span><select id="compare"></select></label>
+    </div>
+    <section>
+      <a id="recordName"></a>
+      <p id="recordInfo" class="sub"></p>
+      <table>
+        <thead><tr id="columns"></tr></thead>
+        <tbody id="measurements"></tbody>
+      </table>
+      <p id="hint" class="sub"></p>
+    </section>
+  </div>
+  <div class="sheet" id="synthetic">
     <div class="controls">
       <div class="group" id="format"></div>
       <div class="group" id="op"></div>
@@ -163,10 +210,10 @@ details p{margin-top:9px}
   </div>
   <footer>
     <details><summary id="more"></summary><p id="method"></p><p id="versions"></p></details>
-    <span>Google Benchmark + pyperf</span>
+    <span id="framework"></span>
   </footer>
 </main>
-<script id="data" type="application/json">{"channels":64,"rate":512,"repeats":7,"versions":{"fastbdf":"0.0.1","numpy":"2.5.5","edfio":"0.4.18","pyEDFlib":"0.1.42","mne":"1.13.2","pyperf":"2.11.0","EDFlib":"127","Google Benchmark":"v1.9.5","BioSig":"3.0.2"},"platform":"Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39","seconds":[15,30,60,120,300,600],"edf":{"full":{"fastbdf C++":[0.118305,0.235776,0.459405,1.434664,6.714217,13.233444],"fastbdf Python":[0.156553,0.297407,0.874195,1.411754,6.969674,13.54163],"edfio":[3.065065,4.416332,8.208353,15.206535,40.170728,80.153559],"pyEDFlib":[11.52054,21.759374,42.147789,84.28317,208.305319,414.797007],"MNE":[2.228359,2.936773,3.967234,6.940398,21.260985,42.231539],"EDFlib":[2.231382,4.591564,9.443813,18.329568,48.546489,96.210687],"BioSig":[0.932215,1.803644,4.225974,6.585573,20.075962,51.921137]},"full_mapped":{"fastbdf C++":[0.134126,0.260606,0.587395,1.509492,7.017551,13.68346],"fastbdf Python":[0.18642,0.315411,0.765039,1.604433,6.523242,12.4532]},"full_float32":{"fastbdf C++":[0.14394,0.27245,0.574244,1.197855,4.393813,8.843552],"fastbdf Python":[0.181805,0.334282,0.669746,1.271648,4.949728,8.874065]},"full_reuse":{"fastbdf C++":[0.118816,0.217656,0.520332,1.448658,4.229167,8.062866],"fastbdf Python":[0.166774,0.303469,0.830261,1.498427,4.509347,7.832246]},"write":{"fastbdf C++":[0.610088,1.266605,2.518898,4.977021,12.983932,25.281932],"fastbdf Python":[0.586803,1.076741,2.26242,4.814283,12.444365,25.171147],"edfio":[1.256752,2.061832,3.198204,5.981959,15.173159,41.080864],"pyEDFlib":[5.474973,9.613154,16.755319,31.258189,74.02217,143.892278],"MNE":[7.114068,6.836771,11.307737,19.765926,39.698433,88.449604],"EDFlib":[1.145011,2.557158,4.926029,9.391496,23.452083,45.118523],"BioSig":[1.095422,2.120616,4.417213,7.724805,19.197703,51.787313]},"write_clamp":{"fastbdf C++":[0.558096,1.116478,2.234964,4.688654,11.504927,23.977961],"fastbdf Python":[0.547223,1.006321,2.122901,4.085982,11.226409,22.482909]},"write_record":{"fastbdf C++":[0.574819,1.115588,2.208409,4.426878,11.635793,22.670503],"fastbdf Python":[0.591178,1.145615,2.37787,4.842501,10.801263,21.459732]},"write_record_clamp":{"fastbdf C++":[0.515647,0.920319,1.872856,3.612784,9.022382,19.258519],"fastbdf Python":[0.531616,1.055961,1.989719,3.785228,9.161048,17.865165]}},"bdf":{"full":{"fastbdf C++":[0.201911,0.506604,0.944707,1.92067,8.19601,16.499947],"fastbdf Python":[0.236319,0.501903,1.155459,2.045059,7.957498,16.200249],"edfio":[6.91851,13.273899,24.616376,51.716772,133.91767,314.271266],"pyEDFlib":[16.684004,30.072455,56.658053,116.423563,297.814883,624.649674],"MNE":[4.766384,6.230004,7.536989,12.510674,30.109645,58.904501],"EDFlib":[3.024084,5.984672,12.468253,23.279942,61.758181,118.766713],"BioSig":[0.873724,1.63675,3.221361,6.290592,18.806055,56.838206]},"full_mapped":{"fastbdf C++":[0.213747,0.44387,0.989401,2.07704,8.884561,16.594096],"fastbdf Python":[0.368825,0.492065,1.115985,2.150108,8.227396,15.652494]},"full_float32":{"fastbdf C++":[0.220947,0.454974,0.945223,1.974977,6.372422,12.650864],"fastbdf Python":[0.309809,0.529659,1.124736,2.076678,6.542377,13.669406]},"full_reuse":{"fastbdf C++":[0.183095,0.379275,0.890384,2.127907,5.58922,10.089572],"fastbdf Python":[0.25263,0.660009,1.103846,2.186376,5.713814,10.4889]},"write":{"fastbdf C++":[0.751084,1.62893,2.983804,6.172364,15.29608,30.063569],"fastbdf Python":[0.751111,1.320336,2.602933,5.754085,14.458343,29.740716],"edfio":[3.315997,5.652801,9.832069,20.862413,46.400332,86.100333],"pyEDFlib":[6.048867,10.693872,18.15772,34.164242,84.572318,171.693696],"MNE":[8.606069,11.092981,17.157457,31.801638,81.48274,161.927255],"EDFlib":[1.655931,3.117336,6.329679,12.400903,30.621141,62.219683],"BioSig":[1.326855,2.53995,4.938918,9.316596,22.689003,66.351882]},"write_clamp":{"fastbdf C++":[0.742012,1.427366,2.757194,5.551459,13.692083,27.682744],"fastbdf Python":[0.756198,1.309641,2.791964,5.389631,13.163477,25.695837]},"write_record":{"fastbdf C++":[0.691571,1.302586,2.651899,4.98572,12.379708,25.540004],"fastbdf Python":[0.77941,1.316751,2.753985,5.277079,12.905275,24.738578]},"write_record_clamp":{"fastbdf C++":[0.625158,1.145971,2.245334,4.342814,10.403331,21.411978],"fastbdf Python":[0.711869,1.183212,2.361048,4.702449,11.058185,21.836739]}}}</script>
+<script id="data" type="application/json">{"channels":64,"rate":512,"repeats":7,"versions":{"fastbdf":"0.0.1","numpy":"2.5.5","edfio":"0.4.18","pyEDFlib":"0.1.42","mne":"1.13.2","pyperf":"2.11.0","EDFlib":"127","Google Benchmark":"v1.9.5","BioSig":"3.0.2"},"platform":"Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39","seconds":[15,30,60,120,300,600],"edf":{"full":{"fastbdf C++":[0.118305,0.235776,0.459405,1.434664,6.714217,13.233444],"fastbdf Python":[0.156553,0.297407,0.874195,1.411754,6.969674,13.54163],"edfio":[3.065065,4.416332,8.208353,15.206535,40.170728,80.153559],"pyEDFlib":[11.52054,21.759374,42.147789,84.28317,208.305319,414.797007],"MNE":[2.228359,2.936773,3.967234,6.940398,21.260985,42.231539],"EDFlib":[2.231382,4.591564,9.443813,18.329568,48.546489,96.210687],"BioSig":[0.932215,1.803644,4.225974,6.585573,20.075962,51.921137]},"full_mapped":{"fastbdf C++":[0.134126,0.260606,0.587395,1.509492,7.017551,13.68346],"fastbdf Python":[0.18642,0.315411,0.765039,1.604433,6.523242,12.4532]},"full_float32":{"fastbdf C++":[0.14394,0.27245,0.574244,1.197855,4.393813,8.843552],"fastbdf Python":[0.181805,0.334282,0.669746,1.271648,4.949728,8.874065]},"full_reuse":{"fastbdf C++":[0.118816,0.217656,0.520332,1.448658,4.229167,8.062866],"fastbdf Python":[0.166774,0.303469,0.830261,1.498427,4.509347,7.832246]},"write":{"fastbdf C++":[0.610088,1.266605,2.518898,4.977021,12.983932,25.281932],"fastbdf Python":[0.586803,1.076741,2.26242,4.814283,12.444365,25.171147],"edfio":[1.256752,2.061832,3.198204,5.981959,15.173159,41.080864],"pyEDFlib":[5.474973,9.613154,16.755319,31.258189,74.02217,143.892278],"MNE":[7.114068,6.836771,11.307737,19.765926,39.698433,88.449604],"EDFlib":[1.145011,2.557158,4.926029,9.391496,23.452083,45.118523],"BioSig":[1.095422,2.120616,4.417213,7.724805,19.197703,51.787313]},"write_clamp":{"fastbdf C++":[0.558096,1.116478,2.234964,4.688654,11.504927,23.977961],"fastbdf Python":[0.547223,1.006321,2.122901,4.085982,11.226409,22.482909]},"write_record":{"fastbdf C++":[0.574819,1.115588,2.208409,4.426878,11.635793,22.670503],"fastbdf Python":[0.591178,1.145615,2.37787,4.842501,10.801263,21.459732]},"write_record_clamp":{"fastbdf C++":[0.515647,0.920319,1.872856,3.612784,9.022382,19.258519],"fastbdf Python":[0.531616,1.055961,1.989719,3.785228,9.161048,17.865165]}},"bdf":{"full":{"fastbdf C++":[0.201911,0.506604,0.944707,1.92067,8.19601,16.499947],"fastbdf Python":[0.236319,0.501903,1.155459,2.045059,7.957498,16.200249],"edfio":[6.91851,13.273899,24.616376,51.716772,133.91767,314.271266],"pyEDFlib":[16.684004,30.072455,56.658053,116.423563,297.814883,624.649674],"MNE":[4.766384,6.230004,7.536989,12.510674,30.109645,58.904501],"EDFlib":[3.024084,5.984672,12.468253,23.279942,61.758181,118.766713],"BioSig":[0.873724,1.63675,3.221361,6.290592,18.806055,56.838206]},"full_mapped":{"fastbdf C++":[0.213747,0.44387,0.989401,2.07704,8.884561,16.594096],"fastbdf Python":[0.368825,0.492065,1.115985,2.150108,8.227396,15.652494]},"full_float32":{"fastbdf C++":[0.220947,0.454974,0.945223,1.974977,6.372422,12.650864],"fastbdf Python":[0.309809,0.529659,1.124736,2.076678,6.542377,13.669406]},"full_reuse":{"fastbdf C++":[0.183095,0.379275,0.890384,2.127907,5.58922,10.089572],"fastbdf Python":[0.25263,0.660009,1.103846,2.186376,5.713814,10.4889]},"write":{"fastbdf C++":[0.751084,1.62893,2.983804,6.172364,15.29608,30.063569],"fastbdf Python":[0.751111,1.320336,2.602933,5.754085,14.458343,29.740716],"edfio":[3.315997,5.652801,9.832069,20.862413,46.400332,86.100333],"pyEDFlib":[6.048867,10.693872,18.15772,34.164242,84.572318,171.693696],"MNE":[8.606069,11.092981,17.157457,31.801638,81.48274,161.927255],"EDFlib":[1.655931,3.117336,6.329679,12.400903,30.621141,62.219683],"BioSig":[1.326855,2.53995,4.938918,9.316596,22.689003,66.351882]},"write_clamp":{"fastbdf C++":[0.742012,1.427366,2.757194,5.551459,13.692083,27.682744],"fastbdf Python":[0.756198,1.309641,2.791964,5.389631,13.163477,25.695837]},"write_record":{"fastbdf C++":[0.691571,1.302586,2.651899,4.98572,12.379708,25.540004],"fastbdf Python":[0.77941,1.316751,2.753985,5.277079,12.905275,24.738578]},"write_record_clamp":{"fastbdf C++":[0.625158,1.145971,2.245334,4.342814,10.403331,21.411978],"fastbdf Python":[0.711869,1.183212,2.361048,4.702449,11.058185,21.836739]}},"public":{"sleep-edf":{"file":"SC4001E0-PSG.edf","channels":7,"seconds":79500.0,"rates":[1.0,100.0],"runs":[{"platform":"Windows-11-10.0.26300-SP0","versions":{"fastbdf":"0.0.1","edfio":"0.4.18","pyEDFlib":"0.1.42","numpy":"2.5.5","EDFlib":"127","Google Benchmark":"v1.9.5"},"repeats":9,"windows":240,"times":{"open":{"fastbdf":0.0585,"edfio":0.4651,"pyEDFlib":0.0765,"fastbdf-mapped":0.0688,"fastbdf C++":0.0459,"fastbdf C++ mapped":0.0491,"EDFlib":0.1783},"first10s":{"fastbdf":0.0753,"edfio":0.5751,"pyEDFlib":0.2391,"fastbdf-mapped":0.087,"fastbdf C++":0.0526,"fastbdf C++ mapped":0.0534,"EDFlib":0.3006},"full":{"fastbdf":25.8505,"edfio":60.3765,"pyEDFlib":894.4172,"fastbdf-mapped":34.9591,"fastbdf C++":24.8136,"fastbdf C++ mapped":34.6484,"EDFlib":892.3113},"digital64":{"fastbdf":0.01832499999999999,"edfio":0.013844999999999984,"pyEDFlib":0.030509999999999995,"fastbdf-mapped":0.003909999999999997,"fastbdf C++":0.017414999999999993,"fastbdf C++ mapped":0.0030049999999999986,"EDFlib":0.026004999999999997}}},{"platform":"Windows-11-10.0.26300-SP0","versions":{"fastbdf":"0.0.1","edfio":"0.4.18","pyEDFlib":"0.1.42","numpy":"2.5.5","EDFlib":"127","Google Benchmark":"v1.9.5"},"repeats":9,"windows":240,"times":{"open":{"fastbdf":0.0592,"edfio":0.5083,"pyEDFlib":0.0851,"fastbdf-mapped":0.0723,"fastbdf C++":0.0438,"fastbdf C++ mapped":0.0462,"EDFlib":0.1741},"first10s":{"fastbdf":0.0791,"edfio":0.6393,"pyEDFlib":0.2734,"fastbdf-mapped":0.0986,"fastbdf C++":0.0537,"fastbdf C++ mapped":0.0506,"EDFlib":0.2981},"full":{"fastbdf":25.3759,"edfio":60.2285,"pyEDFlib":894.685,"fastbdf-mapped":35.0174,"fastbdf C++":24.9008,"fastbdf C++ mapped":34.5763,"EDFlib":894.3032},"digital64":{"fastbdf":0.018105,"edfio":0.014004999999999998,"pyEDFlib":0.03285999999999998,"fastbdf-mapped":0.004004999999999998,"fastbdf C++":0.016729999999999988,"fastbdf C++ mapped":0.0029,"EDFlib":0.0262}}}]},"biosemi":{"file":"sub-001_task-26ByBiosemi_eeg.bdf","channels":65,"seconds":328.0,"rates":[1024.0],"runs":[{"platform":"Windows-11-10.0.26300-SP0","versions":{"fastbdf":"0.0.1","edfio":"0.4.18","pyEDFlib":"0.1.42","numpy":"2.5.5","EDFlib":"127","Google Benchmark":"v1.9.5"},"repeats":9,"windows":240,"times":{"open":{"fastbdf":0.0999,"edfio":124.3969,"pyEDFlib":0.2962,"fastbdf-mapped":0.1658,"fastbdf C++":0.0788,"fastbdf C++ mapped":0.0886,"EDFlib":0.079},"first10s":{"fastbdf":1.3299,"edfio":126.0975,"pyEDFlib":32.3099,"fastbdf-mapped":1.6225,"fastbdf C++":1.0698,"fastbdf C++ mapped":1.4872,"EDFlib":30.8883},"full":{"fastbdf":23.2663,"edfio":163.2733,"pyEDFlib":1050.1461,"fastbdf-mapped":36.7589,"fastbdf C++":22.5001,"fastbdf C++ mapped":36.2641,"EDFlib":1035.0047},"digital64":{"fastbdf":0.0143,"edfio":0.01862499999999999,"pyEDFlib":0.023029999999999988,"fastbdf-mapped":0.003,"fastbdf C++":0.0141,"fastbdf C++ mapped":0.002,"EDFlib":0.018305}}},{"platform":"Windows-11-10.0.26300-SP0","versions":{"fastbdf":"0.0.1","edfio":"0.4.18","pyEDFlib":"0.1.42","numpy":"2.5.5","EDFlib":"127","Google Benchmark":"v1.9.5"},"repeats":9,"windows":240,"times":{"open":{"fastbdf":0.1139,"edfio":124.8525,"pyEDFlib":0.2886,"fastbdf-mapped":0.152,"fastbdf C++":0.0797,"fastbdf C++ mapped":0.1558,"EDFlib":0.0794},"first10s":{"fastbdf":1.3664,"edfio":125.4556,"pyEDFlib":32.3822,"fastbdf-mapped":1.576,"fastbdf C++":1.0899,"fastbdf C++ mapped":1.8184,"EDFlib":33.3031},"full":{"fastbdf":22.9004,"edfio":162.6097,"pyEDFlib":1047.8952,"fastbdf-mapped":36.9164,"fastbdf C++":26.7471,"fastbdf C++ mapped":41.3564,"EDFlib":1059.3109},"digital64":{"fastbdf":0.014504999999999999,"edfio":0.0188,"pyEDFlib":0.023204999999999996,"fastbdf-mapped":0.003,"fastbdf C++":0.014614999999999994,"fastbdf C++ mapped":0.0021,"EDFlib":0.0189}}}]}}}</script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -177,7 +224,7 @@ const tr = (en, cn) => zh ? cn : en;
 const state = {format:"bdf", op:"full", metric:"ms", mode:"all"};
 const defaults = {full:"float64", write:"Signals · reject"};
 const engines = ["fastbdf C++", "fastbdf Python", "MNE", "BioSig", "edfio", "EDFlib", "pyEDFlib"];
-let base = "EDFlib", index = data.seconds.length-1, zoom = false, timer = null;
+let base = "EDFlib", index = (data.seconds?.length || 1)-1, zoom = false, timer = null;
 let rows = [], hidden = new Set(), xs = [];
 const duration = (s, long=false) => s<60 ? s+tr(long?" sec":"s"," 秒") : (s/60)+tr(long?" min":"m",long?" 分钟":" 分");
 const last = () => zoom ? data.seconds.findLastIndex(s => s<=120) : data.seconds.length-1;
@@ -190,6 +237,107 @@ const button = (text, click, active) => {
   el.setAttribute("aria-pressed",active);
   return el;
 };
+const recordNames = {"sleep-edf":"Sleep-EDF",biosemi:"BioSemi"};
+const publicNames = {
+  "fastbdf":"fastbdf Python", "fastbdf-mapped":"fastbdf Python · mapped",
+  "fastbdf C++ mapped":"fastbdf C++ · mapped"
+};
+const sources = {
+  "sleep-edf":"https://physionet.org/content/sleep-edfx/1.0.0/",
+  biosemi:"https://doi.org/10.18112/openneuro.ds005284.v1.0.0"
+};
+const requested = new URLSearchParams(location.search).get("dataset");
+let dataset = Object.hasOwn(data.public || {},requested) ? requested : data.seconds ? "synthetic" : "sleep-edf";
+let batch=0, comparison="EDFlib", sort="full";
+function datasets(){
+  const choices=data.seconds?{synthetic:tr("Synthetic","合成数据")}:{};
+  if(data.public) Object.assign(choices,recordNames);
+  $("datasets").hidden=!data.public;
+  $("datasets").replaceChildren(...Object.entries(choices).map(([key,label])=>button(label,()=>{
+    dataset=key;
+    render();
+  },dataset===key)));
+  if(location.protocol==="https:"){
+    const url=new URL(location.href);
+    url.searchParams.set("lang",zh?"zh":"en");
+    if(dataset==="synthetic")url.searchParams.delete("dataset");
+    else url.searchParams.set("dataset",dataset);
+    history.replaceState(null,"",url);
+  }
+  const real=dataset!=="synthetic";
+  $("mode").hidden=real;
+  $("synthetic").hidden=real;
+  $("recording").hidden=!real;
+  $("framework").textContent=real?"Google Benchmark + perf_counter_ns":"Google Benchmark + pyperf";
+}
+const displayName = name=>publicNames[name] || name;
+const factor = x => (x < 0.01 ? x.toPrecision(2) : x.toFixed(2))+"×";
+function recording(){
+  const file=data.public[dataset], run=file.runs[batch], times=run.times;
+  const names=Object.keys(times.full).sort((a,b)=>times[sort][a]-times[sort][b]);
+  const metrics={
+    open:tr("Open + close","打开并关闭"),
+    first10s:tr("First 10 s","前 10 秒"),
+    full:tr("Full read","全量读取"),
+    digital64:tr("Random 64 · P95","随机 64 点 · P95")
+  };
+  const hrs=Math.floor(file.seconds/3600), mins=Math.floor(file.seconds%3600/60), secs=file.seconds%60;
+  const length=[hrs?hrs+tr(" h"," 小时"):"",mins+tr(" min"," 分钟"),secs?secs+tr(" s"," 秒"):""].filter(Boolean).join(" ");
+  $("meta").textContent=[file.file.split(".").pop().toUpperCase(),length,file.channels+tr(" channels"," 通道"),file.rates.join(" / ")+" Hz",tr("Warm cache","热缓存")].join("  ·  ");
+  $("run").replaceChildren(...[tr("First run","首次测试"),tr("Repeat","独立复测")].map((label,i)=>button(label,()=>{batch=i;recording()},batch===i)));
+  $("realVs").textContent=tr("Baseline","对照基准");
+  $("compare").replaceChildren(...Object.keys(times.full).map(n=>new Option(displayName(n),n,false,n===comparison)));
+  $("compare").onchange=e=>{comparison=e.target.value;recording()};
+  $("recordName").textContent=file.file+" ↗";
+  $("recordName").href=sources[dataset];
+  $("recordInfo").textContent=dataset==="sleep-edf"?
+    tr("Original channel rates preserved. The sleep-stage labels are excluded.","逐通道保留原始采样率，睡眠分期标注不计入耗时。"):
+    tr("All 65 channels including Status. edfio loads BDF samples on open.","读取全部 65 个通道，含 Status。edfio 打开 BDF 时会加载全部样本。");
+  const header=$("columns");
+  header.replaceChildren();
+  header.insertCell().textContent=tr("Reader","读取方式");
+  for(const [key,label] of Object.entries(metrics)){
+    const cell=document.createElement("th");
+    const control=button(label+(sort===key?" ↑":""),()=>{sort=key;recording()},sort===key);
+    cell.append(control);
+    header.append(cell);
+  }
+  $("measurements").replaceChildren();
+  for(const name of names){
+    const row=$("measurements").insertRow();
+    row.insertCell().textContent=displayName(name);
+    for(const key of Object.keys(metrics)){
+      const cell=row.insertCell();
+      const ms=times[key][name], digital=key==="digital64";
+      const ratio=times[key][comparison]/ms;
+      cell.dataset.label=metrics[key];
+      const number=document.createElement("b"),detail=document.createElement("small");
+      number.textContent=digital?(ms*1000).toFixed(2)+" µs":ms.toFixed(ms<0.1?4:3)+" ms";
+      detail.textContent=factor(ratio);
+      if(ratio>=1.005)detail.className="gain";
+      if(ms===Math.min(...Object.values(times[key])))number.className="best";
+      cell.append(number,detail);
+    }
+  }
+  $("hint").textContent=tr("Select a column to sort. Blue marks the shortest time in each column. Ratios divide baseline time by reader time.","点击列标题排序。蓝色标出各列最短耗时，倍数为基准耗时除以该项耗时。");
+  $("more").textContent=tr("Method & environment","测试方法与环境");
+  $("method").textContent=tr(
+    "One warm-up, then "+run.repeats+" timed runs. Medians include open and close. Random access shows P95 for "+run.windows+" single-channel requests of 64 digital samples on an open reader. One original file per dataset. The two runs are shown separately.",
+    "预热一次后测量 "+run.repeats+" 次，取中位数，含打开和关闭。随机读取在已打开的文件上请求 "+run.windows+" 次单通道连续 64 个数字样本，报告 P95。每个数据集测量一份原始文件，两次独立测试分别展示。");
+  $("versions").textContent=[run.platform,...Object.entries(run.versions).map(([k,v])=>k+" "+v)].join(" · ");
+}
+function publicCsv(){
+  const file=data.public[dataset];
+  const csv=["file,run,workload,reader,statistic,time_ms,baseline,speedup"];
+  file.runs.forEach((run,i)=>{
+    for(const [key,values] of Object.entries(run.times)){
+      for(const [name,ms] of Object.entries(values)){
+        csv.push([file.file,i+1,key,displayName(name),key==="digital64"?"p95":"median",ms,displayName(comparison),values[comparison]/ms].join(","));
+      }
+    }
+  });
+  save(csv,"fastbdf-"+dataset+".csv");
+}
 function choices(id, entries) {
   const items = Object.entries(entries).map(([key,name]) => button(name, () => {
     if (state[id]===key) return;
@@ -227,6 +375,8 @@ function render() {
   $("theme").ariaLabel=tr("Toggle theme","切换主题");
   $("download").textContent=tr("Export CSV ↓","导出 CSV ↓");
   $("title").textContent=tr("I/O benchmarks","读写性能对比");
+  datasets();
+  if(dataset!=="synthetic")return recording();
   $("meta").textContent=tr("Synthetic data  ·  ","合成数据  ·  ")+data.channels+tr(" channels"," 通道")+"  ·  "+data.rate+" Hz  ·  "+data.repeats+tr(" timed runs"," 次测量")+tr("  ·  Warm cache","  ·  热缓存");
   choices("mode",{all:tr("Libraries","跨库对比"),"C++":tr("C++ options","C++ 参数"),Python:tr("Python options","Python 参数")});
   choices("format",{bdf:"BDF",edf:"EDF"});
@@ -290,7 +440,7 @@ function select(i) {
     el.querySelector("i").textContent=visible?"✓":"";
     const ms=row.ms[i], ratio=reference().ms[i]/ms;
     el.children[1].textContent=ms.toFixed(ms<1?3:2);
-    el.children[2].textContent=ratio.toFixed(2)+"×";
+    el.children[2].textContent=factor(ratio);
     el.children[2].className=ratio>1?"gain":"";
     el.children[3].style.width="calc((100% - 40px) * "+(value(row,i)/max)+")";
     if (visible) {
@@ -302,6 +452,7 @@ function select(i) {
   }
 }
 function draw() {
+  if(dataset!=="synthetic")return;
   const svg=$("plot"), w=svg.clientWidth, h=svg.clientHeight;
   const left=43, right=w-20, top=18, bottom=h-39;
   const active=rows.filter(r=>!hidden.has(r.name));
@@ -388,13 +539,17 @@ $("focus").onclick=()=>{
 $("lang").onclick=()=>{zh=!zh;render()};
 $("theme").onclick=()=>{document.documentElement.classList.toggle("dark");render()};
 $("download").onclick=()=>{
+  if(dataset!=="synthetic")return publicCsv();
   const csv=["format,operation,mode,seconds,series,median_ms,baseline,speedup"];
   for(const row of rows) data.seconds.forEach((s,i)=>{
     csv.push([state.format,state.op,state.mode,s,row.name,row.ms[i],base,reference().ms[i]/row.ms[i]].join(","));
   });
+  save(csv,"fastbdf-"+state.format+"-"+state.op+"-"+state.mode+".csv");
+};
+function save(csv,filename){
   const link=document.createElement("a");
   link.href=URL.createObjectURL(new Blob(["\ufeff"+csv.join("\r\n")],{type:"text/csv;charset=utf-8"}));
-  link.download="fastbdf-"+state.format+"-"+state.op+"-"+state.mode+".csv";
+  link.download=filename;
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),5000);
 };
