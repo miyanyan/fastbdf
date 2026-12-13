@@ -23,6 +23,14 @@ The task writes to `build/comparison/`. It leaves the published files unchanged.
 | `benchmark-speed-{read,write}-{light,dark}.png` | fastbdf speed relative to native EDFlib |
 | `benchmark-{edf,bdf}-{read,write}-{cpp,python}-{light,dark}.png` | Separate option charts for each language |
 
+## What the timer includes
+
+- **Read** starts at file open and ends after close. It includes header parsing, mapping when requested, decoding and unit conversion. A random request measures only the read on an open file. The random session includes open, every request and close.
+- **Write** includes writer setup, file creation, encoding, writing all samples, finalizing the header and closing the file. The benchmark uses a warm filesystem cache and does not force a disk flush.
+- **Outside the timer** the driver generates input, packs records, allocates and touches caller-provided sample buffers, and verifies the results. fastbdf, EDFlib, BioSig and pyEDFlib can fill caller buffers. MNE and edfio allocate waveform results internally. Their allocations and any required copies stay in the timing.
+
+New JSON reports use `preallocated: true`. The [published results](../../docs/results/2026-12-13/) used fresh outputs by default and measured preallocation separately for synthetic fastbdf reads. Regenerate all inputs together to compare runs under the same policy.
+
 ## Interactive report
 
 [Open the interactive benchmarks](https://blog.miyan.site/fastbdf/benchmarks/) on GitHub Pages. For offline use, extract the [report archive](https://github.com/miyanyan/fastbdf/archive/refs/heads/benchmark-report.zip) and open `benchmarks/index.html` in a browser. Local runs produce a self-contained `build/comparison/benchmark.html`.
@@ -48,7 +56,7 @@ Each dataset contributes one original file. Full read covers the entire recordin
 
 Each bar shows one reader’s elapsed time on the same file. Bars are ordered from fastest to slowest on a linear scale starting at zero. Full read, first 10 seconds and open use median times. Random reads use P95 latency. Select a baseline, hide readers or export all individual observations to CSV. The [Linux results](../../docs/results/2026-12-13/public.json) cover nine reader configurations. The [Windows results](../../docs/results/2026-12-13/windows/public.json) cover eight, with BioSig unavailable. Both runs use the same Ryzen 7 9700X, recordings and request seed. The [earlier Windows runs](../../docs/results/2026-12-13/public-windows.json) remain separate. The write button in the combined report opens the synthetic comparison for the corresponding format. No recording is rewritten.
 
-[Google Benchmark](../bench.cpp) runs EDFlib, fastbdf C++ and BioSig directly. Install `libbiosig-dev` on Ubuntu before configuring to include BioSig. [The Python driver](../library_reads.py) times fastbdf Python, edfio, pyEDFlib and MNE with `perf_counter_ns`. Both fastbdf interfaces also run with memory mapping. Readers return a fresh float64 row for each channel at its original rate and in its original units.
+[Google Benchmark](../bench.cpp) runs EDFlib, fastbdf C++ and BioSig directly. Install `libbiosig-dev` on Ubuntu before configuring to include BioSig. [The Python driver](../library_reads.py) times fastbdf Python, edfio, pyEDFlib and MNE with `perf_counter_ns`. Both fastbdf interfaces also run with memory mapping. Readers fill one float64 row per channel at its original rate and in its original units. The fastbdf Python adapter groups channels by sample count so each group fits a rectangular output matrix. The pyEDFlib adapter uses `readsignal` and `read_digital_signal` to fill existing arrays.
 
 - MNE opens a separate Raw object for each sampling rate, including during the open benchmark. This preserves the 1 Hz and 100 Hz channels in Sleep-EDF. Unit conversion back to the original scale is timed. The separate EEG-only MNE suite uses a different channel selection.
 - BioSig explicitly enables the BioSemi Status channel. On Sleep-EDF, its adapter retains one sample per original time step from BioSig’s common sample grid. The timed preview decodes the complete records covering the first 10 seconds.
@@ -83,13 +91,12 @@ The driver records the extra cases in `files.<format>.options` separately from t
 | Variant | What changes |
 | --- | --- |
 | Mapped input | Open the finished file with `FileAccess::mapped` or `mapped=True`. Include mapping setup and close. |
-| Float32 output | Allocate a fresh matrix at half the size (75 MiB at 10 minutes). Check every result within 0.00001 µV. |
-| Preallocated float64 | Allocate and touch the matrix before the timer. Both languages still open, fill and close. |
+| Float32 output | Fill a matrix at half the size (75 MiB at 10 minutes). Check every result within 0.00001 µV. |
 | `write_signals` | Submit 64 contiguous channel arrays together. |
 | `write_record` | Submit one contiguous record per second. Both languages prepare the record layout before timing. |
 | `reject` or `clamp` | Compare both policies for each writer API. All values are finite. The default rejects non-finite input. Clamping changes how the writer handles invalid data. |
 
-### C++ and Python read paths
+### Archived C++ and Python read paths
 
 An earlier run of the 10-minute BDF showed 15.65 ms in C++ and 14.97 ms in Python. In four follow-up batches of seven reads, alternating which process went first, Python had the lower median in all four. Pre-touching the output reduced both times and preserved the ordering. For EDF writes each interface had the lower median in two batches.
 
@@ -109,13 +116,9 @@ With the shared glibc settings, the 10-minute BDF read took 17.65 ms in C++ and 
 
 ### Output allocation on Linux
 
-Both Pixi entry points use [the same environment](benchmark_env.py) for benchmark children on Linux. Every library gets `MALLOC_MMAP_THRESHOLD_=134217728` (128 MiB) and `MALLOC_TRIM_THRESHOLD_=536870912` (512 MiB) before process startup. pyperf explicitly forwards and checks both settings. The JSON records them under `allocator_env`. This controls glibc's policy for reusing heap memory across repetitions. It can increase retained memory. Results describe a warm workload with these settings. Windows retains its default allocator, and the changes are confined to the benchmark harness.
+Current runs use the system allocator without benchmark-specific tuning. Each public reader configuration runs in its own process per file. Warm-up and timed reads share a process. Python checks results in blocks of up to 262,144 samples outside timing.
 
-Public comparisons launch a fresh process per file and reader configuration. Each process keeps its warm-up and all repetitions together. Python prepares reference samples outside timing and compares every sample in blocks of up to 262,144. This limits temporary arrays during validation. In a Sleep-EDF diagnostic, checking an entire channel at once left the next fastbdf Python read with 49,215 minor faults. Checking in blocks reduced that count to zero in all three timed reads.
-
-Linux reports minor and major page faults for each timed full read under `full_page_faults`. Counters are sampled around the timed region and include all threads in the process. Synthetic runs isolate each native library per duration and each pyperf case in its own worker.
-
-NumPy requested transparent huge pages on this host. The synthetic native harness issues the same `MADV_HUGEPAGE` hint for the output matrix of **every** native reader. This is a benchmark allocation choice. Applications provide their own buffers to fastbdf C++. The hint does not guarantee that the kernel will use large pages. The driver also records unhinted `new[]` controls under `native_full_new_ns` on Linux.
+The archived Linux run set `MALLOC_MMAP_THRESHOLD_=134217728` and `MALLOC_TRIM_THRESHOLD_=536870912` for every library. It recorded page faults for full public reads. For synthetic reads, the native harness requested transparent huge pages with `MADV_HUGEPAGE` to match NumPy and recorded plain `new[]` timings separately. The following results include allocation.
 
 | Median full read (ms) | EDF with hint | EDF plain | BDF with hint | BDF plain |
 | --- | ---: | ---: | ---: | ---: |
@@ -160,12 +163,12 @@ Each input contains 64 EEG channels at 512 Hz with one-second records. For each 
 | Workload | Timed work | Output check outside the timer |
 | --- | --- | --- |
 | Open | Open the file with each library's normal waveform reader and close it. | The same input is decoded in the read workloads. |
-| First 10 s / full | Open, return one owned channel-major float64 matrix in µV, then close. | Compare every sample against the decoded fixture, absolute tolerance 1e-10 µV. |
+| First 10 s / full | Open, fill one owned channel-major float64 matrix in µV, then close. | Compare every sample against the decoded fixture, absolute tolerance 1e-10 µV. |
 | Random digital P95 | On an open reader, request 64 consecutive digital codes from a seeded random channel and offset. Pool 64 request timings per repetition. | Compare every returned int32 code exactly. |
 | Random session | Open, run those same 64 requests, retain the returned arrays, then close. Includes setup and the first request. | Same sample check as the per-request metric. |
 | Plus annotations | Open the EDF+C or BDF+C variant, materialize its 600 event labels, onsets and durations, then close. | Compare every event tuple. The fixture cycles through 120 distinct labels to stay within BioSig's 256-label limit. |
 | Write | Starting with a float64 matrix in µV, declare channels and calibration, encode all waveforms, and finalize the file. Each repetition writes to a fresh path. | Reopen the file and check its format, sample counts, labels, units, sampling rates and every physical sample within one quantization step (plus 1% numerical tolerance). |
 
-The waveform fixtures use classic EDF and BDF. The event fixtures contain the same signals with one timed annotation per second. The write comparison allows either classic or continuous Plus output of the requested bit depth and measures waveform encoding only. EDFlib writes Plus files. The write checks cover waveforms and channel metadata. They do not certify full Plus compliance. In a separate check, BioSig 3.0.2 emitted an EDF+C header with a mixed-case start month and no annotation signal. edfio read the waveforms but fastbdf rejected that header. MNE 1.13.2 uses edfio for EDF and BDF export. The timer includes any layout or unit conversion and closes the file without requesting a disk flush to stable storage.
+The waveform fixtures use classic EDF and BDF. The event fixtures contain the same signals with one timed annotation per second. The write comparison allows either classic or continuous Plus output of the requested bit depth and measures waveform encoding only. EDFlib writes Plus files. The write checks cover waveforms and channel metadata. They do not certify full Plus compliance. In a separate check, BioSig 3.0.2 emitted an EDF+C header with a mixed-case start month and no annotation signal. edfio read the waveforms but fastbdf rejected that header. MNE 1.13.2 uses edfio for EDF and BDF export. The timer includes library-side layout and unit conversion and closes the file without requesting a disk flush to stable storage.
 
 MNE's public waveform reader exposes calibrated data, so its digital-code cells are unavailable. BioSig's digital adapter decodes the entire file into its per-reader buffer at the first request, then copies the requested codes. edfio loads BDF sample data when opening. Read the session median alongside the per-request P95 to see those setup costs. [MNE Raw API](https://mne.tools/1.13/generated/mne.io.Raw.html)

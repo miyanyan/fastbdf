@@ -24,7 +24,6 @@ READ = [
     ("float64", "full"),
     ("Mapped", "full_mapped"),
     ("float32", "full_float32"),
-    ("Preallocated", "full_reuse"),
 ]
 WRITE = [
     ("Signals · reject", "write"),
@@ -32,6 +31,13 @@ WRITE = [
     ("Record · reject", "write_record"),
     ("Record · clamp", "write_record_clamp"),
 ]
+
+
+def read_options(report):
+    # Archived reports measured preallocation as a separate variant.
+    return (
+        READ if report.get("preallocated") else READ + [("Preallocated", "full_reuse")]
+    )
 
 
 def ms(report, fmt, key, name):
@@ -80,7 +86,7 @@ def curves(reports, dark, operation, fmt=None, language=None):
     key = "full" if read else "write"
     durations = [r["seconds"] for r in reports]
     title = "Full read" if read else "Write + close"
-    variants = READ if read else WRITE
+    variants = read_options(reports[-1]) if read else WRITE
     series = []
     if speed:
         title += "  ·  Speedup over EDFlib"
@@ -225,6 +231,8 @@ def synthetic_data(reports):
     data["allocator_env"] = latest.get("allocator_env", {})
     if any(r.get("allocator_env", {}) != data["allocator_env"] for r in reports):
         raise ValueError("Cannot combine different allocator settings")
+    if latest.get("preallocated"):
+        data["preallocated"] = True
     data["seconds"] = [r["seconds"] for r in reports]
     for fmt in ("edf", "bdf"):
         file = latest["files"][fmt]
@@ -234,7 +242,7 @@ def synthetic_data(reports):
                 name: [ms(r, fmt, key, name) for r in reports]
                 for name in cases[key]["observations_ns"]
             }
-            for _, key in READ + WRITE
+            for _, key in read_options(latest) + WRITE
         }
     return data
 
@@ -269,6 +277,7 @@ def public_data(runs):
             if any(len(times) != expected for times in cases.values()):
                 raise ValueError(f"Incomplete observations for {key}/{work}")
         records[key] = {
+            **({"preallocated": True} if run.get("preallocated") else {}),
             "file": item["file"],
             "channels": item["channels"],
             "seconds": item["duration_s"],
@@ -295,6 +304,8 @@ def read_results(directory):
 def platform_data(reports, recordings):
     # Keep platform-specific versions, reader sets and raw observations together.
     runs = [*reports, *(recordings or [])]
+    if len({r.get("preallocated", False) for r in runs}) != 1:
+        raise ValueError("Cannot mix benchmark buffer policies")
     platform = runs[0]["platform"]
     if any(r["platform"] != platform for r in runs):
         raise ValueError("Cannot mix platforms within a benchmark run")
@@ -313,6 +324,8 @@ def interactive(reports, target, recordings=None, *, windows=None):
         name, second = platform_data(other, public)
         if system != "linux" or name != "windows":
             raise ValueError("Expected Linux results and a Windows archive")
+        if first.get("preallocated") != second.get("preallocated"):
+            raise ValueError("Different benchmark buffer policies across platforms")
         for left, right in zip(reports, other, strict=True):
             for key in ("channels", "rate", "seconds", "repeats", "seed"):
                 if left[key] != right[key]:

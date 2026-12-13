@@ -303,6 +303,7 @@ function datasets(){
 const displayName = name=>publicNames[name] || name;
 const factor = x => (x < 0.01 ? x.toPrecision(2) : x.toFixed(2))+"×";
 function allocatorNote(run){
+  if(run.preallocated)return tr(" Caller buffers are allocated and touched before timing. Internal allocations by the libraries are included."," 调用方提前分配并写入缓冲区。库内部的内存分配计入耗时。");
   const settings=run.allocator_env||{};
   const mmap=settings.MALLOC_MMAP_THRESHOLD_,trim=settings.MALLOC_TRIM_THRESHOLD_;
   if(platform==="windows"){
@@ -401,7 +402,7 @@ function series() {
   const variants=state.op==="full"
     ? {"float64":"full", "mapped":"full_mapped", "float32":"full_float32", "Preallocated":"full_reuse"}
     : {"Signals · reject":"write", "Signals · clamp":"write_clamp", "Record · reject":"write_record", "Record · clamp":"write_record_clamp"};
-  return Object.entries(variants).map(([name,key],i)=>({
+  return Object.entries(variants).filter(([,key])=>file[key]).map(([name,key],i)=>({
     name, ms:file[key]["fastbdf "+state.mode], color:colors[i], dashed:i%2===1
   }));
 }
@@ -419,7 +420,7 @@ function synthetic(){
   $("range").textContent=zoom?tr("Full range","全部时长"):tr("Zoom to 2 min","放大前 2 分钟");
   $("range").setAttribute("aria-pressed",zoom);
   $("note").textContent=tr("Select a row to hide or show its curve. Speedup is the baseline time divided by the row time.","点击行可隐藏或显示曲线。加速比为基准耗时除以该行耗时。");
-  $("method").textContent=tr("Each point represents a separate file. All readers process the entire file at each duration. Times are medians after one warm-up. Reads include opening, decoding and closing. Writes include setup, encoding and close without a forced flush. Options use a fresh output unless preallocated. Mapped reads include mapping setup. Write inputs are finite and prepared before timing. CSV includes all series at all durations in this view.","每个时长对应一份独立的合成文件，各库全量读取同一份文件。每项预热一次后测量，取中位数。读取包括打开、解码和关闭。写入包括配置、编码和关闭，不强制刷盘。除预分配外，读取均新建输出，内存映射包含映射开销。写入数据均为有限值，布局在计时前准备好。CSV 包括当前对比的全部曲线和时长。")+allocatorNote(data);
+  $("method").textContent=tr("Each point represents a separate file. All readers process the entire file at each duration. Times are medians after one warm-up. Reads include opening, decoding and closing. Writes include setup, encoding and close without a forced flush. Mapped reads include mapping setup. Write inputs are finite and prepared before timing. CSV includes all series at all durations in this view.","每个时长对应一份独立的合成文件，各库全量读取同一份文件。每项预热一次后测量，取中位数。读取包括打开、解码和关闭。写入包括配置、编码和关闭，不强制刷盘。内存映射包含映射开销。写入数据均为有限值，布局在计时前准备好。CSV 包括当前对比的全部曲线和时长。")+(data.preallocated?"":tr(" Output allocation is timed except for the preallocated option."," 仅预分配选项排除输出分配耗时。"))+allocatorNote(data);
   $("versions").textContent=[data.platform,...Object.entries(data.versions).map(([k,v])=>k+" "+v)].join(" · ");
   return series();
 }

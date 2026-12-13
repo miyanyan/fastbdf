@@ -1,6 +1,7 @@
 // One complete operation per Google Benchmark repetition. Only the state
 // loop is timed. Reference data and output checks stay outside that loop.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -14,11 +15,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#ifdef __linux__
-#    include <sys/mman.h>
-#    include <unistd.h>
-#endif
 
 #include <benchmark/benchmark.h>
 
@@ -105,24 +101,6 @@ struct Reference
     std::vector<int32_t> codes;
 };
 
-// NumPy requests transparent huge pages on large Linux allocations. Apply
-// the same hint to every native reader and keep an unhinted control.
-template<class T = double>
-std::unique_ptr<T[]> allocate_matrix(size_t count, bool hint)
-{
-    auto matrix = std::make_unique_for_overwrite<T[]>(count);
-#ifdef MADV_HUGEPAGE
-    if (hint && count * sizeof(T) >= 2 * 1024 * 1024) {
-        const auto page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
-        const auto start = reinterpret_cast<uintptr_t>(matrix.get());
-        const auto aligned = (start + page - 1) / page * page;
-        const auto bytes = (start + count * sizeof(T) - aligned) / page * page;
-        if (bytes) madvise(reinterpret_cast<void*>(aligned), bytes, MADV_HUGEPAGE);
-    }
-#endif
-    return matrix;
-}
-
 void measure(benchmark::State& state, Fixture& input, const Reference& ref, const std::string& engine,
              const std::string& work, int repetition)
 {
@@ -141,12 +119,11 @@ void measure(benchmark::State& state, Fixture& input, const Reference& ref, cons
     const auto count = static_cast<size_t>(width) * channels;
     const auto path = (metadata ? "annotated." : "waves.") + ref.format;
     const auto dest = engine + "-" + std::to_string(repetition) + "." + ref.format;
-    std::unique_ptr<double[]> matrix;
-    std::unique_ptr<float[]> narrow;
-    if (work == "full_reuse") {
-        matrix = allocate_matrix(count, true);
-        std::fill_n(matrix.get(), count, -777.);
-    }
+    // Touch output pages before Google Benchmark starts the state loop.
+    std::vector<double> matrix(f32 ? 0 : count, -777.);
+    std::vector<float> narrow(f32 ? count : 0, -777.f);
+    std::vector<size_t> ids(duration ? channels : 0);
+    std::iota(ids.begin(), ids.end(), 0);
     // Repack before the timer. Both APIs get contiguous records for write_record.
     std::vector<double> packed;
     if (by_record) {
@@ -155,18 +132,16 @@ void measure(benchmark::State& state, Fixture& input, const Reference& ref, cons
             for (int ch = 0; ch < channels; ++ch)
                 std::copy_n(data.data() + (ch * records + r) * rate, rate, packed.data() + (r * channels + ch) * rate);
     }
-    std::vector<event> items;
-    std::vector<std::unique_ptr<int32_t[]>> batch;
-    std::vector<int64_t> ns(requests.size());
+    std::vector<event> items(metadata ? records : 0);
+    std::vector<std::array<int32_t, 64>> batch(random ? requests.size() : 0);
+    std::vector<int64_t> ns(batch.size());
 
     auto digital = [&](auto read) {
         for (size_t i = 0; i < requests.size(); ++i) {
             const auto [channel, start] = requests[i];
             const auto begin = steady_clock::now();
-            auto codes = std::make_unique_for_overwrite<int32_t[]>(64);
-            read(channel, start, codes.get());
+            read(channel, start, batch[i].data());
             ns[i] = duration_cast<nanoseconds>(steady_clock::now() - begin).count();
-            batch.push_back(std::move(codes));
         }
     };
 
@@ -185,11 +160,8 @@ void measure(benchmark::State& state, Fixture& input, const Reference& ref, cons
         else if (fast) {
             fastbdf::Reader file(path, fastbdf::AnnotationMode::lazy, access);
             if (duration) {
-                std::vector<size_t> ids(channels);
-                std::iota(ids.begin(), ids.end(), 0);
-                auto read = [&]<class T>(std::unique_ptr<T[]>& out) {
-                    if (!out) out = allocate_matrix<T>(count, work != "full_new");
-                    auto view = fastbdf::MatrixView<T>::row_major({out.get(), count}, channels, width);
+                auto read = [&]<class T>(std::vector<T>& out) {
+                    auto view = fastbdf::MatrixView<T>::row_major(out, channels, width);
                     file.read_physical_into(ids, {{}, seconds{duration}}, view);
                 };
                 if (f32)
@@ -203,7 +175,6 @@ void measure(benchmark::State& state, Fixture& input, const Reference& ref, cons
                 });
             }
             else if (metadata) {
-                items.resize(records);
                 annotations(file, items);
             }
         }
@@ -212,14 +183,12 @@ void measure(benchmark::State& state, Fixture& input, const Reference& ref, cons
                 peer_open(path.c_str(), bio, metadata ? 0 : channels, rate), peer_close);
             require(file != nullptr);
             if (duration) {
-                matrix = allocate_matrix(count, work != "full_new");
-                require(!peer_physical(file.get(), duration, matrix.get()));
+                require(!peer_physical(file.get(), duration, matrix.data()));
             }
             else if (random) {
                 digital([&](int ch, int start, int32_t* out) { require(!peer_digital64(file.get(), ch, start, out)); });
             }
             else if (metadata) {
-                items.resize(records);
                 require(peer_events(file.get(), items.data(), records) == records);
             }
         }
@@ -239,7 +208,7 @@ void measure(benchmark::State& state, Fixture& input, const Reference& ref, cons
         }
     if (random) {
         for (size_t i = 0; i < requests.size(); ++i) {
-            require(std::equal(batch[i].get(), batch[i].get() + 64, ref.codes.data() + i * 64));
+            require(std::equal(batch[i].begin(), batch[i].end(), ref.codes.data() + i * 64));
             state.counters["request_" + std::to_string(i)] = static_cast<double>(ns[i]);
         }
     }
@@ -283,17 +252,13 @@ try {
             {format, load<double>(format + ".f64", input.data.size()), load<int32_t>(format + ".i32", windows * 64)});
     }
     std::vector<std::string> workloads{"open", "first10s", "full", "digital_session", "annotations", "write"};
-#ifdef MADV_HUGEPAGE
-    workloads.emplace_back("full_new");
-    benchmark::AddCustomContext("allocation", "MADV_HUGEPAGE");
-#endif
     for (const auto& ref : refs) {
         const auto& format = ref.format;
         for (const auto& engine : engines) {
             auto cases = workloads;
             if (engine == "fastbdf C++")
-                cases.insert(cases.end(), {"full_mapped", "full_float32", "full_reuse", "write_record", "write_clamp",
-                                           "write_record_clamp"});
+                cases.insert(cases.end(),
+                             {"full_mapped", "full_float32", "write_record", "write_clamp", "write_record_clamp"});
             for (const auto& work : cases) {
                 const auto name = format + "/" + work + "/" + engine;
                 auto run = [&, engine, work, index = 0](benchmark::State& state) mutable {

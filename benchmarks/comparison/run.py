@@ -14,7 +14,7 @@ from pathlib import Path
 import edfio
 import numpy as np
 import pyperf
-from benchmark_env import ALLOCATOR, benchmark_env, engine_pattern, native_engines
+from native import engine_pattern, native_engines
 from python_runner import (
     CHANNELS,
     EVENTS,
@@ -80,7 +80,7 @@ def native_run(directory, args, data, engine):
     work = (
         "[^/]+"
         if data.shape[1] == SECONDS * RATE
-        else "(full(_mapped|_float32|_reuse)?|write[^/]*)"
+        else "(full(_mapped|_float32)?|write[^/]*)"
     )
     command = [
         exe,
@@ -91,7 +91,6 @@ def native_run(directory, args, data, engine):
     with subprocess.Popen(
         command,
         cwd=directory,
-        env=benchmark_env(),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -151,7 +150,7 @@ def native(directory, args, data, versions):
             times[fmt, "digital64", name].extend(
                 round(row[f"request_{i}"]) for i in range(args.windows)
             )
-    return engines, times, context.get("allocation", "new[]")
+    return engines, times
 
 
 def python_times(directory, args):
@@ -163,7 +162,7 @@ def python_times(directory, args):
             "--quiet",
             # MNE resolves its config directory from USERPROFILE on Windows.
             "--inherit-environ",
-            ",".join(["USERPROFILE", *ALLOCATOR]),
+            "USERPROFILE",
             "--processes",
             "1",
             "--loops",
@@ -176,7 +175,6 @@ def python_times(directory, args):
             "python.json",
         ],
         cwd=directory,
-        env=benchmark_env(),
         check=True,
     )
     times = {}
@@ -247,11 +245,11 @@ def run_duration(args, duration, output):
     with tempfile.TemporaryDirectory(prefix="fastbdf-comparison-") as tmp:
         directory = Path(tmp)
         files = fixtures(directory, data, args)
-        engines, times, allocation = native(directory, args, data, versions)
+        engines, times = native(directory, args, data, versions)
         times.update(python_times(directory, args))
         report = {
             "platform": platform.platform(),
-            "allocator_env": ALLOCATOR,
+            "preallocated": True,
             "python": platform.python_version(),
             "versions": versions,
             "engines": [engines[0], *PYTHON, *engines[1:]],
@@ -264,17 +262,6 @@ def run_duration(args, duration, output):
             "seed": args.seed,
             "files": files,
         }
-        report["native_matrix_allocation"] = allocation
-        if duration == SECONDS and allocation == "MADV_HUGEPAGE":
-            report["native_full_new_ns"] = {
-                fmt: {name: times[fmt, "full_new", name] for name in engines}
-                for fmt in FORMATS
-            }
-            for controls in report["native_full_new_ns"].values():
-                if any(
-                    len(v) != args.repeats or min(v) <= 0 for v in controls.values()
-                ):
-                    raise ValueError("invalid native allocation control")
         summarize(report, times)
         for file in ("cpp.json", "python.json"):
             (output / file).write_bytes((directory / file).read_bytes())

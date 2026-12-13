@@ -64,9 +64,7 @@ int main(int argc, char** argv)
         auto output = std::make_unique_for_overwrite<double[]>(sample_count);
         read_volts({output.get(), sample_count}); // Warm the cache before the measured reads.
         auto measure = [&](benchmark::State& state) {
-            output.reset();
             for (auto _ : state) {
-                output = std::make_unique_for_overwrite<double[]>(sample_count);
                 read_volts({output.get(), sample_count});
             }
             state.counters["channels"] = channels;

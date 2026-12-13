@@ -23,8 +23,6 @@
 #    include <windows.h>
 
 #    include <psapi.h>
-#elif defined(__linux__)
-#    include <sys/resource.h>
 #endif
 
 #include <benchmark/benchmark.h>
@@ -94,27 +92,24 @@ struct BioReader
         }
     }
 
-    void physical(std::span<const std::size_t> sizes, std::vector<std::unique_ptr<double[]>>& storage,
-                  std::vector<std::span<double>>& rows)
+    void physical(std::span<double> buffer, std::span<std::span<double>> rows)
     {
         auto* h = header.get();
         const auto spr = h->CHANNEL[0].SPR;
-        const auto records = (sizes.front() + spr - 1) / spr;
+        const auto records = (rows.front().size() + spr - 1) / spr;
         const auto samples = records * h->SPR;
-        check(samples && samples <= std::numeric_limits<std::size_t>::max() / sizes.size());
-        auto* buffer = storage.emplace_back(std::make_unique_for_overwrite<double[]>(samples * sizes.size())).get();
-        check(sread(buffer, 0, records, h) == records);
-        check(h->data.size[0] == samples && h->data.size[1] == sizes.size());
-        for (std::size_t ch = 0; ch < sizes.size(); ++ch) {
-            auto* data = buffer + ch * samples;
+        check(samples && samples == buffer.size() / rows.size());
+        check(sread(buffer.data(), 0, records, h) == records);
+        check(h->data.size[0] == samples && h->data.size[1] == rows.size());
+        for (std::size_t ch = 0; ch < rows.size(); ++ch) {
+            auto row = rows[ch];
             const auto stride = h->SPR / h->CHANNEL[ch].SPR;
-            check(sizes[ch] <= records * h->CHANNEL[ch].SPR);
-            // BioSig repeats the slower Sleep-EDF channels on its common time grid.
+            check(row.size() <= records * h->CHANNEL[ch].SPR);
+            // Keep each channel's native samples from BioSig's common time grid.
             if (stride > 1) {
-                for (std::size_t i = 0; i < sizes[ch]; ++i)
-                    data[i] = data[i * stride];
+                for (std::size_t i = 0; i < row.size(); ++i)
+                    row[i] = buffer[ch * samples + i * stride];
             }
-            rows.emplace_back(data, sizes[ch]);
         }
     }
 
@@ -140,7 +135,7 @@ struct BioReader
 #endif
 
 // Run the same windows and channel offsets as library_reads.py on the original file.
-// All native paths return fresh float64 rows at each channel's own rate.
+// All native paths fill preallocated float64 rows at each channel's own rate.
 void public_reads(const std::filesystem::path& path)
 {
     unsigned repeats, count;
@@ -225,53 +220,56 @@ void public_reads(const std::filesystem::path& path)
                 }
                 const bool open_only = work == "open";
                 const fastbdf::TimeRange range{{}, work == "full" ? end : std::chrono::seconds{10}};
-                std::vector<std::size_t> sizes;
-                for (auto ch : ids)
-                    sizes.push_back(source.sample_index_at_or_after(ch, range.end));
-                std::vector<std::unique_ptr<double[]>> storage;
                 std::vector<std::span<double>> rows;
-                auto allocate = [&] {
-                    for (auto n : sizes) {
-                        storage.push_back(std::make_unique_for_overwrite<double[]>(n));
-                        rows.emplace_back(storage.back().get(), n);
+                std::vector<double> storage;
+                if (!open_only) {
+                    std::vector<std::size_t> sizes;
+                    for (auto ch : ids)
+                        sizes.push_back(source.sample_index_at_or_after(ch, range.end));
+                    // BioSig reads complete records on a shared sampling grid.
+                    std::size_t stride = 0;
+#ifdef WITH_BIOSIG
+                    if (engine == "BioSig") {
+                        const auto& signals = source.signals();
+                        const auto spr = signals.front().samples_per_record;
+                        const auto records = (sizes.front() + spr - 1) / spr;
+                        for (const auto& signal : signals)
+                            stride = std::max(stride, records * signal.samples_per_record);
+                        check(stride <= storage.max_size() / ids.size());
                     }
-                };
-#ifdef __linux__
-                rusage before{}, after{};
-                if (work == "full") check(getrusage(RUSAGE_SELF, &before) == 0);
 #endif
+                    auto count =
+                        stride ? stride * ids.size() : std::accumulate(sizes.begin(), sizes.end(), std::size_t{});
+                    storage.assign(count, std::numeric_limits<double>::quiet_NaN());
+                    std::size_t offset = 0;
+                    for (auto n : sizes) {
+                        rows.emplace_back(storage.data() + offset, n);
+                        offset += stride ? stride : n;
+                    }
+                }
                 for (auto _ : state) {
 #ifdef WITH_BIOSIG
                     if (engine == "BioSig") {
                         BioReader reader(path, ids.size());
                         if (open_only) continue;
-                        reader.physical(sizes, storage, rows);
+                        reader.physical(storage, rows);
                     }
                     else
 #endif
                         if (edf) {
                         EdfReader reader(path);
                         if (open_only) continue;
-                        allocate();
                         for (auto ch : ids) {
-                            const auto n = static_cast<int>(sizes[ch]);
+                            const auto n = static_cast<int>(rows[ch].size());
                             check(edfread_physical_samples(reader.header->handle, ch, n, rows[ch].data()) == n);
                         }
                     }
                     else {
                         fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, access);
                         if (open_only) continue;
-                        allocate();
                         reader.read_physical_into(ids, range, rows);
                     }
                 }
-#ifdef __linux__
-                if (work == "full") {
-                    check(getrusage(RUSAGE_SELF, &after) == 0);
-                    state.counters["minor_faults"] = static_cast<double>(after.ru_minflt - before.ru_minflt);
-                    state.counters["major_faults"] = static_cast<double>(after.ru_majflt - before.ru_majflt);
-                }
-#endif
                 for (std::size_t ch = 0; ch < rows.size(); ++ch) {
                     const auto& spec = source.signals()[ch];
                     const auto tol = 64 * std::numeric_limits<double>::epsilon() *
@@ -419,7 +417,7 @@ void Read(benchmark::State& state)
         const auto screen = std::min(total, std::size_t(spr) * 10);
         std::unique_ptr<fastbdf::Reader> fast;
         std::unique_ptr<EdfReader> edf;
-        if constexpr (Kind != Work::FirstScreenP95) {
+        if constexpr (Kind != Work::FirstScreenP95 && Kind != Work::Window) {
             if constexpr (Fast)
                 fast = std::make_unique<fastbdf::Reader>(data.path, fastbdf::AnnotationMode::none);
             else
@@ -428,6 +426,8 @@ void Read(benchmark::State& state)
 
         std::vector<std::int32_t> out;
         if constexpr (Kind == Work::Single || Kind == Work::All) out.resize(total);
+        if constexpr (Kind == Work::FirstScreenP95) out.resize(channels * screen);
+        if constexpr (Kind == Work::Window) out.resize(channels * total);
         std::array<std::size_t, channels> ids{};
         std::iota(ids.begin(), ids.end(), 0);
         std::array<std::array<std::int32_t, 64>, windows> random_samples{};
@@ -446,7 +446,7 @@ void Read(benchmark::State& state)
             checksum = 0;
             if constexpr (Kind == Work::FirstScreenP95) {
                 const auto begin = Clock::now();
-                std::vector<std::int32_t> samples(channels * screen);
+                auto& samples = out;
                 {
                     if constexpr (Fast) {
                         fastbdf::Reader first(data.path, fastbdf::AnnotationMode::none);
@@ -479,45 +479,42 @@ void Read(benchmark::State& state)
                     else {
                         read(i % channels, offset, samples);
                     }
-                    checksum += std::accumulate(samples.begin(), samples.end(), std::int64_t{});
                 }
                 state.PauseTiming();
                 for (unsigned i = 0; i < windows; ++i) {
+                    const auto& samples = random_samples[i];
+                    checksum += std::accumulate(samples.begin(), samples.end(), std::int64_t{});
                     const auto offset = std::uint64_t(i * 2654435761u) % (total - 64);
-                    data.verify(random_samples[i], i % channels, offset);
+                    data.verify(samples, i % channels, offset);
                 }
                 if constexpr (Kind == Work::RequestP95)
                     latencies.insert(latencies.end(), request_seconds.begin(), request_seconds.end());
                 state.ResumeTiming();
             }
-            else if constexpr (Kind == Work::Window && Fast) {
-                std::vector<std::vector<std::int32_t>> samples;
-                fast->read_digital_into(ids, {{}, std::chrono::seconds{data.records}}, samples);
-                for (const auto& channel : samples)
-                    checksum += std::accumulate(channel.begin(), channel.end(), std::int64_t{});
-                state.PauseTiming();
-                check(samples.size() == channels);
-                for (unsigned c = 0; c < channels; ++c) {
-                    check(samples[c].size() == total);
-                    data.verify(samples[c], c);
+            else if constexpr (Kind == Work::Window) {
+                if constexpr (Fast) {
+                    auto matrix = fastbdf::MatrixView<std::int32_t>::row_major(out, channels, total);
+                    fastbdf::Reader reader(data.path, fastbdf::AnnotationMode::none);
+                    reader.read_digital_into(ids, {{}, std::chrono::seconds{data.records}}, matrix);
                 }
+                else {
+                    EdfReader reader(data.path);
+                    for (unsigned c = 0; c < channels; ++c)
+                        reader.read(c, 0, std::span(out).subspan(c * total, total));
+                }
+                state.PauseTiming();
+                checksum = std::accumulate(out.begin(), out.end(), std::int64_t{});
+                for (unsigned c = 0; c < channels; ++c)
+                    data.verify(std::span(out).subspan(c * total, total), c);
                 state.ResumeTiming();
             }
             else {
                 constexpr unsigned count = Kind == Work::Single ? 1 : channels;
-                // The EDFlib window baseline also includes result allocation.
-                std::vector<std::vector<std::int32_t>> result;
-                if constexpr (Kind == Work::Window) {
-                    result.resize(channels);
-                    for (auto& channel : result)
-                        channel.resize(total);
-                }
                 for (unsigned c = 0; c < count; ++c) {
                     std::span<std::int32_t> samples = out;
-                    if constexpr (Kind == Work::Window) samples = result[c];
                     read(c, 0, samples);
-                    checksum += std::accumulate(samples.begin(), samples.end(), std::int64_t{});
                     state.PauseTiming();
+                    checksum += std::accumulate(samples.begin(), samples.end(), std::int64_t{});
                     data.verify(samples, c);
                     state.ResumeTiming();
                 }
