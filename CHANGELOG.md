@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.2
+
+- Reading short time windows and writing physical samples are faster
+  for both EDF and BDF files.
+- Recover complete records from interrupted recordings with
+  `RecordCountPolicy::infer` in C++ or `record_count_policy=RecordCountPolicy.infer`
+  in Python. Strict checking remains the default. Readers report the declared
+  record count, the number of complete records and any ignored trailing bytes.
 - C++ and Python writers now accept a `NonFinitePolicy` enum for the `non_finite`
   option. The default `reject` still raises an error. Use `clamp` to map NaN
   and negative infinity to the lower physical endpoint and positive infinity
@@ -10,9 +18,10 @@
   sample arrays. Type checkers infer the output precision from `dtype`.
 - The Python source distribution keeps the build inputs and tests
   while omitting historical benchmark data and plots.
-- Python readers now take a `RecordCountPolicy` enum for `record_count_policy`.
-  The default is `RecordCountPolicy.strict`. Use `RecordCountPolicy.infer` to
-  recover complete records from interrupted recordings.
+- Compare read and write performance on Windows and Linux in the
+  [interactive benchmarks](https://blog.miyan.site/fastbdf/benchmarks/?lang=en).
+  Explore fastbdf options on synthetic files and compare readers on
+  Sleep-EDF and BioSemi recordings.
 
 ## 0.0.1
 
