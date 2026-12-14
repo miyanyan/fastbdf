@@ -187,7 +187,40 @@ public:
         if (auto end = text.find('\0'); end != text.npos) text.resize(end);
         for (char& c : text)
             if (!detail::valid_annotation_byte(c)) c = '.';
+        queued_tal_bytes_ += detail::annotation_tal(info_, annotation).size();
         annotations_.push_back(std::move(annotation));
+    }
+
+    /// Bytes this annotation will occupy once finish() writes it, including its
+    /// onset, duration and separators. Use it to size the reserved capacity.
+    [[nodiscard]] std::size_t annotation_tal_bytes(const Annotation& annotation) const
+    {
+        return detail::annotation_tal(info_, annotation).size();
+    }
+
+    /// Annotation headroom for the records written so far. available_bytes ignores
+    /// per-record fragmentation and the timekeeping TAL, so the real limit is lower.
+    struct AnnotationCapacity
+    {
+        std::size_t bytes_per_signal = 0;
+        std::size_t signals = 0;
+        std::size_t records = 0;
+        std::size_t total_bytes = 0;
+        std::size_t queued_bytes = 0;
+        std::size_t available_bytes = 0;
+    };
+
+    [[nodiscard]] AnnotationCapacity annotation_capacity() const noexcept
+    {
+        AnnotationCapacity capacity;
+        capacity.bytes_per_signal = options_.annotation_bytes_per_signal;
+        capacity.signals = layout_.plus ? options_.annotation_signals : 0;
+        capacity.records = static_cast<std::size_t>(records_);
+        capacity.total_bytes = capacity.records * capacity.signals * capacity.bytes_per_signal;
+        capacity.queued_bytes = queued_tal_bytes_;
+        capacity.available_bytes =
+            capacity.total_bytes > capacity.queued_bytes ? capacity.total_bytes - capacity.queued_bytes : 0;
+        return capacity;
     }
 
     /// Flush complete records to the output stream. Annotations and the record count remain pending.
@@ -251,6 +284,7 @@ private:
     std::size_t next_signal_{};
     std::uint64_t records_ = 0;
     bool finished_ = false;
+    std::size_t queued_tal_bytes_ = 0;
 
     void ensure_open() const
     {
@@ -285,7 +319,10 @@ private:
                 const auto slot = blocks.size();
                 const auto record = slot / options_.annotation_signals;
                 if (!generate_records && record >= records_)
-                    throw capacity_error("annotation capacity exhausted across available records and channels");
+                    throw capacity_error("annotation capacity exhausted after " + std::to_string(records_) +
+                                         " records (" + std::to_string(queued_tal_bytes_) + " queued bytes, " +
+                                         std::to_string(records_ * options_.annotation_signals * block_bytes) +
+                                         " available)");
                 if (record >= detail::max_decimal_count(detail::fixed_header::record_count))
                     throw Error("EDF record count exceeds eight digits");
 

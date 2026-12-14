@@ -536,6 +536,57 @@ TEST_F(WriterTest, RecoversFromInsufficientAnnotationCapacity)
     EXPECT_NE(contents(path).find("later"), std::string::npos);
 }
 
+TEST_F(WriterTest, ReportsAnnotationCapacity)
+{
+    WriterOptions opts;
+    opts.annotation_bytes_per_signal = 32;
+    opts.annotation_signals = 2;
+    info.start = std::chrono::floor<std::chrono::seconds>(info.start);
+    auto w = Writer::create(path, info, opts);
+    std::int32_t data[6]{};
+    w.write_record(data);
+    w.write_record(data);
+
+    auto capacity = w.annotation_capacity();
+    EXPECT_EQ(capacity.bytes_per_signal, 32U);
+    EXPECT_EQ(capacity.signals, 2U);
+    EXPECT_EQ(capacity.records, 2U);
+    EXPECT_EQ(capacity.total_bytes, 2U * 2U * 32U);
+    EXPECT_EQ(capacity.queued_bytes, 0U);
+    EXPECT_EQ(capacity.available_bytes, capacity.total_bytes);
+
+    const Annotation annotation{std::chrono::nanoseconds{}, {}, "abc"};
+    const auto bytes = w.annotation_tal_bytes(annotation);
+    EXPECT_GT(bytes, 0U);
+    w.add_annotation(annotation);
+
+    capacity = w.annotation_capacity();
+    EXPECT_EQ(capacity.queued_bytes, bytes);
+    EXPECT_EQ(capacity.available_bytes, capacity.total_bytes - bytes);
+}
+
+TEST_F(WriterTest, CapacityErrorReportsQueuedBytes)
+{
+    WriterOptions opts;
+    opts.annotation_bytes_per_signal = 32;
+    info.start = std::chrono::floor<std::chrono::seconds>(info.start);
+    auto w = Writer::create(path, info, opts);
+    std::int32_t data[6]{};
+    w.write_record(data);
+    w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(22, 'a')});
+    w.add_annotation({std::chrono::nanoseconds{}, {}, "later"});
+
+    try {
+        w.finish();
+        FAIL() << "expected Error";
+    }
+    catch (const Error& error) {
+        const std::string message = error.what();
+        EXPECT_NE(message.find("queued bytes"), std::string::npos) << message;
+        EXPECT_NE(message.find(std::to_string(w.annotation_capacity().queued_bytes)), std::string::npos) << message;
+    }
+}
+
 TEST_F(WriterTest, RejectsOversizedAnnotation)
 {
     WriterOptions opts;
