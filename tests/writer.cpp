@@ -565,6 +565,17 @@ TEST_F(WriterTest, ReportsAnnotationCapacity)
     EXPECT_EQ(capacity.available_bytes, capacity.total_bytes - bytes);
 }
 
+TEST_F(WriterTest, AnnotationTalBytesMatchesQueueAfterTextNormalization)
+{
+    auto w = Writer::create(path, info);
+    const Annotation withNul{std::chrono::nanoseconds{}, {}, std::string("abc\0suffix", 10)};
+    const Annotation plain{std::chrono::nanoseconds{}, {}, "abc"};
+    EXPECT_EQ(w.annotation_tal_bytes(withNul), w.annotation_tal_bytes(plain));
+
+    w.add_annotation(withNul);
+    EXPECT_EQ(w.annotation_capacity().queued_bytes, w.annotation_tal_bytes(plain));
+}
+
 TEST_F(WriterTest, CapacityErrorReportsQueuedBytes)
 {
     WriterOptions opts;

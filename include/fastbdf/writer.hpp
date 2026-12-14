@@ -183,19 +183,19 @@ public:
         if (!layout_.plus) throw Error("annotations require EDF+ or BDF+");
         if (annotation.duration && annotation.duration->count() < 0) throw Error("negative annotation duration");
 
-        auto& text = annotation.text;
-        if (auto end = text.find('\0'); end != text.npos) text.resize(end);
-        for (char& c : text)
-            if (!detail::valid_annotation_byte(c)) c = '.';
+        normalize_text(annotation.text);
         queued_tal_bytes_ += detail::annotation_tal(info_, annotation).size();
         annotations_.push_back(std::move(annotation));
     }
 
     /// Bytes this annotation will occupy once finish() writes it, including its
     /// onset, duration and separators. Use it to size the reserved capacity.
+    /// The estimate applies the same text normalization as add_annotation().
     [[nodiscard]] std::size_t annotation_tal_bytes(const Annotation& annotation) const
     {
-        return detail::annotation_tal(info_, annotation).size();
+        auto normalized = annotation;
+        normalize_text(normalized.text);
+        return detail::annotation_tal(info_, normalized).size();
     }
 
     /// Annotation headroom for the records written so far. available_bytes ignores
@@ -290,6 +290,14 @@ private:
     {
         if (finished_ || !output_.is_open()) throw Error("Writer is closed", Errc::invalid_state);
         check_io();
+    }
+
+    // EDF+ descriptions stop at the first NUL and must stay printable.
+    static void normalize_text(std::string& text)
+    {
+        if (auto end = text.find('\0'); end != text.npos) text.resize(end);
+        for (char& c : text)
+            if (!detail::valid_annotation_byte(c)) c = '.';
     }
 
     void check_io() const
