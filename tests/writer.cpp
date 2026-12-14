@@ -414,6 +414,21 @@ TEST_P(WriterFormats, AcceptsDataAfterEmptyFinish)
     w.finish();
 }
 
+TEST_F(WriterTest, EmptyFinishNamesTheWorkaround)
+{
+    auto w = Writer::create(path, info);
+    try {
+        w.finish();
+        FAIL() << "expected Error";
+    }
+    catch (const Error& error) {
+        const std::string message = error.what();
+        EXPECT_NE(message.find("at least one data record"), std::string::npos) << message;
+        EXPECT_NE(message.find("zeros"), std::string::npos) << message;
+    }
+    EXPECT_EQ(w.records_written(), 0U);
+}
+
 TEST_F(WriterTest, RejectsReservedAnnotationLabels)
 {
     auto reserved = info;

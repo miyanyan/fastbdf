@@ -206,7 +206,11 @@ public:
         ensure_open();
         if (next_signal_) throw Error("cannot finish a partially written data record");
         const bool generate_records = info_.signals.empty() && records_ == 0;
-        if (!records_ && !generate_records) throw Error("cannot finish without at least one data record");
+        if (!records_ && !generate_records)
+            throw Error(
+                "cannot finish without at least one data record; EDF and BDF readers reject "
+                "zero-record files, so write one record of zeros when acquisition stops before "
+                "the first sample arrives");
 
         auto blocks = plan_annotation_blocks(generate_records);
         if (generate_records) {
