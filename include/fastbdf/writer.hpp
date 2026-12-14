@@ -32,7 +32,9 @@ concept SampleRange =
 /// Write a continuous EDF or BDF recording from a single thread.
 ///
 /// Supply metadata before creation and samples in signal order within each record.
-/// Call finish() explicitly to finalize the file and detect write errors.
+/// Destruction finalizes the file, so a forgotten finish() still patches the record
+/// count and writes queued annotations. Call finish() explicitly when the caller
+/// must observe a write error.
 class Writer
 {
 public:
@@ -46,7 +48,8 @@ public:
     Writer& operator=(const Writer&) = delete;
     Writer(Writer&&) noexcept = default;
     Writer& operator=(Writer&&) = delete;
-    ~Writer() = default;
+
+    ~Writer() { finalize_on_destroy(); }
 
     /// Metadata with the signal ranges resolved for the selected file format.
     const RecordingInfo& info() const noexcept { return info_; }
@@ -261,6 +264,19 @@ private:
     void check_io() const
     {
         if (!output_) throw Error("Recording write failed", Errc::io);
+    }
+
+    // A destructor cannot report failure, so a forgotten finish() only gets a
+    // best-effort finalize. Call finish() directly when the error matters.
+    void finalize_on_destroy() noexcept
+    {
+        if (finished_ || !output_.is_open()) return;
+        try {
+            finish();
+        }
+        catch (...) {
+            // Keep a partially finalized file rather than terminating.
+        }
     }
 
     // Slots are filled in file order. Plan them before emitting or patching

@@ -199,7 +199,7 @@ TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
     EXPECT_EQ(sample(finished, 768 + 22), 3);
 }
 
-TEST_F(WriterTest, RetainsCompleteRecordsWhenDestroyedBeforeFinish)
+TEST_F(WriterTest, FinalizesRecordsWhenDestroyedBeforeFinish)
 {
     info.format = Format::edf;
     {
@@ -209,9 +209,24 @@ TEST_F(WriterTest, RetainsCompleteRecordsWhenDestroyedBeforeFinish)
     }
 
     const auto bytes = contents(path);
-    EXPECT_EQ(bytes.substr(236, 8), "-1      ");
+    EXPECT_EQ(bytes.substr(236, 8), "1       ");
     ASSERT_EQ(bytes.size(), 768 + 12);
     EXPECT_EQ(sample(bytes, 768 + 10), 6);
+}
+
+TEST_F(WriterTest, WritesQueuedAnnotationsWhenDestroyedBeforeFinish)
+{
+    info.start = std::chrono::floor<std::chrono::seconds>(info.start);
+    {
+        auto writer = Writer::create(path, info);
+        const std::array<std::int16_t, 6> record{1, 2, 3, 4, 5, 6};
+        writer.write_record(record);
+        writer.add_annotation({std::chrono::nanoseconds{}, {}, "destroyed"});
+    }
+
+    const auto bytes = contents(path);
+    EXPECT_EQ(bytes.substr(236, 8), "1       ");
+    EXPECT_NE(bytes.find("destroyed"), std::string::npos);
 }
 
 TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
