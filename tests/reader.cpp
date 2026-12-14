@@ -312,7 +312,8 @@ TEST_F(ReaderTest, ChecksMatrixShapeBeforeWritingAndAcceptsEmptyWindows)
     reader.read_digital_into({}, {0s, 1s}, View::column_major({}, 0, 3));
     EXPECT_EQ(out, untouched);
 
-    reader.read_digital_into(std::span(ids).first(1), {0s, 1s}, View::strided(out, 1, 2, 0, 3));
+    reader.read_digital_into(std::span(ids).first(1), {0s, 1s},
+                             View::strided(out, 1, 2, MatrixStrides{.channel = 0, .sample = 3}));
     EXPECT_EQ(out, (std::array<std::int32_t, 4>{-10, 42, 42, 10}));
 }
 
@@ -323,24 +324,39 @@ TEST_F(ReaderTest, WritesOnlyContiguousSamplesOfPaddedMatrixRows)
     const auto ids = reader.select_unique({"A", "A"});
     std::array<double, 8> storage;
     storage.fill(42);
-    const auto view = MatrixView<double>::strided(std::span(storage).subspan(1), 2, 2, 4, 1);
+    const auto view =
+        MatrixView<double>::strided(std::span(storage).subspan(1), 2, 2, MatrixStrides{.channel = 4, .sample = 1});
     reader.read_physical_into(ids, {0s, 1s}, view);
     EXPECT_EQ(storage, (std::array<double, 8>{42, -1, 1, 42, 42, -1, 1, 42}));
+}
+
+TEST(MatrixViewTest, NamedStridesMatchTheConvenienceLayouts)
+{
+    std::array<double, 8> data{};
+    const auto named_rows = MatrixView<double>::strided(data, 2, 2, MatrixStrides{.channel = 2, .sample = 1});
+    const auto rows = MatrixView<double>::row_major(data, 2, 2);
+    EXPECT_EQ(named_rows.channel_stride(), rows.channel_stride());
+    EXPECT_EQ(named_rows.sample_stride(), rows.sample_stride());
+
+    const auto named_columns = MatrixView<double>::strided(data, 2, 2, MatrixStrides{.channel = 1, .sample = 2});
+    const auto columns = MatrixView<double>::column_major(data, 2, 2);
+    EXPECT_EQ(named_columns.channel_stride(), columns.channel_stride());
+    EXPECT_EQ(named_columns.sample_stride(), columns.sample_stride());
 }
 
 TEST(MatrixViewTest, RejectsOverlappingAndOutOfBoundsLayouts)
 {
     using View = MatrixView<double>;
     std::array<double, 32> data;
-    EXPECT_THROW(View::strided(data, 2, 2, 0, 1), Error);
-    EXPECT_THROW(View::strided(data, 2, 2, 1, 0), Error);
+    EXPECT_THROW(View::strided(data, 2, 2, MatrixStrides{.channel = 0, .sample = 1}), Error);
+    EXPECT_THROW(View::strided(data, 2, 2, MatrixStrides{.channel = 1, .sample = 0}), Error);
     // Two channel steps of 3 collide with three sample steps of 2.
-    EXPECT_THROW(View::strided(data, 3, 4, 3, 2), Error);
-    EXPECT_NO_THROW(View::strided(data, 3, 3, 3, 2));
+    EXPECT_THROW(View::strided(data, 3, 4, MatrixStrides{.channel = 3, .sample = 2}), Error);
+    EXPECT_NO_THROW(View::strided(data, 3, 3, MatrixStrides{.channel = 3, .sample = 2}));
     EXPECT_THROW(View::column_major(data, 3, 11), Error);
     const auto huge = (std::numeric_limits<std::size_t>::max)();
-    EXPECT_THROW(View::strided(data, 3, 2, huge, 1), Error);
-    EXPECT_THROW(View::strided(data, 2, 3, 1, huge), Error);
+    EXPECT_THROW(View::strided(data, 3, 2, MatrixStrides{.channel = huge, .sample = 1}), Error);
+    EXPECT_THROW(View::strided(data, 2, 3, MatrixStrides{.channel = 1, .sample = huge}), Error);
     EXPECT_THROW(View::row_major({}, 1, 1), Error);
 }
 
