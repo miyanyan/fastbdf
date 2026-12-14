@@ -245,7 +245,11 @@ public:
     /// write the missing records and retry; failure() holds the reason.
     [[nodiscard]] bool try_finish() noexcept
     {
-        if (finished_) return true;
+        if (finished_) {
+            // A manual finish() may have completed an earlier failed attempt.
+            failure_.clear();
+            return true;
+        }
         try {
             finish();
         }
