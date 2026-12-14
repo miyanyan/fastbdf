@@ -57,6 +57,9 @@ public:
     /// True after finish() has completed successfully.
     bool finished() const noexcept { return finished_; }
 
+    /// Reason the last try_finish() failed without throwing. Empty after a successful call.
+    const std::string& failure() const noexcept { return failure_; }
+
     /// Write the next channel of the current record. Supply exactly its samples_per_record values.
     template<SampleRange R>
     void write_samples(const R& samples)
@@ -238,6 +241,26 @@ public:
         finished_ = true;
     }
 
+    /// Finalize without throwing. False leaves the writer usable, so the caller can
+    /// write the missing records and retry; failure() holds the reason.
+    [[nodiscard]] bool try_finish() noexcept
+    {
+        if (finished_) return true;
+        try {
+            finish();
+        }
+        catch (const std::exception& error) {
+            set_failure(error.what());
+            return false;
+        }
+        catch (...) {
+            set_failure("unknown error");
+            return false;
+        }
+        failure_.clear();
+        return true;
+    }
+
 private:
     static constexpr std::size_t chunk_bytes = 64 * 1024;
 
@@ -251,11 +274,22 @@ private:
     std::size_t next_signal_{};
     std::uint64_t records_ = 0;
     bool finished_ = false;
+    std::string failure_;
 
     void ensure_open() const
     {
         if (finished_ || !output_.is_open()) throw Error("Writer is closed", Errc::invalid_state);
         check_io();
+    }
+
+    void set_failure(const char* message) noexcept
+    {
+        try {
+            failure_ = message;
+        }
+        catch (...) {
+            failure_.clear();
+        }
     }
 
     void check_io() const

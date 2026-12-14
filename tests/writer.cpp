@@ -536,6 +536,37 @@ TEST_F(WriterTest, RecoversFromInsufficientAnnotationCapacity)
     EXPECT_NE(contents(path).find("later"), std::string::npos);
 }
 
+TEST_F(WriterTest, ReportsFinishFailureWithoutThrowing)
+{
+    WriterOptions opts;
+    opts.annotation_bytes_per_signal = 32;
+    info.start = std::chrono::floor<std::chrono::seconds>(info.start);
+    auto w = Writer::create(path, info, opts);
+    std::int32_t data[6]{};
+    w.write_record(data);
+    w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(22, 'a')});
+    w.add_annotation({std::chrono::nanoseconds{}, {}, "later"});
+
+    EXPECT_FALSE(w.try_finish());
+    EXPECT_FALSE(w.failure().empty());
+
+    w.write_record(data);
+    EXPECT_TRUE(w.try_finish());
+    EXPECT_TRUE(w.failure().empty());
+    EXPECT_EQ(w.records_written(), 2);
+    EXPECT_NE(contents(path).find("later"), std::string::npos);
+}
+
+TEST_F(WriterTest, TryFinishRepeatsAfterSuccess)
+{
+    auto w = Writer::create(path, info);
+    std::int32_t data[6]{};
+    w.write_record(data);
+    EXPECT_TRUE(w.try_finish());
+    EXPECT_TRUE(w.try_finish());
+    EXPECT_EQ(w.records_written(), 1);
+}
+
 TEST_F(WriterTest, RejectsOversizedAnnotation)
 {
     WriterOptions opts;
