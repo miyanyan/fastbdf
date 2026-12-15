@@ -15,11 +15,11 @@
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-dark.png">
-      <img src="docs/assets/benchmark-light.png" width="860" alt="Linux (WSL2) 上全量读取 65 通道的 BioSemi BDF，fastbdf C++ 用时 9.40 毫秒，Python 用时 10.28 毫秒，BioSig 用时 52.13 毫秒。fastbdf C++ 读取速度为 BioSig 的 5.55 倍。">
+      <img src="docs/assets/benchmark-light.png" width="860" alt="Linux（WSL2）上全量读取 BioSemi BDF 的耗时中位数及 fastbdf C++ 相对各库的加速比。fastbdf C++ 9.40 ms（1.00×），fastbdf Python 10.28 ms（1.09×），BioSig 52.13 ms（5.55×），MNE 57.69 ms（6.14×），EDFlib 107.62 ms（11.45×），edfio 171.27 ms（18.23×），pyEDFlib 551.26 ms（58.66×）。">
     </picture>
   </a>
   <br>
-  <em>同一份 65.5 MB 的 BDF 文件，全部 65 个通道。BioSig 是这项测试中最快的第三方读取库。</em>
+  <em>7 个接口均以默认设置读取同一份 65 通道文件。加速比为各行耗时中位数除以 fastbdf C++ 的耗时中位数。</em>
   <br>
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig"><strong>切换平台，查看各库实测结果 ↗</strong></a>
 </p>

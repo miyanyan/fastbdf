@@ -383,7 +383,9 @@ def overview(selected, dark):
     speed, dataset, run, fast, peer = selected
     file = run["files"][dataset]
     samples = file["observations_ms"]["full"]
-    names = sorted(["fastbdf C++", "fastbdf", peer], key=lambda n: median(samples[n]))
+    # Show one default configuration per interface. Mapped variants are in the explorer.
+    readers = (n for n in samples if n not in {"fastbdf-mapped", "fastbdf C++ mapped"})
+    names = sorted(readers, key=lambda n: median(samples[n]))
     times = {n: median(samples[n]) for n in names}
     bounds = {n: np.percentile(samples[n], [25, 75]) for n in names}
     system = run["platform"].split("-")[0]
@@ -408,10 +410,11 @@ def overview(selected, dark):
             "#9eacc1",
         )
     )
-    colors = {"fastbdf C++": cpp, "fastbdf": python, peer: neutral}
-    labels = {"fastbdf C++": "fastbdf C++", "fastbdf": "fastbdf Python", peer: peer}
-    fig = Figure(figsize=(8.6, 2.94), facecolor=bg)
-    ax = fig.add_axes((0, 0, 1, 1), xlim=(0, 860), ylim=(294, 0))
+    colors = {"fastbdf C++": cpp, "fastbdf": python}
+    labels = {"fastbdf C++": "fastbdf C++", "fastbdf": "fastbdf Python"}
+    height = 187 + 39 * len(names)
+    fig = Figure(figsize=(8.6, height / 100), facecolor=bg)
+    ax = fig.add_axes((0, 0, 1, 1), xlim=(0, 860), ylim=(height, 0))
     ax.set_axis_off()
 
     def label(x, y, text, size, color=ink, bold=False, align="left"):
@@ -426,41 +429,61 @@ def overview(selected, dark):
             ha=align,
         )
 
-    label(16, 23, f"{title}   /   FULL READ", 11, ink, True)
+    label(12, 44, f"{speed:.2f}×", 33, colors[fast], True)
+    label(212, 32, f"{labels[fast]} vs {peer}", 14, ink, True)
+    label(212, 60, f"{peer} was the fastest third-party reader", 10.5, muted)
+    label(844, 32, f"{title}   /   FULL READ", 12, ink, True, "right")
     label(
         844,
-        23,
+        60,
         f"{length}   ·   {file['channels']} channels   ·   {file['bytes'] / 1e6:.1f} MB",
-        11,
+        10.5,
         muted,
         align="right",
     )
-    ax.axhline(48, color=line, lw=1)
-    label(11, 116, f"{speed:.2f}×", 42, colors[fast], True)
-    label(16, 166, labels[fast], 15, ink, True)
-    label(16, 196, f"vs {peer}", 13, muted)
-    ax.plot([268, 268], [74, 218], color=line, lw=1)
-    scale = 290 / max(hi for lo, hi in bounds.values())
+    ax.axhline(88, color=line, lw=1)
+    label(16, 111, "Reader", 10.5, muted, True)
+    label(185, 111, "Elapsed time  ·  lower is better", 10.5, muted)
+    label(629, 111, "Median", 10.5, muted, True, "right")
+    label(844, 111, f"{labels[fast]} speedup", 10.5, muted, True, "right")
+    scale = 319 / max(hi for lo, hi in bounds.values())
     for i, name in enumerate(names):
-        y = 94 + i * 52
-        color = colors[name]
-        emphasis = name != peer
-        label(290, y, labels[name], 11, color if emphasis else ink, emphasis)
-        left = 439
-        ax.barh(y, times[name] * scale, height=17, left=left, color=color)
+        y = 154 + i * 39
+        color = colors.get(name, neutral)
+        emphasis = name in colors
+        label(16, y, labels.get(name, name), 12, color if emphasis else ink, emphasis)
+        left = 185
+        ax.barh(y, times[name] * scale, height=16, left=left, color=color)
         lo, hi = bounds[name] * scale + left
-        ax.hlines(y, lo, hi, color=ink, lw=1.4)
-        ax.vlines([lo, hi], y - 5, y + 5, color=ink, lw=1.3)
-        label(844, y, f"{times[name]:.2f} ms", 11.5, ink, True, "right")
-    ax.axhline(244, color=line, lw=1)
+        ax.hlines(y, lo, hi, color=ink, lw=1.3)
+        ax.vlines([lo, hi], y - 5, y + 5, color=ink, lw=1.2)
+        label(629, y, f"{times[name]:.2f} ms", 12, ink, emphasis, "right")
+        ratio = times[name] / times[fast]
+        label(
+            844,
+            y,
+            f"{ratio:.2f}×",
+            12,
+            muted if name == fast else colors[fast],
+            True,
+            "right",
+        )
+    ax.axhline(height - 45, color=line, lw=1)
     label(
         16,
-        269,
-        f"{system}   ·   Warm cache   ·   Median of {run['repeats']} runs   ·   P25–P75",
+        height - 22,
+        f"{system}   ·   Warm cache   ·   {run['repeats']} runs   ·   P25–P75",
         10,
         muted,
     )
-    label(844, 269, "Lower time is better", 10, muted, align="right")
+    label(
+        844,
+        height - 22,
+        f"Speedup = reader time ÷ {labels[fast]} time",
+        10,
+        muted,
+        align="right",
+    )
     return fig
 
 

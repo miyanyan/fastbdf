@@ -15,11 +15,11 @@
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-dark.png">
-      <img src="docs/assets/benchmark-light.png" width="860" alt="Full read of a 65-channel BioSemi BDF on Linux (WSL2). fastbdf C++ took 9.40 ms, fastbdf Python 10.28 ms and BioSig 52.13 ms. fastbdf C++ read the file 5.55× as fast as BioSig.">
+      <img src="docs/assets/benchmark-light.png" width="860" alt="BioSemi BDF full read on Linux (WSL2). Median time and fastbdf C++ speedup for each reader. fastbdf C++ 9.40 ms (1.00×), fastbdf Python 10.28 ms (1.09×), BioSig 52.13 ms (5.55×), MNE 57.69 ms (6.14×), EDFlib 107.62 ms (11.45×), edfio 171.27 ms (18.23×), pyEDFlib 551.26 ms (58.66×).">
     </picture>
   </a>
   <br>
-  <em>All 65 channels from the same 65.5 MB BDF file. BioSig was the fastest third-party reader in this test.</em>
+  <em>All seven readers processed the same 65-channel file with default settings. Speedup is the median read time for each row divided by the median for fastbdf C++.</em>
   <br>
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig"><strong>Compare readers and platforms ↗</strong></a>
 </p>
