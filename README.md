@@ -165,13 +165,13 @@ In C++, the third constructor argument defaults to `fastbdf::FileAccess::positio
 
 ### Write benchmarks
 
-Seven interfaces write the same 10 minutes of synthetic signals to EDF and BDF. Both columns use the same time scale. Each speedup divides the writer’s median time by the fastbdf C++ median for that format.
+Seven interfaces write the same 10 minutes of synthetic signals to EDF and BDF. Both drivers map the same input files and prepare fastbdf channel and record views before timing. Both columns use the same time scale. Each speedup divides the writer’s median time by the fastbdf C++ median for that format.
 
 <p align="center">
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;platform=linux&amp;op=write">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-writers-dark.png">
-      <img src="docs/assets/benchmark-writers-light.png" width="860" alt="Median times and speedups for seven writers on Linux (WSL2). fastbdf C++ was fastest for EDF at 24.45 ms and fastbdf Python was fastest for BDF at 28.27 ms.">
+      <img src="docs/assets/benchmark-writers-light.png" width="860" alt="Median times and speedups for seven writers on Linux (WSL2). For 10 minutes of EDF, fastbdf C++ took 23.46 ms and fastbdf Python took 23.77 ms. BDF took 26.74 ms and 27.40 ms respectively.">
     </picture>
   </a>
 </p>
@@ -183,10 +183,10 @@ Medians cover seven warm-cache runs on a Ryzen 7 9700X under Linux (WSL2). Explo
 
 | Format | Operation | fastbdf C++ | fastbdf Python | EDFlib |
 | --- | --- | ---: | ---: | ---: |
-| BDF | Full read | 9.28 | 8.92 | 116.58 |
-| BDF | Write | 29.17 | 28.27 | 62.83 |
-| EDF | Full read | 7.42 | 7.20 | 90.85 |
-| EDF | Write | 24.45 | 24.60 | 47.10 |
+| BDF | Full read | 8.60 | 9.23 | 108.17 |
+| BDF | Write | 26.74 | 27.40 | 59.55 |
+| EDF | Full read | 6.68 | 7.11 | 86.14 |
+| EDF | Write | 23.46 | 23.77 | 44.03 |
 
 </details>
 

@@ -45,6 +45,8 @@ def fixtures(directory, data, args):
         for channel, offset in requests:
             print(channel, offset, file=out)
     data.tofile(directory / "input.f64")
+    records = data.reshape(CHANNELS, duration, RATE).transpose(1, 0, 2)
+    np.ascontiguousarray(records).tofile(directory / "records.f64")
     files = {}
     for fmt in FORMATS:
         path = directory / f"waves.{fmt}"
@@ -250,6 +252,7 @@ def run_duration(args, duration, output):
         report = {
             "platform": platform.platform(),
             "preallocated": True,
+            "writer_input": "copy-on-write mapped float64, prebuilt fastbdf views",
             "python": platform.python_version(),
             "versions": versions,
             "engines": [engines[0], *PYTHON, *engines[1:]],

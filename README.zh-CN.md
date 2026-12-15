@@ -165,13 +165,13 @@ C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_i
 
 ### 写入对比
 
-7 个接口把同一组 10 分钟的合成信号分别写成 EDF 和 BDF。两列使用相同的时间刻度，加速比按各接口耗时除以同格式的 fastbdf C++ 耗时计算。
+7 个接口把同一组 10 分钟的合成信号分别写成 EDF 和 BDF。C++ 和 Python 映射同一份输入文件，在计时前准备好 fastbdf 的通道和记录视图。两列使用相同的时间刻度，加速比按各接口耗时除以同格式的 fastbdf C++ 耗时计算。
 
 <p align="center">
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;platform=linux&amp;op=write">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-writers-dark.png">
-      <img src="docs/assets/benchmark-writers-light.png" width="860" alt="Linux（WSL2）上写入 10 分钟合成信号的耗时中位数和加速比。EDF 写入最快的是 fastbdf C++（24.45 ms），BDF 写入最快的是 fastbdf Python（28.27 ms）。">
+      <img src="docs/assets/benchmark-writers-light.png" width="860" alt="Linux（WSL2）上 7 个写入接口的耗时中位数和加速比。写入 10 分钟 EDF，fastbdf C++ 用时 23.46 ms，Python 用时 23.77 ms。写入 BDF 分别用时 26.74 ms 和 27.40 ms。">
     </picture>
   </a>
 </p>
@@ -183,10 +183,10 @@ C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_i
 
 | 格式 | 操作 | fastbdf C++ | fastbdf Python | EDFlib |
 | --- | --- | ---: | ---: | ---: |
-| BDF | 全量读取 | 9.28 | 8.92 | 116.58 |
-| BDF | 写入 | 29.17 | 28.27 | 62.83 |
-| EDF | 全量读取 | 7.42 | 7.20 | 90.85 |
-| EDF | 写入 | 24.45 | 24.60 | 47.10 |
+| BDF | 全量读取 | 8.60 | 9.23 | 108.17 |
+| BDF | 写入 | 26.74 | 27.40 | 59.55 |
+| EDF | 全量读取 | 6.68 | 7.11 | 86.14 |
+| EDF | 写入 | 23.46 | 23.77 | 44.03 |
 
 </details>
 

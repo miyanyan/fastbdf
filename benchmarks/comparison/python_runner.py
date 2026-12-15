@@ -109,7 +109,7 @@ def write(name, path, data, *, rate=RATE, labels=LABELS, work="write", volts=Non
                 for record in data:
                     writer.write_record(record)
             else:
-                writer.write_signals(list(data))
+                writer.write_signals(data)
     elif name == "edfio":
         signal, file = (
             (edfio.BdfSignal, edfio.Bdf) if bdf else (edfio.EdfSignal, edfio.Edf)
@@ -182,13 +182,24 @@ def check_written(path, expected, *, rate=RATE, labels=LABELS):
         np.testing.assert_allclose(signal.data, row, rtol=0, atol=lsb * 1.01)
 
 
+def map_samples(path, shape):
+    # Use the same file-backed input pages as the native driver. Some peers
+    # require writable buffers, so keep any writes private to this process.
+    data = np.asarray(np.memmap(path, mode="c", dtype=np.float64))
+    if not np.isfinite(data).all():
+        raise ValueError(f"non-finite input in {path}")
+    return data.reshape(shape)
+
+
 # pyperf runs one case per worker. Prepare its arrays on the warmup call.
 @lru_cache(maxsize=1)
 def write_buffers(work, name, duration):
-    data = np.fromfile("input.f64").reshape(CHANNELS, -1)
+    data = map_samples("input.f64", (CHANNELS, duration * RATE))
     source = data
     if work.startswith("write_record"):
-        source = data.reshape(CHANNELS, duration, RATE).transpose(1, 0, 2).copy()
+        source = map_samples("records.f64", (duration, CHANNELS, RATE))
+    if name == "fastbdf Python":
+        source = list(source)
     volts = np.full_like(source, np.nan) if name == "MNE" else None
     return data, source, volts
 

@@ -22,13 +22,15 @@ Pixi builds the Release executables and installs the Python binding from the che
 | Random session | Open, process the full set of random requests and close. Includes the first request and any lazy loading. |
 | Plus annotations | Open, materialize event labels, onsets and durations, then close. |
 
-Each case allocates and touches its caller-provided sample buffers once before the warm-up. The warm-up and all measured repetitions reuse the same buffers. Input generation and record packing also happen once outside timing. fastbdf, EDFlib, BioSig and pyEDFlib can write directly into those buffers. MNE and edfio allocate waveform arrays internally. Library allocations, required copies and unit conversions count toward elapsed time. The benchmark uses the system allocator and a warm filesystem cache.
+Each case prepares and touches its caller-provided sample buffers before the warm-up, then reuses them for every measurement. fastbdf, EDFlib, BioSig and pyEDFlib can write directly into those buffers. MNE and edfio allocate waveform arrays internally. Library allocations, required copies and unit conversions count toward elapsed time. The benchmark uses the system allocator and a warm filesystem cache.
 
 The charts show median wall time after one warm-up. Whiskers span the 25th to 75th percentiles of individual timings, using linear interpolation. They describe run-to-run spread. Speedup is the selected baseline’s median divided by the measured median. Neither the speedup view nor the random-request P95 shows quartile bars.
 
 ## Synthetic files
 
 [Google Benchmark](comparison.cpp) calls fastbdf C++, EDFlib and BioSig directly. Each repetition times one operation. [pyperf](python_runner.py) runs one worker per Python library, format and workload, with one operation per value. The [driver](run.py) merges the observations after checking counts and units. It reopens every output with edfio and validates format, labels, sample counts, units, rates and waveform values outside timing. Each sample must fall within 1.01 quantization steps of the input.
+
+The driver saves each synthetic float64 input in two layouts, one contiguous row per channel and one contiguous block per one-second record. The native executable and Python workers map the same files with copy-on-write protection and scan the samples before timing. Both fastbdf drivers build their channel or record views once and reuse them. This excludes sample allocation, record packing and view construction. The timer still includes the Python binding's argument conversion, writer initialization, encoding, output I/O and close. The extra record layout uses 150 MiB of temporary disk space for the longest input.
 
 Each format has six files of 15, 30, 60, 120, 300 and 600 seconds. Every file contains 64 EEG channels at 512 Hz with one-second records and a deterministic float64 input (seed 2026). Each point represents seven complete operations on one file. The 10-minute suite also includes open, preview, 64 random requests per repetition and 600 Plus annotations. Each format contributes 448 requests per supported interface. BioSig decodes the file on its first digital request. MNE has no direct digital-code reader and is omitted from the synthetic random workloads.
 
@@ -37,6 +39,8 @@ Each format has six files of 15, 30, 60, 120, 300 and 600 seconds. Every file co
 | Default, mapped, float32 | Read into float64 using positional or mapped I/O, or into float32 using positional I/O. The tolerance is 1e-10 µV for float64 and 1e-5 µV for float32. |
 | Signals, record | Submit whole contiguous channels with `write_signals` or contiguous one-second records with `write_record`. Both layouts are ready before timing. |
 | Reject, clamp | Apply each non-finite policy to the same finite inputs for both writer APIs. |
+
+The Linux 600-second BDF result for C++ `write_signals` with `clamp` was unusually slow. The full run recorded a 41.63 ms median. Three follow-up batches of seven writes with the same input gave a pooled median of 24.79 ms for C++ and 24.08 ms for Python. The charts retain the original run. The default `reject` policy was measured separately.
 
 MNE exports through edfio. The waveform checks accept classic or continuous Plus files of the requested bit depth. They do not certify Plus conformance. The separate [interoperability tests](../../docs/library-comparison.md) check metadata, annotations and cross-library reading.
 
@@ -56,7 +60,7 @@ The [native driver](../bench.cpp) uses Google Benchmark and the [Python driver](
 
 ## Regenerate the charts
 
-The latest results were collected on 2026-12-15 on one Ryzen 7 9700X under Windows 11 and Ubuntu 24.04 (WSL2). Each platform uses its own filesystem. Compare times within a platform. The reports include versions, recording hashes and individual observations.
+The latest results were collected on December 15–16, 2026 on one Ryzen 7 9700X under Windows 11 and Ubuntu 24.04 (WSL2). Each platform uses its own filesystem. Compare times within a platform. The reports include versions, recording hashes and individual observations.
 
 For each platform, replace the files in `docs/results/linux/` or `docs/results/windows/` with the matching run.
 
