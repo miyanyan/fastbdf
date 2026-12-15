@@ -151,8 +151,6 @@ PRs and manual workflow runs produce downloadable artifacts only.
 
 ## Benchmarks
 
-The [read and write benchmarks](docs/benchmark-2026-12-13.md#reproduce) compare fastbdf C++, its Python bindings and EDFlib. The same guide covers the Python option sweep, large-file previews and rendering the README figures from archived results.
-
 Run `pixi run --locked bench-comparison` to reproduce the [README waveform comparison](benchmarks/comparison/README.md). The task prepares vcpkg, builds the checkout, runs Google Benchmark and pyperf, verifies outputs and generates an offline interactive report (`benchmark.html`), 10-minute tables and curves from 15 seconds to 10 minutes in `build/comparison/`. Install `libbiosig-dev` on Ubuntu to include the optional seventh interface.
 
 The `bench` preset builds the standalone C++ workloads with Google Benchmark. The `mne-bench` preset supplies the native binaries for the larger suite. Pixi starts the executables directly or through the [sequential Python runner](benchmarks/run.py). CTest only runs correctness tests.
@@ -190,7 +188,7 @@ For files in `build/public-fixtures/`, use `$env:FASTBDF_BENCHMARK_DATA = (Resol
 | `python-mne` | Python fastbdf and MNE read EEG in volts. Reports window latency, full-read time and peak process memory. |
 | `mne` | C++ fastbdf and MNE read the same generated EDF+ and BDF+ files and verify every sample in volts. |
 
-Each selected suite runs once and handles its own warm-up and repetitions. Use `pixi run --locked -e mne benchmark --suite native` for the native comparison or `pixi run --locked -e mne benchmark-public --suite libraries` for the public report. The default output directory is `build/mne-bench/results/`. It holds `benchmark.log`, `python-reads.json` for `libraries` and `native.json` for `native`. Use `--output build/another-run` to keep a separate set of results. Published measurements from these suites are linked in the [benchmark report](docs/benchmark-2026-12-08.md).
+Each selected suite runs once and handles its own warm-up and repetitions. Use `pixi run --locked -e mne benchmark --suite native` for the native comparison or `pixi run --locked -e mne benchmark-public --suite libraries` for the public report. The default output directory is `build/mne-bench/results/`. It holds `benchmark.log`, `python-reads.json` for `libraries` and `native.json` for `native`. Use `--output build/another-run` to keep a separate set of results. See [how to regenerate the README and interactive charts](benchmarks/comparison/README.md#regenerate-the-charts).
 
 For profiling a particular implementation change, the [reader workloads](docs/reader-performance.md) cover scrolling and concurrent reads, and the [writer workloads](docs/writer-performance.md) cover batching and finalization.
 

@@ -1,10 +1,11 @@
-"""Render the timing and preview figures from archived JSON observations."""
+"""Render the interactive report and README figures from measured observations."""
 
 import argparse
 import json
 from pathlib import Path
 from statistics import median
 
+import numpy as np
 import tomllib
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
@@ -33,17 +34,17 @@ WRITE = [
 ]
 
 
-def read_options(report):
-    # Archived reports measured preallocation as a separate variant.
-    return (
-        READ if report.get("preallocated") else READ + [("Preallocated", "full_reuse")]
-    )
+def observations(report, fmt, key, name):
+    file = report["files"][fmt]
+    group = file["workloads"] if key in file["workloads"] else file["options"]
+    values = group[key]["observations_ns"][name]
+    if len(values) != report["repeats"] or min(values) <= 0:
+        raise ValueError(f"Invalid samples for {fmt}/{key}/{name}")
+    return [ns / 1e6 for ns in values]
 
 
 def ms(report, fmt, key, name):
-    file = report["files"][fmt]
-    group = file["workloads"] if key in file["workloads"] else file["options"]
-    return median(group[key]["observations_ns"][name]) / 1e6
+    return median(observations(report, fmt, key, name))
 
 
 def curves(reports, dark, operation, fmt=None, language=None):
@@ -86,8 +87,15 @@ def curves(reports, dark, operation, fmt=None, language=None):
     key = "full" if read else "write"
     durations = [r["seconds"] for r in reports]
     title = "Full read" if read else "Write + close"
-    variants = read_options(reports[-1]) if read else WRITE
+    variants = READ if read else WRITE
     series = []
+    ranges = {}
+
+    def timing_series(label, variant, engine, style):
+        samples = [observations(r, fmt, variant, engine) for r in reports]
+        ranges[label] = np.percentile(samples, [25, 75], axis=1)
+        series.append((label, list(map(median, samples)), style))
+
     if speed:
         title += "  ·  Speedup over EDFlib"
         for f, i in (("edf", 0), ("bdf", 1)):
@@ -100,16 +108,14 @@ def curves(reports, dark, operation, fmt=None, language=None):
     elif language:
         title = f"{fmt.upper()}  ·  {language}  ·  {title}"
         for i, (label, variant) in enumerate(variants):
-            values = [ms(r, fmt, variant, "fastbdf " + language) for r in reports]
             if variant == "full_mapped":
                 label = "mapped" if language == "C++" else "mapped=True"
             style = (i, ("o", "D", "s", "^")[i], ("-", "--", "-", "--")[i])
-            series.append((label, values, style))
+            timing_series(label, variant, "fastbdf " + language, style)
     else:
         title = f"{fmt.upper()}  ·  {title}"
         for name in reports[-1]["engines"]:
-            values = [ms(r, fmt, key, name) for r in reports]
-            series.append((name, values, ENGINES[name]))
+            timing_series(name, key, name, ENGINES[name])
 
     fig = Figure(figsize=(10.5, 4.55), facecolor=bg)
     ax = fig.add_axes((0.065, 0.155, 0.566, 0.645), facecolor=bg)
@@ -118,10 +124,12 @@ def curves(reports, dark, operation, fmt=None, language=None):
     ax.tick_params(length=0, pad=8, colors=muted, labelsize=11)
     ax.set_axisbelow(True)
     limit = max(max(values) for _, values, _ in series)
+    if ranges:
+        limit = max(max(hi) for _, hi in ranges.values())
     if language:
         # Keep the axes comparable between the C++ and Python option charts.
         limit = max(
-            ms(r, fmt, variant, engine)
+            np.percentile(observations(r, fmt, variant, engine), 75)
             for r in reports
             for _, variant in variants
             for engine in ("fastbdf C++", "fastbdf Python")
@@ -148,7 +156,7 @@ def curves(reports, dark, operation, fmt=None, language=None):
 
     fig.text(0.02, 0.9, title, fontsize=17, weight="bold", color=ink)
     direction = (
-        "Higher is faster" if speed else "Median time (ms)   ·   Lower is faster"
+        "Higher is faster" if speed else "Median time (ms)   ·   Whiskers show P25–P75"
     )
     fig.text(0.02, 0.837, direction, fontsize=11, color=muted)
     axis = "Recording duration" + (" (log scale)" if speed else "")
@@ -187,6 +195,18 @@ def curves(reports, dark, operation, fmt=None, language=None):
         ax.plot(
             durations, values, label=label, zorder=4 + i if emphasis else 3, **style
         )
+        if label in ranges:
+            lo, hi = ranges[label]
+            ax.errorbar(
+                durations,
+                values,
+                yerr=[values - lo, hi - values],
+                fmt="none",
+                ecolor=color,
+                capsize=3,
+                elinewidth=1.3,
+                zorder=12,
+            )
         y = 0.66 - row * (0.092 if len(series) > 4 else 0.135)
         fig.add_artist(
             Line2D(
@@ -228,26 +248,21 @@ def synthetic_data(reports):
         key: latest[key]
         for key in ("channels", "rate", "repeats", "versions", "platform")
     }
-    data["allocator_env"] = latest.get("allocator_env", {})
-    if any(r.get("allocator_env", {}) != data["allocator_env"] for r in reports):
-        raise ValueError("Cannot combine different allocator settings")
-    if latest.get("preallocated"):
-        data["preallocated"] = True
     data["seconds"] = [r["seconds"] for r in reports]
     for fmt in ("edf", "bdf"):
         file = latest["files"][fmt]
         cases = file["workloads"] | file["options"]
         data[fmt] = {
             key: {
-                name: [ms(r, fmt, key, name) for r in reports]
+                name: [observations(r, fmt, key, name) for r in reports]
                 for name in cases[key]["observations_ns"]
             }
-            for _, key in read_options(latest) + WRITE
+            for _, key in READ + WRITE
         }
     return data
 
 
-def public_runs(results):
+def public_run(results):
     """Select only the two pinned public files, never arbitrary --file inputs."""
     manifest = Path(__file__).resolve().parents[1] / "assets/datasets.toml"
     sources = tomllib.loads(manifest.read_text(encoding="utf8"))
@@ -256,13 +271,10 @@ def public_runs(results):
     run["files"] = {
         key: files[sources[key][0]["sha256"]] for key in ("sleep-edf", "biosemi")
     }
-    return [run]
+    return run
 
 
-def public_data(runs):
-    """Show one complete invocation, keeping its timed observations in order."""
-    # Historical archives also contain an independent repeat. Never pool the two.
-    run = runs[0]
+def public_data(run):
     records = {}
     for key, item in run["files"].items():
         rates = sorted(
@@ -277,13 +289,11 @@ def public_data(runs):
             if any(len(times) != expected for times in cases.values()):
                 raise ValueError(f"Incomplete observations for {key}/{work}")
         records[key] = {
-            **({"preallocated": True} if run.get("preallocated") else {}),
             "file": item["file"],
             "channels": item["channels"],
             "seconds": item["duration_s"],
             "rates": rates,
             "platform": run["platform"],
-            "allocator_env": run.get("allocator_env", {}),
             "versions": run["versions"] | item["native_versions"],
             "repeats": run["repeats"],
             "windows": run["windows"],
@@ -296,16 +306,16 @@ def public_data(runs):
 def read_results(directory):
     main = json.loads((directory / "comparison.json").read_bytes())
     reports = json.loads((directory / "curves.json").read_bytes()) + [main]
-    archive = directory / "public.json"
-    recordings = json.loads(archive.read_bytes()) if archive.exists() else None
+    path = directory / "public.json"
+    recordings = json.loads(path.read_bytes()) if path.exists() else None
     return reports, recordings
 
 
 def platform_data(reports, recordings):
     # Keep platform-specific versions, reader sets and raw observations together.
-    runs = [*reports, *(recordings or [])]
-    if len({r.get("preallocated", False) for r in runs}) != 1:
-        raise ValueError("Cannot mix benchmark buffer policies")
+    runs = [*reports, recordings] if recordings else reports
+    if not runs or not all(run.get("preallocated") for run in runs):
+        raise ValueError("Rerun all suites with preallocated buffers")
     platform = runs[0]["platform"]
     if any(r["platform"] != platform for r in runs):
         raise ValueError("Cannot mix platforms within a benchmark run")
@@ -316,16 +326,15 @@ def platform_data(reports, recordings):
 
 
 def interactive(reports, target, recordings=None, *, windows=None):
-    """Render one local run or a matched pair of Linux and Windows archives."""
+    """Render one local run or a matched pair of Linux and Windows runs."""
     system, first = platform_data(reports, recordings)
     data = {system: first}
+    public = None
     if windows is not None:
         other, public = read_results(windows)
         name, second = platform_data(other, public)
         if system != "linux" or name != "windows":
-            raise ValueError("Expected Linux results and a Windows archive")
-        if first.get("preallocated") != second.get("preallocated"):
-            raise ValueError("Different benchmark buffer policies across platforms")
+            raise ValueError("Expected Linux and Windows results")
         for left, right in zip(reports, other, strict=True):
             for key in ("channels", "rate", "seconds", "repeats", "seed"):
                 if left[key] != right[key]:
@@ -339,13 +348,13 @@ def interactive(reports, target, recordings=None, *, windows=None):
             raise ValueError("Both platforms must cover the same datasets")
         if public:
             for key in ("seed", "repeats", "windows"):
-                if recordings[0][key] != public[0][key]:
+                if recordings[key] != public[key]:
                     raise ValueError(f"Different public {key} across platforms")
-            for key, item in recordings[0]["files"].items():
-                if item["sha256"] != public[0]["files"][key]["sha256"]:
+            for key, item in recordings["files"].items():
+                if item["sha256"] != public["files"][key]["sha256"]:
                     raise ValueError(f"Different recordings for {key}")
         data[name] = second
-    # The archived example doubles as the template for local benchmark runs.
+    # The checked-in report doubles as the template for local runs.
     template = Path(__file__).resolve().parents[1] / "docs/assets/benchmark.html"
     head, marker, rest = template.read_text(encoding="utf8").partition(
         '<script id="data" type="application/json">'
@@ -355,40 +364,57 @@ def interactive(reports, target, recordings=None, *, windows=None):
         raise ValueError("Missing embedded benchmark data block")
     payload = json.dumps(data, separators=(",", ":")).replace("<", r"\u003c")
     target.write_text(head + marker + payload + end + tail, encoding="utf8")
+    return public
 
 
-def sleep_overview(run, dark):
-    """Compare default full reads of the same public recording on a linear scale."""
-    recording = run["files"]["sleep-edf"]
-    samples = recording["observations_ms"]["full"]
-    times = {
-        ("fastbdf Python" if name == "fastbdf" else name): median(values)
-        for name, values in samples.items()
-        if name in ENGINES or name == "fastbdf"
-    }
-    hours, minutes = divmod(int(recording["duration_s"] // 60), 60)
-    system = (
-        "Linux (WSL2)" if "WSL2" in run["platform"] else run["platform"].split("-")[0]
-    )
-    bg, ink, muted, line, cpp, python, peer = (
-        ("#0d1117", "#f0f6fc", "#abbad0", "#293344", "#8eabff", "#44dbc1", "#768aa6")
+def highlight(runs):
+    """Select the largest default full-read lead over the fastest peer."""
+    candidates = []
+    for run in runs:
+        for dataset, item in run["files"].items():
+            times = item["summary_ms"]["full"]
+            fast = min(("fastbdf C++", "fastbdf"), key=times.get)
+            peer = min((n for n in times if not n.startswith("fastbdf")), key=times.get)
+            candidates.append((times[peer] / times[fast], dataset, run, fast, peer))
+    return max(candidates, key=lambda x: x[0])
+
+
+def overview(selected, dark):
+    speed, dataset, run, fast, peer = selected
+    file = run["files"][dataset]
+    samples = file["observations_ms"]["full"]
+    names = sorted(["fastbdf C++", "fastbdf", peer], key=lambda n: median(samples[n]))
+    times = {n: median(samples[n]) for n in names}
+    bounds = {n: np.percentile(samples[n], [25, 75]) for n in names}
+    system = run["platform"].split("-")[0]
+    if "WSL2" in run["platform"]:
+        system = "Linux (WSL2)"
+    elif run["platform"].startswith("Windows-11-"):
+        system = "Windows 11"
+    title = {"sleep-edf": "Sleep-EDF", "biosemi": "BioSemi BDF"}[dataset]
+    minutes, seconds = divmod(int(file["duration_s"]), 60)
+    hours, minutes = divmod(minutes, 60)
+    length = f"{hours} h {minutes:02} min" if hours else f"{minutes} min {seconds:02} s"
+    bg, ink, muted, line, cpp, python, neutral = (
+        ("#0d1117", "#f0f6fc", "#b1bed0", "#2e394b", "#8eabff", "#44dbc1", "#71849f")
         if dark
         else (
             "#ffffff",
             "#13223e",
             "#4f627f",
-            "#e1e8f1",
+            "#dce4ef",
             "#3452ef",
             "#008373",
-            "#8597b1",
+            "#9eacc1",
         )
     )
-    height = 168 + 30 * len(times)
-    fig = Figure(figsize=(8.6, height / 100), facecolor=bg)
-    ax = fig.add_axes((0, 0, 1, 1), xlim=(0, 860), ylim=(height, 0))
+    colors = {"fastbdf C++": cpp, "fastbdf": python, peer: neutral}
+    labels = {"fastbdf C++": "fastbdf C++", "fastbdf": "fastbdf Python", peer: peer}
+    fig = Figure(figsize=(8.6, 2.94), facecolor=bg)
+    ax = fig.add_axes((0, 0, 1, 1), xlim=(0, 860), ylim=(294, 0))
     ax.set_axis_off()
 
-    def label(x, y, text, size, color, bold=False, align="left"):
+    def label(x, y, text, size, color=ink, bold=False, align="left"):
         ax.text(
             x,
             y,
@@ -400,41 +426,41 @@ def sleep_overview(run, dark):
             ha=align,
         )
 
-    label(20, 22, "SLEEP-EDF    /    RECORDING LENGTH", 10, muted, True)
-    label(840, 22, "fastbdf C++    /    FULL READ", 10, cpp, True, "right")
-    label(16, 68, f"{hours} h {minutes:02} min", 36, ink, True)
-    label(844, 68, f"{times['fastbdf C++']:.2f} ms", 39, cpp, True, "right")
-    ax.annotate(
-        "",
-        xy=(515, 68),
-        xytext=(380, 68),
-        arrowprops={"arrowstyle": "->", "lw": 2.3, "color": cpp, "mutation_scale": 19},
-    )
+    label(16, 23, f"{title}   /   FULL READ", 11, ink, True)
     label(
-        20,
-        110,
-        f"{recording['channels']} channels  ·  {recording['samples']:,} samples",
-        11,
-        muted,
-    )
-    label(
-        840,
-        110,
-        f"{system}  ·  Warm cache  ·  Median of {run['repeats']} runs",
+        844,
+        23,
+        f"{length}   ·   {file['channels']} channels   ·   {file['bytes'] / 1e6:.1f} MB",
         11,
         muted,
         align="right",
     )
-    ax.axhline(137, color=line, lw=1)
-    scale = 545 / max(times.values())
-    for i, (name, value) in enumerate(sorted(times.items(), key=lambda row: row[1])):
-        y = 163 + 30 * i
-        color = {"fastbdf C++": cpp, "fastbdf Python": python}.get(name, peer)
-        fast = name.startswith("fastbdf")
-        label(20, y, name, 11, color if fast else ink, fast)
-        width = value * scale
-        ax.barh(y, width, height=13, left=175, color=color)
-        label(187 + width, y, f"{value:.2f} ms", 11, color if fast else ink, fast)
+    ax.axhline(48, color=line, lw=1)
+    label(11, 116, f"{speed:.2f}×", 42, colors[fast], True)
+    label(16, 166, labels[fast], 15, ink, True)
+    label(16, 196, f"vs {peer}", 13, muted)
+    ax.plot([268, 268], [74, 218], color=line, lw=1)
+    scale = 290 / max(hi for lo, hi in bounds.values())
+    for i, name in enumerate(names):
+        y = 94 + i * 52
+        color = colors[name]
+        emphasis = name != peer
+        label(290, y, labels[name], 11, color if emphasis else ink, emphasis)
+        left = 439
+        ax.barh(y, times[name] * scale, height=17, left=left, color=color)
+        lo, hi = bounds[name] * scale + left
+        ax.hlines(y, lo, hi, color=ink, lw=1.4)
+        ax.vlines([lo, hi], y - 5, y + 5, color=ink, lw=1.3)
+        label(844, y, f"{times[name]:.2f} ms", 11.5, ink, True, "right")
+    ax.axhline(244, color=line, lw=1)
+    label(
+        16,
+        269,
+        f"{system}   ·   Warm cache   ·   Median of {run['repeats']} runs   ·   P25–P75",
+        10,
+        muted,
+    )
+    label(844, 269, "Lower time is better", 10, muted, align="right")
     return fig
 
 
@@ -495,32 +521,39 @@ if __name__ == "__main__":
         help="Package verified benchmark-public runs",
     )
     args = parser.parse_args()
+    args.assets.mkdir(parents=True, exist_ok=True)
     if args.public_only:
-        runs = public_runs(args.results)
+        runs = public_run(args.results)
         (args.assets / "public.json").write_text(
             json.dumps(runs, indent=2) + "\n", encoding="utf8"
         )
         interactive([], args.assets / "benchmark.html", runs)
         raise SystemExit(0)
-    reports, runs = read_results(args.results)
+    linux = args.results / "linux"
+    reports, runs = read_results(linux if linux.is_dir() else args.results)
     windows = args.results / "windows"
-    interactive(
+    other = interactive(
         reports,
         args.assets / "benchmark.html",
         runs,
         windows=windows if windows.is_dir() else None,
     )
+    if runs:
+        selected = highlight([runs, other] if other else [runs])
+        speed, dataset, run, fast, peer = selected
+        print(
+            f"Full read: {dataset}, {run['platform']}, {fast} vs {peer}, {speed:.2f}x"
+        )
     for theme in ("light", "dark"):
         if runs:
-            sleep_overview(runs[0], theme == "dark").savefig(
-                args.assets / f"benchmark-sleep-edf-{theme}.png", dpi=200
+            overview(selected, theme == "dark").savefig(
+                args.assets / f"benchmark-{theme}.png", dpi=200
             )
-        for stem, operation, fmt, language in charts():
-            if args.overview_only and stem != "bdf-read":
-                continue
-            curves(reports, theme == "dark", operation, fmt, language).savefig(
-                args.assets / f"benchmark-{stem}-{theme}.png", dpi=160
-            )
+        if not args.overview_only:
+            for stem, operation, fmt, language in charts():
+                curves(reports, theme == "dark", operation, fmt, language).savefig(
+                    args.assets / f"benchmark-{stem}-{theme}.png", dpi=160
+                )
     scaling = args.results / "scaling.json"
     if scaling.exists():
         preview(json.loads(scaling.read_bytes())).savefig(
