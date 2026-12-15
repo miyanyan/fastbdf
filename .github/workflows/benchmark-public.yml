@@ -8,7 +8,12 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   benchmark:
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs'
     runs-on: ubuntu-24.04
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: '2'

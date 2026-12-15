@@ -1,0 +1,54 @@
+name: Classify CI changes
+on:
+  workflow_call:
+    outputs:
+      scope:
+        description: Highest level required by any changed path
+        value: ${{ jobs.classify.outputs.scope }}
+
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    outputs:
+      scope: ${{ steps.select.outputs.scope }}
+    steps:
+      # PRs use the files API. Branch pushes compare against the previous tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        with:
+          fetch-depth: 2
+      - id: paths
+        if: >-
+          (github.event_name == 'pull_request' && github.event.pull_request.changed_files < 3000) ||
+          (github.event_name == 'push' && github.ref_type == 'branch')
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: some-with-excludes
+          filters: |
+            full:
+              - '**'
+              - '!README.md'
+              - '!README.zh-CN.md'
+              - '!CONTRIBUTING.md'
+              - '!docs/**'
+              - '!benchmarks/**'
+              - '!include/fastbdf/**'
+            headers:
+              - 'include/fastbdf/**'
+            benchmarks:
+              - 'benchmarks/**'
+      - id: select
+        # Tags, manual runs, large PRs and unrecognized paths get full coverage.
+        env:
+          FULL: ${{ steps.paths.outputs.full }}
+          HEADERS: ${{ steps.paths.outputs.headers }}
+          BENCHMARKS: ${{ steps.paths.outputs.benchmarks }}
+        run: |
+          case "$FULL:$HEADERS:$BENCHMARKS" in
+            false:false:false) scope=docs ;;
+            false:false:true)  scope=benchmarks ;;
+            false:true:*)      scope=headers ;;
+            *)                 scope=full ;;
+          esac
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "CI scope: $scope" >> "$GITHUB_STEP_SUMMARY"

@@ -115,7 +115,7 @@ strict mode reporting unused ignores when an invalid call becomes accepted.
 
 ### Distribution builds
 
-The **Python distributions** workflow builds and tests wheels on Windows x64,
+The full **Python distributions** workflow builds and tests wheels on Windows x64,
 Linux x86-64 and AArch64 (manylinux_2_28), and macOS Intel and Apple Silicon
 (macOS 13+). Each platform produces CPython 3.10 and 3.11 wheels and a
 `cp312-abi3` wheel for standard CPython 3.12 and later.
@@ -144,7 +144,8 @@ credential through GitHub OIDC.
 To release, add a `## <project.version>` section to [CHANGELOG.md](CHANGELOG.md)
 with the user-facing changes in English. Push a tag named `v<project.version>` on the release commit
 (for example, `v0.0.1` for version `0.0.1` in `pyproject.toml`).
-CI checks the tag before starting the wheel builds. Once all builds, tests
+CI checks the tag before starting the wheel builds. Tagged releases also
+run the interoperability suite on the tagged commit. Once all builds, tests
 and the Twine check pass, the publish job uploads the checked artifact to PyPI.
 The next job publishes the matching changelog section as the GitHub Release notes.
 PRs and manual workflow runs produce downloadable artifacts only.
@@ -172,7 +173,7 @@ This task downloads about 109 MiB on first use and verifies the [pinned SHA-256 
 
 To fetch data without running benchmarks, use `pixi run --locked download-data` for all datasets or append one or more names, e.g. `pixi run --locked download-data sleep-edf`. Files live under `.cache/datasets/sleep-edf/` and `.cache/datasets/biosemi/`. The downloader reuses verified files and replaces missing or corrupt files only after a successful checksum check.
 
-The [Public dataset benchmarks workflow](.github/workflows/benchmark-public.yml) runs on pushes to `main` and can also be started manually in GitHub Actions. It caches `.cache/datasets/` by the hash of `assets/datasets.toml` and runs the same `benchmark-public` task even on a cache hit. Download the log and JSON reports from the `public-benchmark-results` artifact. Pull requests keep the synthetic benchmark smoke test.
+The [Public dataset benchmarks workflow](.github/workflows/benchmark-public.yml) runs on pushes to `main` that go beyond documentation and can also be started manually in GitHub Actions. It caches `.cache/datasets/` by the hash of `assets/datasets.toml` and runs the same `benchmark-public` task even on a cache hit. Download the log and JSON reports from the `public-benchmark-results` artifact. Pull requests that run interoperability tests include the synthetic benchmark smoke test.
 
 For existing local copies, set `FASTBDF_BENCHMARK_DATA` to the absolute path of the directory containing the following files and run `pixi run --locked -e mne benchmark`. This skips the download task.
 
@@ -195,5 +196,20 @@ Each selected suite runs once and handles its own warm-up and repetitions. Use `
 For profiling a particular implementation change, the [reader workloads](docs/reader-performance.md) cover scrolling and concurrent reads, and the [writer workloads](docs/writer-performance.md) cover batching and finalization.
 
 ## Pull requests
+
+The [CI path filters](.github/workflows/changes.yml) select the broadest
+check set required by any file in the PR. Every PR runs lint and type checks.
+
+| Changed files | Interoperability tests | Python distributions |
+| --- | --- | --- |
+| Top-level READMEs, `CONTRIBUTING.md`, `docs/` | Skip | Skip |
+| `benchmarks/` | Run | Skip |
+| `include/fastbdf/` | Run | Linux x86-64 wheels and source archive |
+| Other paths, including `python/`, packaging files and workflows | Run | All five platforms and source archive |
+
+The `Interoperability` and `Python distributions` checks verify that all
+selected jobs passed. Skipping distribution builds still allows the binding
+tests to install the package locally. Use **Run workflow** on **Python
+distributions** to build the full set of artifacts without publishing.
 
 Run the pinned formatting and file checks with `pre-commit run --all-files`. The [project style notes](AGENTS.md) describe the include order. In your PR, describe the behavior you changed and the tests you ran. For performance changes, include the workload, input and measurement conditions so others can repeat the comparison.

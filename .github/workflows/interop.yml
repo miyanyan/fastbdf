@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -10,6 +11,12 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/changes.yml
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -28,6 +35,8 @@ jobs:
       - run: pixi run --locked typecheck
 
   compare:
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs'
     strategy:
       matrix:
         os: [windows-latest, ubuntu-latest]
@@ -70,6 +79,8 @@ jobs:
           ctest --test-dir build/consumer -C Release --output-on-failure
 
   biosig:
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,6 +98,8 @@ jobs:
       - run: ctest --test-dir build/biosig --output-on-failure
 
   mne:
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs'
     strategy:
       matrix:
         os: [windows-latest, ubuntu-latest]
@@ -105,6 +118,8 @@ jobs:
         run: pixi run --locked -e mne python benchmarks/library_reads.py --repeats 1 --windows 3
 
   core:
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs'
     name: C++ core tests (${{ matrix.preset }})
     runs-on: ubuntu-24.04
     strategy:
@@ -137,3 +152,30 @@ jobs:
           name: fastbdf-coverage
           path: build/coverage/report/
           if-no-files-found: error
+
+  checks:
+    name: Interoperability
+    needs: [changes, lint, compare, biosig, mne, core]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify required test results
+        env:
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          CHANGES: ${{ needs.changes.result }}
+          LINT: ${{ needs.lint.result }}
+          COMPARE: ${{ needs.compare.result }}
+          BIOSIG: ${{ needs.biosig.result }}
+          MNE: ${{ needs.mne.result }}
+          CORE: ${{ needs.core.result }}
+        run: |
+          test "$CHANGES" = success
+          test "$LINT" = success
+          case "$SCOPE" in
+            docs) expected=skipped ;;
+            benchmarks|headers|full) expected=success ;;
+            *) exit 1 ;;
+          esac
+          for result in "$COMPARE" "$BIOSIG" "$MNE" "$CORE"; do
+            test "$result" = "$expected"
+          done
