@@ -67,6 +67,8 @@ For each platform, replace the files in `docs/results/linux/` or `docs/results/w
 pixi run --locked -e mne python benchmarks/plot_io.py docs/results docs/assets --overview-only
 ```
 
-The plotter checks matching workloads and hashes across platforms. For the README, it compares the two default fastbdf interfaces against the quickest third-party reader for each full recording and platform. It selects the largest ratio of the peer median to the quicker fastbdf median. Both fastbdf times appear alongside that peer. The interactive report includes every reader and both mapped configurations.
+The plotter checks matching workloads and hashes across platforms. For the README, it compares the two default fastbdf interfaces against the quickest third-party reader for each full recording and platform. It selects the largest ratio of the peer median to the quicker fastbdf median. The figure shows every default reader. The interactive report also includes both mapped configurations.
+
+The writer figure uses the longest synthetic recording on Linux when both platforms are available. It shows every default writer, ordered by BDF time. Both formats share a linear scale. Each ratio divides that writer’s median by the fastbdf C++ median for the same format.
 
 The [standalone HTML](../../docs/assets/benchmark.html) doubles as the template. The plotter replaces only the embedded data. Local runs produce their own HTML without updating GitHub Pages. To publish, copy that HTML to `benchmarks/index.html` on the `benchmark-report` branch.

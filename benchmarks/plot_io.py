@@ -379,25 +379,16 @@ def highlight(runs):
     return max(candidates, key=lambda x: x[0])
 
 
-def overview(selected, dark):
-    speed, dataset, run, fast, peer = selected
-    file = run["files"][dataset]
-    samples = file["observations_ms"]["full"]
-    # Show one default configuration per interface. Mapped variants are in the explorer.
-    readers = (n for n in samples if n not in {"fastbdf-mapped", "fastbdf C++ mapped"})
-    names = sorted(readers, key=lambda n: median(samples[n]))
-    times = {n: median(samples[n]) for n in names}
-    bounds = {n: np.percentile(samples[n], [25, 75]) for n in names}
-    system = run["platform"].split("-")[0]
+def platform_label(run):
     if "WSL2" in run["platform"]:
-        system = "Linux (WSL2)"
-    elif run["platform"].startswith("Windows-11-"):
-        system = "Windows 11"
-    title = {"sleep-edf": "Sleep-EDF", "biosemi": "BioSemi BDF"}[dataset]
-    minutes, seconds = divmod(int(file["duration_s"]), 60)
-    hours, minutes = divmod(minutes, 60)
-    length = f"{hours} h {minutes:02} min" if hours else f"{minutes} min {seconds:02} s"
-    bg, ink, muted, line, cpp, python, neutral = (
+        return "Linux (WSL2)"
+    if run["platform"].startswith("Windows-11-"):
+        return "Windows 11"
+    return run["platform"].split("-")[0]
+
+
+def overview_palette(dark):
+    return (
         ("#0d1117", "#f0f6fc", "#b1bed0", "#2e394b", "#8eabff", "#44dbc1", "#71849f")
         if dark
         else (
@@ -410,9 +401,9 @@ def overview(selected, dark):
             "#9eacc1",
         )
     )
-    colors = {"fastbdf C++": cpp, "fastbdf": python}
-    labels = {"fastbdf C++": "fastbdf C++", "fastbdf": "fastbdf Python"}
-    height = 187 + 39 * len(names)
+
+
+def overview_figure(height, bg, ink):
     fig = Figure(figsize=(8.6, height / 100), facecolor=bg)
     ax = fig.add_axes((0, 0, 1, 1), xlim=(0, 860), ylim=(height, 0))
     ax.set_axis_off()
@@ -429,6 +420,35 @@ def overview(selected, dark):
             ha=align,
         )
 
+    return fig, ax, label
+
+
+def time_bar(ax, left, y, elapsed, bounds, scale, color, ink):
+    ax.barh(y, elapsed * scale, height=16, left=left, color=color)
+    lo, hi = bounds * scale + left
+    ax.hlines(y, lo, hi, color=ink, lw=1.3)
+    ax.vlines([lo, hi], y - 5, y + 5, color=ink, lw=1.2)
+
+
+def overview(selected, dark):
+    speed, dataset, run, fast, peer = selected
+    file = run["files"][dataset]
+    samples = file["observations_ms"]["full"]
+    # Show one default configuration per interface. Mapped variants are in the explorer.
+    readers = (n for n in samples if n not in {"fastbdf-mapped", "fastbdf C++ mapped"})
+    names = sorted(readers, key=lambda n: median(samples[n]))
+    times = {n: median(samples[n]) for n in names}
+    bounds = {n: np.percentile(samples[n], [25, 75]) for n in names}
+    system = platform_label(run)
+    title = {"sleep-edf": "Sleep-EDF", "biosemi": "BioSemi BDF"}[dataset]
+    minutes, seconds = divmod(int(file["duration_s"]), 60)
+    hours, minutes = divmod(minutes, 60)
+    length = f"{hours} h {minutes:02} min" if hours else f"{minutes} min {seconds:02} s"
+    bg, ink, muted, line, cpp, python, neutral = overview_palette(dark)
+    colors = {"fastbdf C++": cpp, "fastbdf": python}
+    labels = {"fastbdf C++": "fastbdf C++", "fastbdf": "fastbdf Python"}
+    height = 187 + 39 * len(names)
+    fig, ax, label = overview_figure(height, bg, ink)
     label(12, 44, f"{speed:.2f}×", 33, colors[fast], True)
     label(212, 32, f"{labels[fast]} vs {peer}", 14, ink, True)
     label(212, 60, f"{peer} was the fastest third-party reader", 10.5, muted)
@@ -452,11 +472,7 @@ def overview(selected, dark):
         color = colors.get(name, neutral)
         emphasis = name in colors
         label(16, y, labels.get(name, name), 12, color if emphasis else ink, emphasis)
-        left = 185
-        ax.barh(y, times[name] * scale, height=16, left=left, color=color)
-        lo, hi = bounds[name] * scale + left
-        ax.hlines(y, lo, hi, color=ink, lw=1.3)
-        ax.vlines([lo, hi], y - 5, y + 5, color=ink, lw=1.2)
+        time_bar(ax, 185, y, times[name], bounds[name], scale, color, ink)
         label(629, y, f"{times[name]:.2f} ms", 12, ink, emphasis, "right")
         ratio = times[name] / times[fast]
         label(
@@ -480,6 +496,83 @@ def overview(selected, dark):
         844,
         height - 22,
         f"Speedup = reader time ÷ {labels[fast]} time",
+        10,
+        muted,
+        align="right",
+    )
+    return fig
+
+
+def writer_overview(report, dark):
+    """Compare default writes of identical signals in both formats on one scale."""
+    names = sorted(report["engines"], key=lambda n: ms(report, "bdf", "write", n))
+    values = {
+        (fmt, name): observations(report, fmt, "write", name)
+        for fmt in ("edf", "bdf")
+        for name in names
+    }
+    scale = 142 / max(np.percentile(v, 75) for v in values.values())
+    bg, ink, muted, line, cpp, python, neutral = overview_palette(dark)
+    colors = {"fastbdf C++": cpp, "fastbdf Python": python}
+    height = 148 + 39 * len(names)
+    fig, ax, label = overview_figure(height, bg, ink)
+    label(16, 30, "Synthetic signals   /   WRITE + CLOSE", 13, ink, True)
+    label(
+        844,
+        30,
+        f"{report['seconds'] / 60:g} min   ·   {report['channels']} channels   ·   {report['rate']} Hz",
+        11,
+        muted,
+        align="right",
+    )
+    ax.axhline(59, color=line, lw=1)
+    label(16, 84, "Writer", 11, muted, True)
+    for i, name in enumerate(names):
+        label(16, 124 + i * 39, name, 11.5, colors.get(name, ink), name in colors)
+    ax.vlines(507, 73, height - 58, color=line, lw=1)
+    for fmt, left in (("edf", 170), ("bdf", 523)):
+        label(left, 84, fmt.upper(), 11, ink, True)
+        label(left + 240, 84, "Median", 10, muted, True, "right")
+        label(left + 321, 84, "Speedup", 10, muted, True, "right")
+        reference = median(values[fmt, "fastbdf C++"])
+        for i, name in enumerate(names):
+            y = 124 + i * 39
+            samples = values[fmt, name]
+            elapsed = median(samples)
+            time_bar(
+                ax,
+                left,
+                y,
+                elapsed,
+                np.percentile(samples, [25, 75]),
+                scale,
+                colors.get(name, neutral),
+                ink,
+            )
+            label(
+                left + 240, y, f"{elapsed:.2f} ms", 10.5, ink, name in colors, "right"
+            )
+            label(
+                left + 321,
+                y,
+                f"{elapsed / reference:.2f}×",
+                11,
+                muted if name == "fastbdf C++" else cpp,
+                True,
+                "right",
+            )
+    ax.axhline(height - 45, color=line, lw=1)
+    label(
+        16,
+        height - 22,
+        f"{platform_label(report)}   ·   Warm cache   ·   {report['repeats']} runs   ·   P25–P75",
+        10,
+        muted,
+    )
+    label(
+        844,
+        height - 22,
+        "Speedup = writer time ÷ fastbdf C++ time",
         10,
         muted,
         align="right",
@@ -572,6 +665,9 @@ if __name__ == "__main__":
             overview(selected, theme == "dark").savefig(
                 args.assets / f"benchmark-{theme}.png", dpi=200
             )
+        writer_overview(reports[-1], theme == "dark").savefig(
+            args.assets / f"benchmark-writers-{theme}.png", dpi=200
+        )
         if not args.overview_only:
             for stem, operation, fmt, language in charts():
                 curves(reports, theme == "dark", operation, fmt, language).savefig(

@@ -21,7 +21,7 @@
   <br>
   <em>7 个接口均以默认设置读取同一份 65 通道文件。加速比为各行耗时中位数除以 fastbdf C++ 的耗时中位数。</em>
   <br>
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig"><strong>切换平台，查看各库实测结果 ↗</strong></a>
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig"><strong>切换平台，查看各库实测结果 ↗</strong></a> · <a href="#写入对比">查看写入对比 ↓</a>
 </p>
 
 - **保留各通道的采样率。** 同一秒的时间窗可以返回 256 个脑电样本和 1 个温度样本，各自保留原始单位。支持按标签或索引选择通道。
@@ -163,7 +163,23 @@ C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_i
 
 **真实文件** · [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=sleep-edf) 包含 22 小时 5 分钟的混合采样率信号，[BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=biosemi) 包含 5 分 28 秒的 65 通道信号。每项全量读取测量 9 次。主图选取两个平台、两份文件中，fastbdf 默认读取相对最快第三方库领先最多的一项。BioSig 仅在 Linux 上参与测试。Windows 11 上读取同一份 BioSemi 文件，fastbdf C++ 用时 17.45 ms，fastbdf Python 用时 18.29 ms，最快的第三方库 MNE 用时 94.30 ms。
 
-**合成文件** · 每种格式测 6 种时长，从 15 秒到 10 分钟。下表为 Linux（WSL2）上 10 分钟文件的读写耗时，单位为毫秒。每项在 Ryzen 7 9700X 上使用热缓存测量 7 次，取中位数。
+### 写入对比
+
+7 个接口把同一组 10 分钟的合成信号分别写成 EDF 和 BDF。两列使用相同的时间刻度，加速比按各接口耗时除以同格式的 fastbdf C++ 耗时计算。
+
+<p align="center">
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;platform=linux&amp;op=write">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-writers-dark.png">
+      <img src="docs/assets/benchmark-writers-light.png" width="860" alt="Linux（WSL2）上写入 10 分钟合成信号的耗时中位数和加速比。EDF 写入最快的是 fastbdf C++（24.45 ms），BDF 写入最快的是 fastbdf Python（28.27 ms）。">
+    </picture>
+  </a>
+</p>
+
+在 Linux（WSL2）上用 Ryzen 7 9700X 和热缓存测量 7 次，取中位数。查看 15 秒到 10 分钟的写入曲线和参数对比 · [EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&platform=linux&op=write&format=edf) · [BDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&platform=linux&op=write)
+
+<details>
+<summary>10 分钟合成文件的读写耗时（毫秒）</summary>
 
 | 格式 | 操作 | fastbdf C++ | fastbdf Python | EDFlib |
 | --- | --- | ---: | ---: | ---: |
@@ -171,6 +187,8 @@ C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_i
 | BDF | 写入 | 29.17 | 28.27 | 62.83 |
 | EDF | 全量读取 | 7.42 | 7.20 | 90.85 |
 | EDF | 写入 | 24.45 | 24.60 | 47.10 |
+
+</details>
 
 整文件读写包含打开、编解码和关闭。每个用例在预热前分配好调用方缓冲区，预热和正式测量共用同一块内存。库内部分配仍计时。交互图可切换内存映射、float32 和写入策略。误差线覆盖第 25 至 75 百分位。
 

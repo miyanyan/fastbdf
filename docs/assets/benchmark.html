@@ -256,6 +256,10 @@ const sources = {
 const requested = query.get("dataset");
 let dataset = Object.hasOwn(data.public || {},requested) ? requested : data.seconds ? "synthetic" : "sleep-edf";
 if(isPublic())index=0;
+else {
+  if(query.get("op")==="write")state.op="write";
+  if(query.get("format")==="edf")state.format="edf";
+}
 
 function datasets(){
   const systems=Object.keys(platforms);
@@ -291,6 +295,10 @@ function datasets(){
     if(systems.length>1)url.searchParams.set("platform",platform);
     if(dataset==="synthetic")url.searchParams.delete("dataset");
     else url.searchParams.set("dataset",dataset);
+    if(!isPublic() && state.op==="write")url.searchParams.set("op","write");
+    else url.searchParams.delete("op");
+    if(!isPublic() && state.format==="edf")url.searchParams.set("format","edf");
+    else url.searchParams.delete("format");
     if(isPublic() && base!=="EDFlib")url.searchParams.set("baseline",base);
     else url.searchParams.delete("baseline");
     history.replaceState(null,"",url);
