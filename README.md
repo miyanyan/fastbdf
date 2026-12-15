@@ -12,16 +12,16 @@
 **English** · [简体中文](README.zh-CN.md) · [Python guide](docs/python-usage.md) · [C++ guide (中文)](docs/cpp-usage.md) · [Benchmarks](#benchmarks) · [Release notes](CHANGELOG.md)
 
 <p align="center">
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=windows&amp;baseline=MNE">
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-dark.png">
-      <img src="docs/assets/benchmark-light.png" width="860" alt="Full read of a 65-channel BioSemi BDF on Windows 11. fastbdf Python took 14.96 ms, fastbdf C++ 17.96 ms and MNE 98.19 ms. fastbdf Python read the file 6.56× as fast as MNE.">
+      <img src="docs/assets/benchmark-light.png" width="860" alt="Full read of a 65-channel BioSemi BDF on Linux (WSL2). fastbdf C++ took 9.40 ms, fastbdf Python 10.28 ms and BioSig 52.13 ms. fastbdf C++ read the file 5.55× as fast as BioSig.">
     </picture>
   </a>
   <br>
-  <em>All 65 channels from the same 65.5 MB BDF file. MNE was the fastest third-party reader in this test.</em>
+  <em>All 65 channels from the same 65.5 MB BDF file. BioSig was the fastest third-party reader in this test.</em>
   <br>
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=windows&amp;baseline=MNE"><strong>Compare readers and platforms ↗</strong></a>
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig"><strong>Compare readers and platforms ↗</strong></a>
 </p>
 
 - **Read on each channel’s sample grid.** A one-second window can return 256 EEG samples and one temperature sample in their original units. Select channels by label or index.
@@ -161,18 +161,18 @@ In C++, the third constructor argument defaults to `fastbdf::FileAccess::positio
 
 **Interactive charts** · [Linux (WSL2)](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=linux) · [Windows 11](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=windows)
 
-**Public recordings** · [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=sleep-edf) spans 22 h 5 min at mixed sampling rates. [BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=biosemi) spans 5 min 28 s across 65 channels. We timed nine full reads per configuration. The headline shows the largest lead over the fastest third-party reader across both files and platforms, using default settings. Linux also includes BioSig. On that platform, fastbdf C++ read the BioSemi file in 9.58 ms and BioSig took 53.00 ms.
+**Public recordings** · [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=sleep-edf) spans 22 h 5 min at mixed sampling rates. [BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=biosemi) spans 5 min 28 s across 65 channels. We timed nine full reads per configuration. The headline shows the largest lead over the fastest third-party reader across both files and platforms, using default settings. BioSig is included on Linux only. On Windows 11, the same BioSemi read took 17.45 ms with fastbdf C++, 18.29 ms with fastbdf Python and 94.30 ms with MNE, the fastest third-party reader.
 
 **Synthetic files** · Each format has six durations from 15 seconds to 10 minutes. The table shows the 10-minute file on Linux (WSL2), in milliseconds. Each time is the median of seven warm-cache runs on a Ryzen 7 9700X.
 
 | Format | Operation | fastbdf C++ | fastbdf Python | EDFlib |
 | --- | --- | ---: | ---: | ---: |
-| BDF | Full read | 9.75 | 9.83 | 109.05 |
-| BDF | Write | 29.67 | 29.17 | 64.45 |
-| EDF | Full read | 8.06 | 8.76 | 90.18 |
-| EDF | Write | 26.73 | 25.52 | 46.47 |
+| BDF | Full read | 9.28 | 8.92 | 116.58 |
+| BDF | Write | 29.17 | 28.27 | 62.83 |
+| EDF | Full read | 7.42 | 7.20 | 90.85 |
+| EDF | Write | 24.45 | 24.60 | 47.10 |
 
-Whole-file timings include open, decoding or encoding, and close. Caller buffers are ready before timing. Library allocations count. The charts compare memory mapping, float32 output and write policies. Whiskers show the 25th to 75th percentiles.
+Whole-file timings include open, decoding or encoding, and close. Each case reuses the same caller-provided buffers from warm-up through all measurements. Allocations inside each library are timed. The charts compare memory mapping, float32 output and write policies. Whiskers show the 25th to 75th percentiles.
 
 [Method and reproduction](benchmarks/comparison/README.md) · [Linux results](docs/results/linux/table-en.md) · [Windows results](docs/results/windows/table-en.md)
 

@@ -176,7 +176,10 @@ void public_reads(const std::filesystem::path& path)
         const auto access =
             engine == "fastbdf C++ mapped" ? fastbdf::FileAccess::mapped : fastbdf::FileAccess::positional;
         for (const std::string work : {"open", "first10s", "full", "digital64"}) {
-            auto run = [&, work, access, edf, engine](benchmark::State& state) {
+            // The registered callback survives all repetitions. Prepare only the
+            // selected workload's output on its first invocation, before timing.
+            auto run = [&, work, access, edf, engine, storage = std::vector<double>{},
+                        rows = std::vector<std::span<double>>{}](benchmark::State& state) mutable {
                 if (work == "digital64") {
                     std::vector<Block> result(count);
                     std::vector<double> elapsed(count);
@@ -220,9 +223,7 @@ void public_reads(const std::filesystem::path& path)
                 }
                 const bool open_only = work == "open";
                 const fastbdf::TimeRange range{{}, work == "full" ? end : std::chrono::seconds{10}};
-                std::vector<std::span<double>> rows;
-                std::vector<double> storage;
-                if (!open_only) {
+                if (!open_only && rows.empty()) {
                     std::vector<std::size_t> sizes;
                     for (auto ch : ids)
                         sizes.push_back(source.sample_index_at_or_after(ch, range.end));

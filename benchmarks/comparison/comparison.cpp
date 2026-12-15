@@ -101,8 +101,19 @@ struct Reference
     std::vector<int32_t> codes;
 };
 
+struct Buffers
+{
+    std::vector<double> matrix;
+    std::vector<float> narrow;
+    std::vector<size_t> ids;
+    std::vector<double> packed;
+    std::vector<event> items;
+    std::vector<std::array<int32_t, 64>> batch;
+    std::vector<int64_t> ns;
+};
+
 void measure(benchmark::State& state, Fixture& input, const Reference& ref, const std::string& engine,
-             const std::string& work, int repetition)
+             const std::string& work, int repetition, Buffers& buffers)
 {
     auto& [channels, rate, records, requests, data] = input;
     const bool fast = engine == "fastbdf C++";
@@ -119,22 +130,28 @@ void measure(benchmark::State& state, Fixture& input, const Reference& ref, cons
     const auto count = static_cast<size_t>(width) * channels;
     const auto path = (metadata ? "annotated." : "waves.") + ref.format;
     const auto dest = engine + "-" + std::to_string(repetition) + "." + ref.format;
-    // Touch output pages before Google Benchmark starts the state loop.
-    std::vector<double> matrix(f32 ? 0 : count, -777.);
-    std::vector<float> narrow(f32 ? count : 0, -777.f);
-    std::vector<size_t> ids(duration ? channels : 0);
-    std::iota(ids.begin(), ids.end(), 0);
-    // Repack before the timer. Both APIs get contiguous records for write_record.
-    std::vector<double> packed;
-    if (by_record) {
-        packed.resize(data.size());
-        for (int r = 0; r < records; ++r)
-            for (int ch = 0; ch < channels; ++ch)
-                std::copy_n(data.data() + (ch * records + r) * rate, rate, packed.data() + (r * channels + ch) * rate);
+    auto& [matrix, narrow, ids, packed, items, batch, ns] = buffers;
+    // Only the warmup prepares the caller's buffers. Reuse them for all timed values.
+    if (repetition == 0) {
+        if (f32)
+            narrow.assign(count, -777.f);
+        else
+            matrix.assign(count, -777.);
+        ids.resize(duration ? channels : 0);
+        std::iota(ids.begin(), ids.end(), 0);
+        if (by_record) {
+            packed.resize(data.size());
+            for (int r = 0; r < records; ++r)
+                for (int ch = 0; ch < channels; ++ch)
+                    std::copy_n(data.data() + (ch * records + r) * rate, rate,
+                                packed.data() + (r * channels + ch) * rate);
+        }
+        if (metadata) items.resize(records);
+        if (random) {
+            batch.resize(requests.size());
+            ns.resize(requests.size());
+        }
     }
-    std::vector<event> items(metadata ? records : 0);
-    std::vector<std::array<int32_t, 64>> batch(random ? requests.size() : 0);
-    std::vector<int64_t> ns(batch.size());
 
     auto digital = [&](auto read) {
         for (size_t i = 0; i < requests.size(); ++i) {
@@ -261,8 +278,9 @@ try {
                              {"full_mapped", "full_float32", "write_record", "write_clamp", "write_record_clamp"});
             for (const auto& work : cases) {
                 const auto name = format + "/" + work + "/" + engine;
-                auto run = [&, engine, work, index = 0](benchmark::State& state) mutable {
-                    measure(state, input, ref, engine, work, index++);
+                auto run = [&, engine, work, index = 0, buffers = Buffers{}](benchmark::State& state) mutable {
+                    measure(state, input, ref, engine, work, index++, buffers);
+                    if (index == repeats + 1) buffers = {};
                 };
                 benchmark::RegisterBenchmark(name.c_str(), run)->Iterations(1)->Repetitions(repeats + 1)->UseRealTime();
             }

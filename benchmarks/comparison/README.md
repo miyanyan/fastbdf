@@ -22,7 +22,7 @@ Pixi builds the Release executables and installs the Python binding from the che
 | Random session | Open, process the full set of random requests and close. Includes the first request and any lazy loading. |
 | Plus annotations | Open, materialize event labels, onsets and durations, then close. |
 
-The timer starts after input generation, record packing and initialization of caller-provided sample buffers. fastbdf, EDFlib, BioSig and pyEDFlib can write directly into those buffers. MNE and edfio allocate waveform arrays internally. Library allocations, required copies and unit conversions count toward elapsed time. The benchmark uses the system allocator and a warm filesystem cache.
+Each case allocates and touches its caller-provided sample buffers once before the warm-up. The warm-up and all measured repetitions reuse the same buffers. Input generation and record packing also happen once outside timing. fastbdf, EDFlib, BioSig and pyEDFlib can write directly into those buffers. MNE and edfio allocate waveform arrays internally. Library allocations, required copies and unit conversions count toward elapsed time. The benchmark uses the system allocator and a warm filesystem cache.
 
 The charts show median wall time after one warm-up. Whiskers span the 25th to 75th percentiles of individual timings, using linear interpolation. They describe run-to-run spread. Speedup is the selected baseline’s median divided by the measured median. Neither the speedup view nor the random-request P95 shows quartile bars.
 

@@ -2,6 +2,7 @@
 
 import json
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from time import perf_counter_ns
 
@@ -181,26 +182,42 @@ def check_written(path, expected, *, rate=RATE, labels=LABELS):
         np.testing.assert_allclose(signal.data, row, rtol=0, atol=lsb * 1.01)
 
 
+# pyperf runs one case per worker. Prepare its arrays on the warmup call.
+@lru_cache(maxsize=1)
+def write_buffers(work, name, duration):
+    data = np.fromfile("input.f64").reshape(CHANNELS, -1)
+    source = data
+    if work.startswith("write_record"):
+        source = data.reshape(CHANNELS, duration, RATE).transpose(1, 0, 2).copy()
+    volts = np.full_like(source, np.nan) if name == "MNE" else None
+    return data, source, volts
+
+
+@lru_cache(maxsize=1)
+def digital_buffers(count):
+    return [np.full(64, -(2**31), np.int32) for _ in range(count)], [0] * count
+
+
+@lru_cache(maxsize=1)
+def physical_buffer(seconds, dtype):
+    return np.full((CHANNELS, seconds * RATE), np.nan, dtype=dtype)
+
+
 def measure(loops, fmt, work, name, requests, duration):
     if loops != 1:
         raise ValueError("each value must cover exactly one operation")
     path = Path(f"{'annotated' if work == 'annotations' else 'waves'}.{fmt}")
     if work.startswith("write"):
-        data = np.fromfile("input.f64").reshape(CHANNELS, -1)
-        source = data
-        if work.startswith("write_record"):
-            source = data.reshape(CHANNELS, duration, RATE).transpose(1, 0, 2).copy()
+        data, source, volts = write_buffers(work, name, duration)
         path = Path(f"output.{fmt}")
         path.unlink(missing_ok=True)
-        volts = np.full_like(source, np.nan) if name == "MNE" else None
         start = perf_counter_ns()
         write(name, path, source, work=work, volts=volts)
         elapsed = perf_counter_ns() - start
         check_written(path, data)
         path.unlink()
     elif work == "digital_session":
-        batch = [np.full(64, -(2**31), np.int32) for _ in requests]
-        latencies = [0] * len(requests)
+        batch, latencies = digital_buffers(len(requests))
         start = perf_counter_ns()
         with opened(name, path) as reader:
             for i, (channel, offset) in enumerate(requests):
@@ -218,7 +235,7 @@ def measure(loops, fmt, work, name, requests, duration):
         seconds = 10 if work == "first10s" else duration
         dtype = np.float32 if work == "full_float32" else np.float64
         out = (
-            np.full((CHANNELS, seconds * RATE), np.nan, dtype=dtype)
+            physical_buffer(seconds, dtype)
             if work not in ("open", "annotations") and name != "MNE"
             else None
         )
