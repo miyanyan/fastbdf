@@ -15,14 +15,19 @@
 namespace fastbdf::detail
 {
 
-// Zero means that the rate cannot be represented by a whole number of samples.
-// Tolerate only binary floating-point error, e.g. 0.07 Hz over 100 seconds.
-inline std::uint32_t samples_at(double hz, std::chrono::nanoseconds duration)
+// Converting a duration to seconds and multiplying by Hz each round once.
+// Allow for those errors at both the base period and its multiple during
+// planning. Every selected or explicit duration must pass the tighter check.
+inline constexpr double sample_tolerance = 4 * std::numeric_limits<double>::epsilon();
+inline constexpr double period_tolerance = sample_tolerance + 2 * std::numeric_limits<double>::epsilon();
+
+// Zero means the count is outside the field range or too far from an integer.
+inline std::uint32_t samples_at(double hz, std::chrono::nanoseconds duration, double tolerance = sample_tolerance)
 {
     const auto samples = hz * std::chrono::duration<double>(duration).count();
     const auto count = std::round(samples);
     if (count >= 1 && count <= max_decimal_count(signal_header::samples_per_record) &&
-        std::abs(samples - count) <= 4 * std::numeric_limits<double>::epsilon() * count)
+        std::abs(samples - count) <= tolerance * count)
         return static_cast<std::uint32_t>(count);
     return 0;
 }
@@ -37,7 +42,7 @@ inline std::int64_t period_ticks(double hz, std::int64_t scale, std::int64_t lim
     double a = static_cast<double>(scale);
     double b = std::fmod(hz, a);
     std::int64_t previous = 0, current = 1;
-    while (!samples_at(hz, tick * current)) {
+    while (!samples_at(hz, tick * current, period_tolerance)) {
         if (b == 0) return 0;
         const double quotient = std::floor(a / b);
         if (quotient > (limit - previous) / current) return 0;
@@ -54,10 +59,10 @@ inline std::int64_t period_ticks(double hz, std::int64_t scale, std::int64_t lim
 inline std::chrono::nanoseconds choose_record_duration(std::span<const SignalSpec> signals, std::size_t budget)
 {
     using namespace std::chrono;
-    const auto sample_count = [&](nanoseconds duration) -> std::size_t {
+    const auto sample_count = [&](nanoseconds duration, double tolerance = sample_tolerance) -> std::size_t {
         std::size_t total = 0;
         for (const auto& signal : signals) {
-            const auto n = samples_at(signal.sample_rate_hz, duration);
+            const auto n = samples_at(signal.sample_rate_hz, duration, tolerance);
             if (!n || n > budget - total) return 0;
             total += n;
         }
@@ -83,13 +88,12 @@ inline std::chrono::nanoseconds choose_record_duration(std::span<const SignalSpe
         if (!step || step > limit) continue;
         const nanoseconds tick{nanoseconds_per_second / scale};
         const auto period = tick * step;
-        const auto count = sample_count(period);
+        const auto count = sample_count(period, period_tolerance);
         if (!count) continue;
-        if (scale == 1) return period;
 
         const auto max_multiple = (std::min)(limit / step, static_cast<std::int64_t>(budget / count));
-        // Rounding can invalidate a multiple of a valid period. Walk outwards from
-        // one second, keeping the already validated period as the last fallback.
+        // Test multiples in order of distance from one second. Rounding can
+        // make a multiple valid even if the base period itself fails.
         auto lower = (std::min)(scale / step, max_multiple);
         auto upper = lower + 1;
         while (lower > 0 || upper <= max_multiple) {
@@ -98,7 +102,8 @@ inline std::chrono::nanoseconds choose_record_duration(std::span<const SignalSpe
             const auto multiple = take_upper ? upper++ : lower--;
             const auto candidate = period * multiple;
             if (closest.count() && abs(candidate - second) >= abs(closest - second)) break;
-            if (multiple == 1 || sample_count(candidate)) {
+            if (sample_count(candidate)) {
+                if (scale == 1) return candidate;
                 closest = candidate;
                 break;
             }

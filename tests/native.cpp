@@ -592,6 +592,29 @@ TEST_F(NativeTest, TriesNearbyMultiplesWhenRoundingRejectsTheNearestDuration)
     check(7.092198581560291, 987ms, 1128ms, 8);
 }
 
+TEST_F(NativeTest, TriesMultiplesEvenWhenTheBasePeriodFailsRounding)
+{
+    const auto path = temp.path() / "rounded-period.edf";
+    RecordingInfo info;
+    info.add_signal({.label = "EEG", .sample_rate_hz = 200.0000000000002});
+    info.record_duration = 5ms;
+    EXPECT_THROW(Writer::create(path, info), Error);
+
+    info.record_duration = auto_record_duration;
+    // Neither one nor two samples pass the strict check, even though the
+    // candidate period is close enough for the planner to try its multiples.
+    EXPECT_THROW(Writer::create(path, info, {.annotation_bytes_per_signal = 61440 - 4}), Error);
+    EXPECT_FALSE(fs::exists(path));
+
+    // Reserve all but three EDF samples, so 15 ms is the only valid duration.
+    auto writer = Writer::create(path, info, {.annotation_bytes_per_signal = 61440 - 6});
+    EXPECT_EQ(writer.info().record_duration, 15ms);
+    EXPECT_EQ(writer.info().signals[0].samples_per_record, 3);
+    writer.write_record(std::array<std::int16_t, 3>{});
+    writer.close();
+    EXPECT_EQ(Reader(path).header().record_duration, 15ms);
+}
+
 TEST_F(NativeTest, RejectsInvalidAndUnrepresentableRatesBeforeOpeningTheFile)
 {
     const auto path = temp.path() / "invalid.edf";
