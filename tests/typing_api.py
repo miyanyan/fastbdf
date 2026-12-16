@@ -14,6 +14,9 @@ def check_reader(path: Path) -> None:
         path, record_count_policy=fastbdf.RecordCountPolicy.infer
     ) as reader:
         assert_type(reader.header, fastbdf.RecordingInfo)
+        header = reader.header
+        header.patient_code = "changed"
+        header.record_duration_ns = 500_000_000
         assert_type(reader.header.start, datetime)
         assert_type(reader.header.signals[0], fastbdf.Signal)
         assert_type(reader.header.record_duration_ns, int)
@@ -79,6 +82,9 @@ def check_writer(path: Path) -> None:
     with fastbdf.Writer(path, info, non_finite=fastbdf.NonFinitePolicy.clamp) as writer:
         assert_type(writer.record_duration_ns, int)
         assert_type(writer.info, fastbdf.RecordingInfo)
+        snapshot = writer.info
+        snapshot.patient_code = "changed"
+        snapshot.subsecond_ns = 123_000_000
         assert_type(writer.info.signals[0], fastbdf.Signal)
         assert_type(writer.signals[0], fastbdf.Signal)
         assert_type(writer.signals[0].samples_per_record, int)
@@ -107,6 +113,8 @@ def check_rejections(
     fastbdf.Reader("input.edf", record_count_policy="guess")  # type: ignore[arg-type]
     fastbdf.Writer("output.edf", info, non_finite="clamp")  # type: ignore[arg-type]
     reader.header.record_count = 1  # type: ignore[misc]
+    writer.info.record_count = 1  # type: ignore[misc]
+    reader.header.signals[0].samples_per_record = 4  # type: ignore[misc]
     writer.info = info  # type: ignore[misc]
     writer.signals[0].samples_per_record = 4  # type: ignore[misc]
     writer.closed = True  # type: ignore[misc]

@@ -61,7 +61,7 @@ with fastbdf.Reader("physical.edf") as reader:
 
 `read_physical_window` 和 `read_physical_window_into` 均可按索引（`channels=[0]`）或唯一名称（`labels=["EEG"]`）选择通道。两种选择都接受 `start_s`、`stop_s`（秒，四舍五入到纳秒）或 `start_ns`、`stop_ns`（整数纳秒），起点包含、终点排除。原有的索引位置参数仍以纳秒计。
 
-`header = reader.header` 返回只读文件头快照，关闭 Reader 后仍可使用。`RecordingInfo` 默认采用当前 UTC 时间，`start` 接受 `datetime` 显示的日期时间，也接受从 1970-01-01 起算的整数纳秒。读取 `header.start_ns` 可取得同一尺度下的完整时间戳。`header.start` 返回文件中的日期和时间，为无时区的 `datetime`，精确到微秒。`header.subsecond_ns` 返回同一时间点的秒内纳秒数。EDF+/BDF+ 保留该小数部分，普通 EDF/BDF 保存整秒。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
+`header = reader.header` 保存一份独立的元数据副本，关闭 Reader 后仍可使用。`RecordingInfo` 默认采用当前 UTC 时间，`start` 接受 `datetime` 显示的日期时间，也接受从 1970-01-01 起算的整数纳秒。读取 `header.start_ns` 可取得同一尺度下的完整时间戳。`header.start` 返回文件中的日期和时间，为无时区的 `datetime`，精确到微秒。`header.subsecond_ns` 返回同一时间点的秒内纳秒数。EDF+/BDF+ 保留该小数部分，普通 EDF/BDF 保存整秒。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
 
 `Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `close()` 写回记录数和事件。若代码块抛出异常，Writer 仍会尝试写回记录数和事件，并保留原始异常。若最后一条记录只写了部分通道，收尾会失败。在 `with` 之外，请显式调用 `close()` 以捕获错误。关闭成功后可以重复调用。只读属性 `writer.closed` 表示文件是否已关闭，写入中断后也可能为 `True`。
 
@@ -81,7 +81,9 @@ with fastbdf.Reader("physical.edf") as reader:
 
 每个通道都使用必填关键字 `sample_rate_hz`，包括 `Signal.bdf_status`。从旧接口迁移时，用每记录样本数除以记录时长（秒）。例如每半秒 128 点对应 256 Hz。
 
-`writer.info` 和 `reader.header` 返回只读的 `RecordingInfo` 快照，都能作为新 `Writer` 的配置。新建 `Signal` 的 `samples_per_record` 默认为 0，仅用于查看结果。Writer 会根据采样率和最终时长重新计算样本数，保留原始配置。复用配置不会复制波形、事件或记录数。
+每次访问 `reader.header` 或 `writer.info` 都会返回一份新的 `RecordingInfo` 副本。要复用配置，先用 `info = reader.header` 保存副本，修改 `info.patient_code` 或 `info.record_duration_ns`，再将 `info` 传给新的 `Writer`。修改只对这份副本生效，源文件和已打开的读写器都不受影响。
+
+`record_count` 和 `Signal.samples_per_record` 是只读结果。修改时长后，副本仍保留原来的样本数。创建新 Writer 时，会根据采样率和最终时长重新计算每条记录的样本数。复用配置不会复制波形、事件或记录数。
 
 省略 `record_duration_ns` 或传入 `fastbdf.AUTO_RECORD_DURATION` 时，Writer 在创建时优先选择 1 秒，其次选择兼容的最短整数秒。如果整秒记录过大，优先选择能整分 1 秒的最长可用时长，再考虑其他能精确表示的时长。自动选择时每条记录包含注释在内，EDF/EDF+ 最多 61,440 字节，BDF/BDF+ 最多 15 MiB。通过 `writer.record_duration_ns` 和 `writer.signals[i].samples_per_record` 查看实际布局。
 

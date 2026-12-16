@@ -451,11 +451,10 @@ NB_MODULE(fastbdf, m)
             "header",
             [](const PythonReader& self) {
                 auto reader = self.get();
-                return PythonRecordingInfo::snapshot(reader->header(), reader->record_count(),
-                                                     reader->declared_record_count(), reader->ignored_tail_bytes(),
-                                                     reader->discontinuous());
+                return PythonRecordingInfo{reader->header(), reader->record_count(), reader->declared_record_count(),
+                                           reader->ignored_tail_bytes(), reader->discontinuous()};
             },
-            "Read-only snapshot of the file header, available after the reader closes.")
+            "Each access returns an independent RecordingInfo copy. Edits leave the reader and source file unchanged.")
         .def_prop_ro(
             "signals", [](const PythonReader& self) { return self.get()->signals(); },
             "Waveform channels in file order. Use enumerate(reader.signals) to get (channel_id, signal) pairs. "

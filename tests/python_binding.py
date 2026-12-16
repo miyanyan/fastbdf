@@ -443,8 +443,10 @@ def check_file(path, **reader_options):
     )
 
     assert [s.label for s in header.signals] == ["channel0", "channel1"]
+    header.patient_name = "changed"
+    assert header.patient_name == "changed"
     with np.testing.assert_raises(AttributeError):
-        header.patient_name = "changed"
+        header.record_count = 0
     assert [s.label for s in signals] == ["channel0", "channel1"]
     assert signals[0].digital_min == minimum
     assert annotations == (
@@ -896,13 +898,6 @@ def check_rates_and_events(path, file_format):
         rejects(getattr, reader, "events")
         assert (layout.record_count, layout.declared_record_count) == (0, -1)
         assert (writer.info.record_count, writer.info.declared_record_count) == (1, 1)
-        for snapshot in (layout, header):
-            with np.testing.assert_raises(AttributeError):
-                snapshot.record_duration_ns = NS_PER_SECOND
-            with np.testing.assert_raises(AttributeError):
-                snapshot.subsecond_ns = 0
-            with np.testing.assert_raises(AttributeError):
-                snapshot.patient_code = "changed"
         with fastbdf.Writer(path.with_stem("copy"), header) as copy:
             assert copy.info.record_count == 0
             assert copy.info.start_ns == header.start_ns
@@ -949,6 +944,47 @@ def check_rates_and_events(path, file_format):
         with np.testing.assert_raises(UnicodeDecodeError):
             _ = reader.events
         assert reader.annotations == [(0, None, b"\xff")]
+
+
+def check_editable_snapshots(path):
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal("EEG", sample_rate_hz=4)],
+        format=fastbdf.Format.edf_plus,
+        start=datetime(2025, 1, 1),
+    )
+    info.patient_code = "original"
+    with fastbdf.Writer(path, info) as writer:
+        layout = writer.info
+        layout.patient_code = "from-writer"
+        layout.record_duration_ns = NS_PER_SECOND // 2
+        assert writer.info.patient_code == info.patient_code == "original"
+        assert writer.record_duration_ns == NS_PER_SECOND
+        writer.write_record(np.arange(4, dtype=np.int32))
+
+    original = path.read_bytes()
+    with fastbdf.Reader(path) as reader:
+        header = reader.header
+        header.patient_code = "from-reader"
+        header.record_duration_ns = NS_PER_SECOND // 2
+        assert reader.header.patient_code == "original"
+        assert reader.header.record_duration_ns == NS_PER_SECOND
+        np.testing.assert_array_equal(reader.read_digital(0), np.arange(4))
+
+    for snapshot in (layout, header):
+        snapshot.subsecond_ns = 123_000_000
+        with np.testing.assert_raises(AttributeError):
+            snapshot.record_count = 0
+        with np.testing.assert_raises(AttributeError):
+            snapshot.signals[0].samples_per_record = 2
+        target = path.with_stem(snapshot.patient_code)
+        with fastbdf.Writer(target, snapshot) as copy:
+            assert copy.signals[0].samples_per_record == 2
+            copy.write_record(np.arange(2, dtype=np.int32))
+        with fastbdf.Reader(target) as result:
+            assert result.header.patient_code == snapshot.patient_code
+            assert result.header.subsecond_ns == 123_000_000
+            assert result.header.record_duration_ns == NS_PER_SECOND // 2
+    assert path.read_bytes() == original
 
 
 def check_bdf_status(path, fmt):
@@ -1043,6 +1079,7 @@ def main():
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="fastbdf-python-") as directory:
         check_writer(Path(directory) / "python.edf")
+        check_editable_snapshots(Path(directory) / "snapshots.edf")
         check_gap(Path(directory) / "gap.edf")
         for fmt in (fastbdf.Format.bdf, fastbdf.Format.bdf_plus):
             check_bdf_status(Path(directory) / "status.bdf", fmt)
