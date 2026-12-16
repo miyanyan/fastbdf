@@ -5,7 +5,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -23,13 +22,6 @@
 
 namespace fastbdf
 {
-
-class Writer;
-
-namespace detail
-{
-inline void disable_auto_close(Writer&) noexcept;
-}
 
 /// A contiguous, sized range of digital codes or physical values.
 template<class R>
@@ -56,10 +48,10 @@ public:
     Writer(Writer&&) noexcept = default;
     Writer& operator=(Writer&&) = delete;
 
-    /// Attempt to finalize on normal scope exit. Leave interrupted recordings unfinished.
+    /// Attempt to finalize even during stack unwinding, without propagating errors.
     ~Writer() noexcept
     {
-        if (!close_on_destroy_ || !is_open() || std::uncaught_exceptions() > 0) return;
+        if (!is_open() || !output_) return;
         try {
             close();
         }
@@ -204,8 +196,6 @@ public:
         if (!records_ && !generate_records) throw Error("cannot close without at least one data record");
 
         auto blocks = plan_annotation_blocks(generate_records);
-        // Do not retry a partially applied header or annotation update during destruction.
-        close_on_destroy_ = false;
         if (generate_records) {
             const auto count = blocks.empty() ? 1 : (blocks.size() - 1) / options_.annotation_signals + 1;
             while (records_ < count)
@@ -235,8 +225,6 @@ public:
     }
 
 private:
-    friend void detail::disable_auto_close(Writer&) noexcept;
-
     static constexpr std::size_t chunk_bytes = 64 * 1024;
 
     RecordingInfo info_;
@@ -248,7 +236,6 @@ private:
     detail::WriteLayout layout_;
     std::size_t next_signal_{};
     std::uint64_t records_ = 0;
-    bool close_on_destroy_ = true;
 
     void ensure_open() const
     {
@@ -477,9 +464,4 @@ private:
     }
 };
 
-// Context managers can release the file without committing an interrupted recording.
-inline void detail::disable_auto_close(Writer& writer) noexcept
-{
-    writer.close_on_destroy_ = false;
-}
 } // namespace fastbdf

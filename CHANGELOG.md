@@ -5,7 +5,8 @@
 - Replace `Writer::finish()` with `close()` in C++ and `writer.finish()` with
   `writer.close()` in Python. Use `is_open()` in C++ or `writer.closed` in Python
   to check the file state. These replace `finished()` and `writer.finished`.
-  C++ writers attempt to finalize on normal destruction. Call `close()`
+  Writers also attempt to finalize during C++ stack unwinding and when a
+  Python `with` block raises an exception. Call `close()`
   explicitly or use Python's `with` statement to catch finalization errors.
 
 ## 0.0.2

@@ -128,20 +128,17 @@ struct PythonWriter
 
     void exit(nb::handle exception_type)
     {
-        if (!writer) return;
-        // __exit__ owns finalization. Never retry close() when releasing the writer.
-        detail::disable_auto_close(*writer);
-        if (exception_type.is_none()) {
-            try {
-                close();
-            }
-            catch (...) {
-                writer.reset();
-                throw;
-            }
-        }
-        else {
+        if (!exception_type.is_none()) {
+            // Let the noexcept destructor finalize without masking the Python exception.
             writer.reset();
+            return;
+        }
+        try {
+            close();
+        }
+        catch (...) {
+            writer.reset();
+            throw;
         }
     }
 };

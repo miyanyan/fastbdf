@@ -243,7 +243,7 @@ TEST_F(WriterTest, LeavesPartialRecordUnfinishedOnDestruction)
     EXPECT_EQ(contents(path).substr(236, 8), "-1      ");
 }
 
-TEST_F(WriterTest, LeavesRecordingUnfinishedDuringStackUnwinding)
+TEST_F(WriterTest, FinalizesCompleteRecordsAndEventsDuringStackUnwinding)
 {
     struct Interrupted
     {
@@ -258,8 +258,8 @@ TEST_F(WriterTest, LeavesRecordingUnfinishedDuringStackUnwinding)
     };
     EXPECT_THROW(interrupted(), Interrupted);
     const auto bytes = contents(path);
-    EXPECT_EQ(bytes.substr(236, 8), "-1      ");
-    EXPECT_EQ(bytes.find("pending event"), std::string::npos);
+    EXPECT_EQ(bytes.substr(236, 8), "1       ");
+    EXPECT_NE(bytes.find("pending event"), std::string::npos);
 }
 
 TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)

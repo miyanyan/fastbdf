@@ -570,9 +570,18 @@ def check_writer(path):
         raise KeyError("body error")
     assert interrupted.closed
     interrupted.close()
-    raw = path.read_bytes()
-    assert raw[236:244] == b"-1      " and b"pending event" not in raw
+    with fastbdf.Reader(path) as reader:
+        assert reader.header.declared_record_count == 1
+        assert reader.annotations == [(0, None, b"pending event")]
     rejects(interrupted.write_samples, matrix[1])
+    with (
+        np.testing.assert_raises_regex(KeyError, "body error"),
+        fastbdf.Writer(path, info) as incomplete,
+    ):
+        incomplete.write_samples(matrix[0])
+        raise KeyError("body error")
+    assert incomplete.closed
+    assert path.read_bytes()[236:244] == b"-1      "
     path.unlink()
 
 
