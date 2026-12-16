@@ -92,14 +92,16 @@ using namespace std::chrono_literals;
 
 fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
 info.record_duration = 1s;
-info.add_signal({.label = "Fp1", .unit = "uV", .physical_range = {-100, 100}, .samples_per_record = 4});
-info.add_signal({.label = "Temp", .unit = "C", .samples_per_record = 1});
+info.add_signal_hz({.label = "Fp1", .unit = "uV", .physical_range = {-100, 100}}, 4);
+info.add_signal_hz({.label = "Temp", .unit = "C"}, 1);
 
 auto writer = fastbdf::Writer::create("new.bdf", info);
 writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
 writer.add_annotation({250ms, std::nullopt, "stimulus"});
 writer.close();
 ```
+
+先设置 `record_duration`，再用 `add_signal_hz(signal, hz)` 添加通道。它按当前记录时长计算并写入 `samples_per_record`，之后修改时长不会重新计算。例如 2.5 Hz 的通道在 2 秒内有 5 个样本，在 1 秒内无法凑成整数个样本，此时会抛出 `fastbdf::Error`。已知每条记录的样本数时可继续用 `add_signal(signal)`。两种方式可以混用。
 
 `create` 会覆盖目标路径。`info.start` 是一个纳秒精度的时间点，默认取 `system_clock::now()`。EDF+/BDF+ 将整秒写入文件头，将小数秒写入第一条记录的计时标注。普通 EDF/BDF 只保存整秒。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
 

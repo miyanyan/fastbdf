@@ -438,6 +438,42 @@ TEST_F(NativeTest, WriteSamples)
         << "typed channel writes";
 }
 
+TEST_F(NativeTest, WritesMixedRatesInHertzAndSamplesPerRecord)
+{
+    const auto path = temp.path() / "rates.edf";
+    RecordingInfo info{.record_duration = 2s};
+    info.add_signal_hz({.label = "EEG", .unit = "uV", .physical_range = {-80, 80}}, 2.5);
+    info.add_signal({.label = "Temp", .samples_per_record = 2});
+    auto writer = Writer::create(path, info);
+    writer.write_record(std::array<std::int16_t, 7>{1, 2, 3, 4, 5, 6, 7});
+    writer.close();
+
+    Reader reader(path);
+    EXPECT_EQ(reader.sample_rate(0), 2.5);
+    EXPECT_EQ(reader.sample_rate(1), 1);
+    EXPECT_EQ(reader.signals()[0].samples_per_record, 5);
+    EXPECT_EQ(reader.signals()[0].unit, "uV");
+    EXPECT_EQ(reader.signals()[0].physical_range.max, 80);
+    EXPECT_EQ(reader.sample_count(1), 2);
+}
+
+TEST(RecordingInfoTest, ResolvesDecimalRatesWithoutRoundingFractionalSamples)
+{
+    RecordingInfo info{.record_duration = 100s};
+    info.add_signal_hz({.label = "slow"}, 0.07);
+    ASSERT_EQ(info.signals.size(), 1);
+    EXPECT_EQ(info.signals.front().samples_per_record, 7);
+
+    for (const double hz :
+         {0., -1., 0.071, 1e80, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+        EXPECT_THROW(info.add_signal_hz({.label = "invalid"}, hz), Error);
+    for (const auto duration : {0s, -1s}) {
+        info.record_duration = duration;
+        EXPECT_THROW(info.add_signal_hz({.label = "invalid"}, 1), Error);
+    }
+    EXPECT_EQ(info.signals.size(), 1);
+}
+
 TEST_F(NativeTest, ResolvesDigitalRangesFromFinalFormat)
 {
     RecordingInfo info;

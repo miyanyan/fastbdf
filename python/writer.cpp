@@ -3,7 +3,6 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -31,25 +30,6 @@ namespace
 struct RateSignal : SignalSpec
 {
     double sample_rate_hz;
-
-    SignalSpec resolve(std::chrono::nanoseconds duration) const
-    {
-        const double samples = sample_rate_hz * std::chrono::duration<double>(duration).count();
-        const double count = std::round(samples);
-        // Allow binary floating-point error for decimal rates, e.g. 0.07 Hz over 100 seconds.
-        const double tolerance = 4 * std::numeric_limits<double>::epsilon() * count;
-        if (!(count >= 1 && count <= (std::numeric_limits<std::uint32_t>::max)() &&
-              std::abs(samples - count) <= tolerance)) {
-            const auto message = "sample_rate_hz for '" + label +
-                                 "' must give a positive whole number of samples "
-                                 "per record; choose a compatible record_duration_ns";
-            throw nb::value_error(message.c_str());
-        }
-
-        SignalSpec signal = *this;
-        signal.samples_per_record = static_cast<std::uint32_t>(count);
-        return signal;
-    }
 };
 
 using SignalInput = std::variant<RateSignal, SignalSpec>;
@@ -61,8 +41,15 @@ RecordingInfo recording_info(std::vector<SignalInput> signals, Format format, st
     RecordingInfo info{.format = format, .record_duration = nanoseconds{duration_ns}};
     info.signals.reserve(signals.size());
     for (auto& input : signals) {
-        if (auto rate = std::get_if<RateSignal>(&input))
-            info.signals.push_back(rate->resolve(info.record_duration));
+        if (auto rate = std::get_if<RateSignal>(&input)) {
+            try {
+                info.add_signal_hz(std::move(*rate), rate->sample_rate_hz);
+            }
+            catch (const Error& error) {
+                const auto message = std::string(error.what()) + ". Choose a compatible record_duration_ns";
+                throw nb::value_error(message.c_str());
+            }
+        }
         else
             info.signals.push_back(std::move(std::get<SignalSpec>(input)));
     }

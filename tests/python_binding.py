@@ -870,12 +870,12 @@ def check_rates_and_events(path, file_format):
     rejects(fastbdf.Signal, "missing")
     rejects(fastbdf.Signal, "both", 2, sample_rate_hz=2)
     for duration_ns in (0, -NS_PER_SECOND, NS_PER_SECOND):
-        rejects(
-            fastbdf.RecordingInfo,
-            [rate],
-            format=file_format,
-            record_duration_ns=duration_ns,
-        )
+        with np.testing.assert_raises_regex(
+            ValueError, "EEG.*whole number.*record_duration_ns"
+        ):
+            fastbdf.RecordingInfo(
+                [rate], format=file_format, record_duration_ns=duration_ns
+            )
     rejects(
         fastbdf.RecordingInfo,
         [fastbdf.Signal("huge", sample_rate_hz=1e80)],

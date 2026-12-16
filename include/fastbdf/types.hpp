@@ -1,9 +1,11 @@
 #pragma once
 
 #include <chrono>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -249,6 +251,26 @@ struct RecordingInfo
     {
         if (!signal.samples_per_record) throw Error("A signal needs at least one sample per record");
         signals.push_back(std::move(signal));
+    }
+
+    /// Append a channel, computing samples_per_record from the current record_duration.
+    /// Set the duration first. The rate must give a whole number of samples per record.
+    void add_signal_hz(SignalSpec signal, double sample_rate_hz)
+    {
+        if (!(std::isfinite)(sample_rate_hz) || sample_rate_hz <= 0)
+            throw Error("sample_rate_hz must be finite and positive");
+
+        const double samples = sample_rate_hz * std::chrono::duration<double>(record_duration).count();
+        const double count = std::round(samples);
+        // Allow binary floating-point error for decimal rates, e.g. 0.07 Hz over 100 seconds.
+        const double tolerance = 4 * std::numeric_limits<double>::epsilon() * count;
+        if (!(count >= 1 && count <= (std::numeric_limits<std::uint32_t>::max)() &&
+              std::abs(samples - count) <= tolerance))
+            throw Error("sample_rate_hz for '" + signal.label +
+                        "' must give a positive whole number of samples per record");
+
+        signal.samples_per_record = static_cast<std::uint32_t>(count);
+        add_signal(std::move(signal));
     }
 };
 

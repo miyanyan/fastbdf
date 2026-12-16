@@ -133,8 +133,8 @@ int main()
     using namespace std::chrono_literals;
     fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
     info.record_duration = 1s;
-    info.add_signal({.label = "Fp1", .unit = "uV", .samples_per_record = 4});
-    info.add_signal({.label = "Temp", .unit = "C", .samples_per_record = 1});
+    info.add_signal_hz({.label = "Fp1", .unit = "uV"}, 4);
+    info.add_signal_hz({.label = "Temp", .unit = "C"}, 1);
 
     auto writer = fastbdf::Writer::create("example.bdf", info);
     writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
