@@ -87,6 +87,8 @@ with fastbdf.Reader("physical.edf") as reader:
 
 省略 `record_duration_ns` 或传入 `fastbdf.AUTO_RECORD_DURATION` 时，Writer 在创建时优先选择 1 秒，其次选择兼容的最短整数秒。如果整秒记录过大，优先选择能整分 1 秒的最长可用时长，再考虑其他能精确表示的时长。自动选择时每条记录包含注释在内，EDF/EDF+ 最多 61,440 字节，BDF/BDF+ 最多 15 MiB。通过 `writer.record_duration_ns` 和 `writer.signals[i].samples_per_record` 查看实际布局。
 
+自动模式会将与正整数相差小于 `1e-12 Hz` 的采样率按该整数处理。例如，`200.0000000000002 Hz` 会按 `200 Hz` 写入。`writer.signals[i].sample_rate_hz` 显示归整后的值，传入的 `RecordingInfo` 保持不变。显式指定时长时，Writer 直接校验原始采样率。
+
 显式指定时长时，每个通道都必须能写入整数个样本，记录大小沿用 EDFlib 上限。只有纯注释文件可指定零时长。以下示例将记录时长设为 0.5 秒，EEG 每条有 128 个样本，温度每条有 1 个。
 
 ```python

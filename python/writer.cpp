@@ -248,6 +248,7 @@ void bind_writer(nb::module_& m)
         .def(nb::new_(&recording_info), "signals"_a, nb::kw_only(), "format"_a,
              "record_duration_ns"_a = auto_record_duration.count(), "start"_a = nb::none(),
              "Omit record_duration_ns to select a common duration at writer creation, preferring one second. "
+             "Automatic selection rounds rates less than 1e-12 Hz from a positive integer to that integer. "
              "An explicit duration must give a whole number of samples for each signal. "
              "start defaults to the current UTC time. Pass a datetime's displayed calendar fields or integer Unix "
              "nanoseconds.")

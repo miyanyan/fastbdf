@@ -87,6 +87,8 @@ Each access to `reader.header` or `writer.info` returns a new `RecordingInfo` co
 
 Omit `record_duration_ns` or use `fastbdf.AUTO_RECORD_DURATION` for automatic selection. At creation the writer prefers one second, then the shortest compatible whole number of seconds. If that record would be too large, it prefers the longest exact subdivision of a second that fits, then other representable durations. Including annotation space, automatic records are limited to 61,440 bytes for EDF/EDF+ and 15 MiB for BDF/BDF+. Inspect `writer.record_duration_ns` and `writer.signals[i].samples_per_record` for the resolved layout.
 
+Automatic selection rounds a rate to the nearest positive integer if the difference is less than `1e-12 Hz`. For example, `200.0000000000002 Hz` becomes `200 Hz` in `writer.signals[i].sample_rate_hz`. The input `RecordingInfo` stays unchanged. With an explicit duration, the writer validates the original rate.
+
 An explicit duration must work for every channel. It retains the EDFlib record size limit. Only annotation-only files can use zero. This example sets half-second records with 128 EEG samples and one temperature sample.
 
 ```python

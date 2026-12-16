@@ -56,75 +56,78 @@ inline std::int64_t period_ticks(double hz, std::int64_t scale, std::int64_t lim
     return current;
 }
 
-inline std::chrono::nanoseconds choose_record_duration(std::span<const SignalSpec> signals, std::size_t budget)
+inline std::chrono::nanoseconds choose_record_duration(std::span<SignalSpec> signals, std::size_t budget)
 {
     using namespace std::chrono;
-    const auto sample_count = [&](nanoseconds duration, double tolerance = sample_tolerance) -> std::size_t {
-        std::size_t total = 0;
-        for (const auto& signal : signals) {
-            const auto n = samples_at(signal.sample_rate_hz, duration, tolerance);
-            if (!n || n > budget - total) return 0;
-            total += n;
+    if (signals.empty()) return seconds{1};
+
+    constexpr std::int64_t max_seconds = max_decimal_count(fixed_header::record_duration);
+    constexpr std::int64_t micros_per_second = 1'000'000;
+    std::int64_t whole = 1, divisions = micros_per_second;
+    for (auto& signal : signals) {
+        auto& hz = signal.sample_rate_hz;
+        const auto integer = std::round(hz);
+        if (integer >= 1 && std::abs(hz - integer) < 1e-12) {
+            // A whole rate has period 1 / Hz. Even the shortest record must fit.
+            if (integer > static_cast<double>(budget) * micros_per_second)
+                throw Error("Sample rate exceeds the automatic record size limit");
+            hz = integer;
+            divisions = std::gcd(divisions, static_cast<std::int64_t>(integer));
+            continue;
         }
-        return total;
+
+        // Start at microseconds. Only try a coarser grid if the period
+        // exceeds the seven digits available alongside the decimal point.
+        std::int64_t scale = micros_per_second, ticks = 0;
+        for (; scale; scale /= 10) {
+            ticks = period_ticks(hz, scale, scale == 1 ? max_seconds : max_seconds / 10);
+            if (ticks) break;
+        }
+        if (!ticks) throw Error("No exact record duration fits the sample rate");
+
+        // Combine reduced periods a/b as lcm(a) / gcd(b) seconds.
+        const auto divisor = std::gcd(ticks, scale);
+        whole = std::lcm(whole, ticks / divisor);
+        if (whole > max_seconds) throw Error("No exact record duration fits the duration field");
+        divisions = std::gcd(divisions, scale / divisor);
+    }
+
+    const nanoseconds period{whole * (nanoseconds_per_second / divisions)};
+    std::size_t count = 0;
+    for (const auto& signal : signals) {
+        const auto n = samples_at(signal.sample_rate_hz, period, period_tolerance);
+        if (!n || n > budget - count) throw Error("No exact record duration fits the record size limit");
+        count += n;
+    }
+    const auto limit = (std::min)(max_seconds * divisions / whole, static_cast<std::int64_t>(budget / count));
+    const auto fits = [&](std::int64_t multiple) {
+        const auto duration = period * multiple;
+        return std::ranges::all_of(signals, [&](const auto& s) { return samples_at(s.sample_rate_hz, duration); }) &&
+               format_seconds(duration, false).size() <= fixed_header::record_duration.width;
     };
 
-    constexpr seconds second{1};
-    if (signals.empty() || sample_count(second)) return second;
-
-    // Eight characters allow eight integer digits or seven digits plus a
-    // decimal point. Sub-second values also need the leading zero.
-    constexpr std::int64_t max_digits = max_decimal_count(fixed_header::record_duration);
-    nanoseconds subdivision{}, closest{};
-    for (std::int64_t scale = 1; scale <= 1'000'000; scale *= 10) {
-        const auto limit = scale == 1 ? max_digits : max_digits / 10;
-        std::int64_t step = 1;
-        for (const auto& signal : signals) {
-            const auto period = period_ticks(signal.sample_rate_hz, scale, limit);
-            // Both factors are bounded by 99,999,999, so the LCM fits in int64_t.
-            step = std::lcm(step, period);
-            if (!step || step > limit) break;
+    // Prefer whole seconds, then the longest exact subdivision of one second.
+    for (auto m = divisions; m <= limit; m += divisions)
+        if (fits(m)) return period * m;
+    if (whole == 1) {
+        std::int64_t best = 0;
+        for (std::int64_t i = 1; i * i <= divisions; ++i) {
+            if (divisions % i) continue;
+            const auto other = divisions / i;
+            if (other <= limit && fits(other)) return period * other;
+            if (i <= limit && fits(i)) best = i;
         }
-        if (!step || step > limit) continue;
-        const nanoseconds tick{nanoseconds_per_second / scale};
-        const auto period = tick * step;
-        const auto count = sample_count(period, period_tolerance);
-        if (!count) continue;
-
-        const auto max_multiple = (std::min)(limit / step, static_cast<std::int64_t>(budget / count));
-        // Test multiples in order of distance from one second. Rounding can
-        // make a multiple valid even if the base period itself fails.
-        auto lower = (std::min)(scale / step, max_multiple);
-        auto upper = lower + 1;
-        while (lower > 0 || upper <= max_multiple) {
-            const bool take_upper =
-                lower == 0 || (upper <= max_multiple && upper * step - scale <= scale - lower * step);
-            const auto multiple = take_upper ? upper++ : lower--;
-            const auto candidate = period * multiple;
-            if (closest.count() && abs(candidate - second) >= abs(closest - second)) break;
-            if (sample_count(candidate)) {
-                if (scale == 1) return candidate;
-                closest = candidate;
-                break;
-            }
-        }
-
-        // Prefer the largest exact subdivision of a second, e.g. 250 ms for
-        // 64 EDF+ channels at 1000 Hz. Only divisors of scale / step qualify.
-        if (scale % step) continue;
-        const auto per_second = scale / step;
-        const auto consider = [&](std::int64_t factor) {
-            const auto candidate = period * factor;
-            if (factor <= max_multiple && candidate > subdivision && sample_count(candidate)) subdivision = candidate;
-        };
-        for (std::int64_t i = 1; i * i <= per_second; ++i) {
-            if (per_second % i) continue;
-            consider(i);
-            consider(per_second / i);
-        }
+        if (best) return period * best;
     }
-    if (subdivision.count()) return subdivision;
-    if (closest.count()) return closest;
+
+    // Rounding can invalidate the nearest multiple. Try both sides of one second.
+    auto lower = (std::min)(divisions / whole, limit);
+    auto upper = lower + 1;
+    while (lower > 0 || upper <= limit) {
+        const bool above = lower == 0 || (upper <= limit && upper * whole - divisions <= divisions - lower * whole);
+        const auto m = above ? upper++ : lower--;
+        if (m % divisions && fits(m)) return period * m;
+    }
     throw Error("No exact record duration fits all sample rates and the record size limit");
 }
 

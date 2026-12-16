@@ -946,6 +946,24 @@ def check_rates_and_events(path, file_format):
         assert reader.annotations == [(0, None, b"\xff")]
 
 
+def check_rate_tolerance(path):
+    noisy = 200.0000000000002
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal("EEG", sample_rate_hz=noisy)],
+        format=fastbdf.Format.edf_plus,
+    )
+    with fastbdf.Writer(path, info) as writer:
+        assert writer.record_duration_ns == NS_PER_SECOND
+        assert writer.signals[0].sample_rate_hz == 200
+        assert writer.signals[0].samples_per_record == 200
+        writer.write_record(np.zeros(200, dtype=np.int32))
+    assert info.signals[0].sample_rate_hz == noisy
+    info.record_duration_ns = NS_PER_SECOND
+    rejects(fastbdf.Writer, path, info)
+    with fastbdf.Reader(path) as reader:
+        assert reader.sample_rate(0) == 200
+
+
 def check_editable_snapshots(path):
     info = fastbdf.RecordingInfo(
         [fastbdf.Signal("EEG", sample_rate_hz=4)],
@@ -1080,6 +1098,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="fastbdf-python-") as directory:
         check_writer(Path(directory) / "python.edf")
         check_editable_snapshots(Path(directory) / "snapshots.edf")
+        check_rate_tolerance(Path(directory) / "rate-tolerance.edf")
         check_gap(Path(directory) / "gap.edf")
         for fmt in (fastbdf.Format.bdf, fastbdf.Format.bdf_plus):
             check_bdf_status(Path(directory) / "status.bdf", fmt)
