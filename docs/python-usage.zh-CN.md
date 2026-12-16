@@ -36,6 +36,20 @@ with fastbdf.Reader("python-example.bdf") as reader:
 
 各通道采样率和 dtype 相同时，可以直接调用 `writer.write_signals(matrix)`，传入形状为 `(通道数, 每通道总样本数)`、C 连续且对齐的二维 NumPy 数组。每行按文件顺序对应一个波形通道，可以包含多条完整记录。例如每个通道每条记录有 256 个样本时，形状为 `(64, 512)` 的矩阵可以一次写入两条记录。
 
+**分块写入。** 采集设备每次返回的样本数量不必对齐记录边界。各通道采样率相同时，可以给 `write_chunk(data)` 传入形状为 `(通道数, 每通道样本数)` 的矩阵。单通道也接受一维数组。NumPy 切片可以直接传入，必要时会复制。调用返回后即可复用输入。
+
+```python
+signals = [fastbdf.Signal(name, sample_rate_hz=4) for name in ("L", "R")]
+info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.edf_plus)
+data = np.arange(16, dtype=np.int16).reshape(2, 8)
+with fastbdf.Writer("stream.edf", info) as writer:
+    for offset in range(0, data.shape[1], 3):
+        writer.write_chunk(data[:, offset : offset + 3])
+    assert writer.records_written == 2
+```
+
+写入器至多保留一条未写完的记录。`flush()` 仅刷新完整记录。切换写入方式或退出 `with` 前要补齐当前记录。若显式调用 `close()` 时记录不完整，异常会提示每个通道缺多少个样本，写入器保持打开。此时可用 `write_chunk()` 补齐后重试。退出 `with` 时即使报错也会关闭写入器。
+
 **写入浮点物理值。** 假设设备量程为 ±100 µV，传入的浮点数组也以 µV 为单位。请显式设置 `physical_range`，默认范围为 `(-1, 1)`，范围外的值会被截到端点。下面按一个 EDF 数字码对应的物理步长校验回读值。
 
 ```python

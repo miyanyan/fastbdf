@@ -127,6 +127,22 @@ const std::vector<std::vector<std::int32_t>> channels{
 writer.write_signals(channels);
 ```
 
+实时采集时，若各通道采样率相同，可用 `write_chunk` 提交任意长度的数据块。把各通道的样本按文件顺序拼成一维数组，每个通道的样本数相同。例如两个通道每条记录各需 4 个样本，可以分两次写入。
+
+```cpp
+fastbdf::RecordingInfo stream_info;
+stream_info.add_signal({.label = "L", .samples_per_record = 4});
+stream_info.add_signal({.label = "R", .samples_per_record = 4});
+auto stream = fastbdf::Writer::create("stream.edf", stream_info);
+const std::int16_t first[]{1, 2, 3, 11, 12, 13};
+const std::int16_t next[]{4, 14};
+stream.write_chunk(first);
+stream.write_chunk(next);  // 完成一条记录，两个通道分别为 1–4 和 11–14。
+stream.close();
+```
+
+调用返回后即可复用输入。Writer 至多保留一条未写完的记录。若显式调用 `close()` 时记录不完整，异常会提示每个通道缺多少个样本。用 `write_chunk` 补齐后，可以重试 `close()` 或切换到其他写入方式。
+
 `close()` 检查最后一条记录是否完整，写回事件和记录数，刷新缓冲区并关闭文件。成功后可以重复调用。需要提前刷出完整记录时可调用 `flush()`，此时事件和记录数仍待写回。
 
 Writer 析构时会尝试调用 `close()`，即使正在因异常展开栈也会尝试收尾。析构函数不会抛出异常。若最后一条记录只写了部分通道，收尾仍会失败。要确认收尾成功，请显式调用 `close()` 并处理异常。`is_open()` 仅表示文件是否仍打开。

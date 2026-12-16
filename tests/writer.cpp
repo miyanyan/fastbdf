@@ -204,6 +204,86 @@ TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
     EXPECT_EQ(sample(finished, 768 + 22), 3);
 }
 
+TEST_P(AnnotationPositions, ChunksMatchWholeRecordsAcrossCallsAndMove)
+{
+    const WriterOptions options{.annotation_position = GetParam()};
+    const auto reference = temp.path() / "reference";
+    const Annotation event{{}, {}, "start"};
+    for (const auto format : {Format::edf_plus, Format::bdf_plus}) {
+        info.format = format;
+        auto source = Writer::create(path, info, options);
+        std::array<std::int16_t, 2> first{1, -1};
+        source.write_chunk(first);
+        first.fill(0);
+        source.add_annotation(event);
+        Writer writer(std::move(source));
+        const std::int32_t middle[]{2, 3, 4, 5, 6, 7, -2, -3, -4, -5, -6, -7};
+        writer.write_chunk(middle);
+        EXPECT_EQ(writer.records_written(), 2);
+        writer.flush();
+        EXPECT_THROW(writer.close(), Error);
+        EXPECT_TRUE(writer.is_open());
+        const std::int16_t last[]{8, 9, -8, -9};
+        writer.write_chunk(last);
+        EXPECT_EQ(writer.records_written(), 3);
+        writer.close();
+        EXPECT_THROW(writer.write_chunk(first), Error);
+
+        auto whole = Writer::create(reference, info, options);
+        whole.add_annotation(event);
+        for (int i = 1; i <= 9; i += 3) {
+            const std::int32_t record[]{i, i + 1, i + 2, -i, -i - 1, -i - 2};
+            whole.write_record(record);
+        }
+        whole.close();
+        EXPECT_EQ(contents(path), contents(reference));
+    }
+}
+
+TEST_F(WriterTest, PreservesBufferedSamplesOnInvalidChunkOrConflictingWrite)
+{
+    info.format = Format::edf;
+    auto writer = Writer::create(path, info);
+    const std::int16_t first[]{1, 4};
+    writer.write_chunk(first);
+    writer.write_chunk(std::span<const float>{});
+    const double bad[]{1, 1, 1, 1, 1, std::numeric_limits<double>::quiet_NaN()};
+    const std::int16_t channel[]{7, 8, 9};
+    const std::array<std::byte, 12> packed{};
+    EXPECT_THROW(writer.write_chunk(bad), Error);
+    EXPECT_THROW(writer.write_chunk(channel), Error);
+    EXPECT_THROW(writer.write_samples(channel), Error);
+    EXPECT_THROW(writer.write_record(std::array<std::int16_t, 6>{}), Error);
+    EXPECT_THROW(writer.write_signals(std::array<std::array<float, 3>, 2>{}), Error);
+    EXPECT_THROW(writer.write_packed_record(packed), Error);
+    EXPECT_THROW(writer.write_packed_records(packed), Error);
+    writer.flush();
+    EXPECT_EQ(writer.records_written(), 0);
+    EXPECT_EQ(contents(path).size(), 768);
+    const std::int16_t rest[]{2, 3, 5, 6};
+    writer.write_chunk(rest);
+    writer.write_samples(channel);
+    EXPECT_THROW(writer.write_chunk(first), Error);
+    writer.write_samples(channel);
+    writer.close();
+    const auto bytes = contents(path);
+    EXPECT_EQ(bytes.size(), 768 + 24);
+    for (int i = 0; i < 6; ++i) {
+        EXPECT_EQ(sample(bytes, 768 + 2 * i), i + 1);
+        EXPECT_EQ(sample(bytes, 780 + 2 * i), channel[i % 3]);
+    }
+}
+
+TEST_F(WriterTest, RejectsChunksWithoutACommonSampleRate)
+{
+    const std::int16_t pair[]{1, 2};
+    info.signals.back().samples_per_record = 1;
+    auto mixed = Writer::create(path, info);
+    EXPECT_THROW(mixed.write_chunk(pair), Error);
+    auto annotations = Writer::create(temp.path() / "annotations", RecordingInfo{});
+    EXPECT_THROW(annotations.write_chunk(pair), Error);
+}
+
 TEST_F(WriterTest, ClosesCompleteRecordsOnDestruction)
 {
     info.format = Format::edf;
@@ -457,6 +537,8 @@ TEST_F(WriterTest, RejectsBatchWithUnrepresentableFinalOnset)
     auto writer = Writer::create(path, info);
     const std::array<std::byte, 100 * 12> bytes{};
     EXPECT_THROW(writer.write_packed_records(bytes), Error);
+    const std::array<std::int16_t, 93 * 6 + 2> samples{};
+    EXPECT_THROW(writer.write_chunk(samples), Error);
     EXPECT_EQ(writer.records_written(), 0);
 
     writer.write_packed_records(std::span{bytes}.first(24));

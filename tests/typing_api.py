@@ -71,6 +71,8 @@ def check_writer(path: Path) -> None:
         assert_type(writer.write_signals(signals=channels), None)
         assert_type(writer.write_signals(signals=np.zeros((2, 8), np.float32)), None)
         assert_type(writer.write_signals(np.zeros((2, 8), np.int32)), None)
+        assert_type(writer.write_chunk(data=np.zeros((2, 3), np.float32)), None)
+        assert_type(writer.write_chunk(np.zeros((2, 1), np.int16)), None)
         writer.write_signals([np.zeros(4, np.float32), np.zeros(4, np.int32)])
         writer.add_annotation(0, b"start")
         writer.add_event(0.25, "stimulus", duration_s=0.5)
@@ -100,3 +102,4 @@ def check_rejections(
     unsupported: NDArray[np.uint32] = np.zeros(4, np.uint32)
     writer.write_signals([unsupported])  # type: ignore[list-item]
     writer.write_signals(unsupported.reshape(2, 2))  # type: ignore[arg-type]
+    writer.write_chunk(unsupported)  # type: ignore[arg-type]
