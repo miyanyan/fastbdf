@@ -122,10 +122,10 @@ public:
     Reader& operator=(Reader&&) = default;
 
     /// Parsed metadata owned by this reader, including the fractional start time for Plus files.
-    const RecordingInfo& header() const noexcept { return header_.info; }
+    const RecordingHeader& header() const noexcept { return header_.info; }
 
     /// Waveform channels in file order. The index is the channel ID. Annotations are listed separately.
-    const std::vector<SignalSpec>& signals() const noexcept { return header_.info.signals; }
+    const std::vector<SignalHeader>& signals() const noexcept { return header_.info.signals; }
 
     /// Cached Plus events relative to the first record. In lazy mode the first call parses the events
     /// and can throw Error if the annotation data is malformed.
@@ -250,11 +250,7 @@ public:
     }
 
     /// Native sampling frequency in Hz.
-    double sample_rate(std::size_t id) const
-    {
-        return static_cast<double>(channel(id).spec.samples_per_record) * detail::nanoseconds_per_second /
-               header_.info.record_duration.count();
-    }
+    double sample_rate(std::size_t id) const { return channel(id).spec.sample_rate_hz; }
 
     /// Resolve a waveform label to its channel ID. Missing or ambiguous labels throw Error.
     std::size_t select_unique(std::string_view label) const

@@ -8,7 +8,6 @@
 #include <span>
 #include <string>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include <nanobind/nanobind.h>
@@ -16,7 +15,6 @@
 #include <nanobind/stl/filesystem.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
-#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
 #include <fastbdf/writer.hpp>
@@ -27,32 +25,11 @@ using namespace fastbdf;
 
 namespace
 {
-struct RateSignal : SignalSpec
-{
-    double sample_rate_hz;
-};
-
-using SignalInput = std::variant<RateSignal, SignalSpec>;
-
-RecordingInfo recording_info(std::vector<SignalInput> signals, Format format, std::int64_t duration_ns,
-                             nb::object start)
+RecordingInfo recording_info(std::vector<SignalSpec> signals, Format format, std::int64_t duration_ns, nb::object start)
 {
     using namespace std::chrono;
     RecordingInfo info{.format = format, .record_duration = nanoseconds{duration_ns}};
-    info.signals.reserve(signals.size());
-    for (auto& input : signals) {
-        if (auto rate = std::get_if<RateSignal>(&input)) {
-            try {
-                info.add_signal_hz(std::move(*rate), rate->sample_rate_hz);
-            }
-            catch (const Error& error) {
-                const auto message = std::string(error.what()) + ". Choose a compatible record_duration_ns";
-                throw nb::value_error(message.c_str());
-            }
-        }
-        else
-            info.signals.push_back(std::move(std::get<SignalSpec>(input)));
-    }
+    info.signals = std::move(signals);
 
     if (nb::isinstance<nb::int_>(start)) {
         info.start = sys_time<nanoseconds>{nanoseconds{nb::cast<std::int64_t>(start)}};
@@ -208,7 +185,7 @@ void bind_sample_writes(nb::class_<PythonWriter>& cls)
                 if (input.ndim() == 2) {
                     const auto& channels = writer.info().signals;
                     if (input.shape(0) != channels.size() ||
-                        !std::ranges::all_of(channels, [&](const SignalSpec& signal) {
+                        !std::ranges::all_of(channels, [&](const SignalHeader& signal) {
                             return input.shape(1) == signal.samples_per_record;
                         }))
                         throw nb::value_error(
@@ -234,19 +211,9 @@ std::chrono::nanoseconds event_time(double seconds)
 }
 } // namespace
 
-nb::object make_rate_signal(SignalSpec signal, double hz)
-{
-    if (!(std::isfinite)(hz) || hz <= 0) throw nb::value_error("sample_rate_hz must be finite and positive");
-    return nb::cast(RateSignal{std::move(signal), hz});
-}
-
 void bind_writer(nb::module_& m)
 {
-    nb::class_<RateSignal, SignalSpec>(m, "_RateSignal")
-        .def_ro("sample_rate_hz", &RateSignal::sample_rate_hz)
-        .def_prop_ro(
-            "samples_per_record", [](const RateSignal&) { return nb::none(); },
-            "Resolved when RecordingInfo supplies the record duration.");
+    m.attr("AUTO_RECORD_DURATION") = auto_record_duration.count();
 
     nb::enum_<Format>(m, "Format")
         .value("edf", Format::edf)
@@ -264,10 +231,15 @@ void bind_writer(nb::module_& m)
         .value("clamp", NonFinitePolicy::clamp);
 
     nb::class_<RecordingInfo>(m, "RecordingInfo")
-        .def(nb::new_(&recording_info), "signals"_a, nb::kw_only(), "format"_a, "record_duration_ns"_a = 1'000'000'000,
-             "start"_a = nb::none(),
+        .def(nb::new_(&recording_info), "signals"_a, nb::kw_only(), "format"_a,
+             "record_duration_ns"_a = auto_record_duration.count(), "start"_a = nb::none(),
+             "Omit record_duration_ns to select a common duration at writer creation, preferring one second. "
+             "An explicit duration must give a whole number of samples for each signal. "
              "start defaults to the current UTC time. Pass a datetime's displayed calendar fields or integer Unix "
              "nanoseconds.")
+        .def_prop_rw(
+            "record_duration_ns", [](const RecordingInfo& info) { return info.record_duration.count(); },
+            [](RecordingInfo& info, std::int64_t ns) { info.record_duration = std::chrono::nanoseconds{ns}; })
         .def_rw("patient", &RecordingInfo::patient)
         .def_rw("recording", &RecordingInfo::recording)
         .def_rw("patient_code", &RecordingInfo::patient_code)
@@ -308,6 +280,8 @@ void bind_writer(nb::module_& m)
             "exc_type"_a.none(), "exc_value"_a.none(), "traceback"_a.none())
         .def("close", &PythonWriter::close, "Finalize annotations and record count, then close. Safe to repeat.")
         .def("flush", [](PythonWriter& self) { self.get().flush(); })
+        .def_prop_ro("record_duration_ns", [](PythonWriter& self) { return self.get().info().record_duration.count(); })
+        .def_prop_ro("signals", [](PythonWriter& self) { return self.get().info().signals; })
         .def_prop_ro("records_written", [](PythonWriter& self) { return self.get().records_written(); })
         .def_prop_ro("closed", &PythonWriter::closed, "True when the output file is closed.")
         // A matrix is also a sequence of rows. Try the whole array first.

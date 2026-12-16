@@ -26,7 +26,6 @@ using namespace nb::literals;
 using namespace fastbdf;
 
 void bind_writer(nb::module_& m);
-nb::object make_rate_signal(SignalSpec signal, double hz);
 
 namespace
 {
@@ -80,7 +79,13 @@ TimeRange window_range(std::int64_t start_ns, std::int64_t stop_ns)
     return {std::chrono::nanoseconds{start_ns}, std::chrono::nanoseconds{stop_ns}};
 }
 
-struct RecordingHeader : RecordingInfo
+double checked_rate(double hz)
+{
+    if (!(std::isfinite)(hz) || hz <= 0) throw nb::value_error("sample_rate_hz must be finite and positive");
+    return hz;
+}
+
+struct PythonHeader : RecordingHeader
 {
     std::uint64_t record_count;
     std::int64_t declared_record_count;
@@ -393,41 +398,33 @@ NB_MODULE(fastbdf, m)
         .value("infer", RecordCountPolicy::infer);
 
     nb::class_<SignalSpec>(m, "Signal")
-        .def(nb::new_([](std::string label, std::optional<std::uint32_t> samples_per_record,
-                         std::optional<double> sample_rate_hz, std::string unit,
+        .def(nb::new_([](std::string label, double sample_rate_hz, std::string unit,
                          std::pair<double, double> physical_range,
                          std::optional<std::pair<std::int32_t, std::int32_t>> digital_range, std::string transducer,
                          std::string prefilter) {
-                 if (samples_per_record.has_value() == sample_rate_hz.has_value())
-                     throw nb::value_error("Specify exactly one of samples_per_record and sample_rate_hz");
-
                  const auto& [physical_min, physical_max] = physical_range;
                  SignalSpec signal{.label = std::move(label),
                                    .unit = std::move(unit),
                                    .transducer = std::move(transducer),
                                    .prefilter = std::move(prefilter),
                                    .physical_range = {physical_min, physical_max},
-                                   .samples_per_record = samples_per_record.value_or(0)};
+                                   .sample_rate_hz = checked_rate(sample_rate_hz)};
                  if (digital_range) {
                      const auto& [digital_min, digital_max] = *digital_range;
                      signal.digital_range = DigitalRange{digital_min, digital_max};
                  }
-                 if (sample_rate_hz) return make_rate_signal(std::move(signal), *sample_rate_hz);
-                 return nb::cast(std::move(signal));
+                 return signal;
              }),
-             "label"_a, "samples_per_record"_a = nb::none(), nb::kw_only(), "sample_rate_hz"_a = nb::none(),
-             "unit"_a = "", "physical_range"_a = std::pair{-1., 1.}, "digital_range"_a = nb::none(),
-             "transducer"_a = "", "prefilter"_a = "")
-        .def_static("bdf_status", &SignalSpec::bdf_status, "samples_per_record"_a,
-                    "Create a BDF/BDF+ Status channel for signed 24-bit digital samples.")
+             "label"_a, nb::kw_only(), "sample_rate_hz"_a, "unit"_a = "", "physical_range"_a = std::pair{-1., 1.},
+             "digital_range"_a = nb::none(), "transducer"_a = "", "prefilter"_a = "")
         .def_static(
-            "bdf_status", [](double hz) { return make_rate_signal(SignalSpec::bdf_status(0), hz); }, nb::kw_only(),
-            "sample_rate_hz"_a, nb::sig("def bdf_status(*, sample_rate_hz: float) -> fastbdf._RateSignal"))
+            "bdf_status", [](double hz) { return SignalSpec::bdf_status(checked_rate(hz)); }, nb::kw_only(),
+            "sample_rate_hz"_a, "Create a BDF/BDF+ Status channel at the given rate in Hz.")
         .def_ro("label", &SignalSpec::label)
         .def_ro("unit", &SignalSpec::unit)
         .def_ro("transducer", &SignalSpec::transducer)
         .def_ro("prefilter", &SignalSpec::prefilter)
-        .def_ro("samples_per_record", &SignalSpec::samples_per_record)
+        .def_ro("sample_rate_hz", &SignalSpec::sample_rate_hz)
         .def_prop_ro("physical_min", [](const SignalSpec& s) { return s.physical_range.min; })
         .def_prop_ro("physical_max", [](const SignalSpec& s) { return s.physical_range.max; })
         .def_prop_ro("digital_min",
@@ -440,39 +437,42 @@ NB_MODULE(fastbdf, m)
             return std::nullopt;
         });
 
+    nb::class_<SignalHeader, SignalSpec>(m, "SignalHeader")
+        .def_ro("samples_per_record", &SignalHeader::samples_per_record);
+
     bind_writer(m);
 
     auto event_type = nb::module_::import_("collections")
                           .attr("namedtuple")("Event", "onset_s duration_s text", "module"_a = "fastbdf");
     m.attr("Event") = event_type;
 
-    nb::class_<RecordingHeader>(m, "RecordingHeader")
-        .def_ro("format", &RecordingHeader::format)
-        .def_prop_ro("start", &RecordingHeader::start_datetime, nb::sig("def start(self) -> datetime.datetime"),
+    nb::class_<PythonHeader>(m, "RecordingHeader")
+        .def_ro("format", &PythonHeader::format)
+        .def_prop_ro("start", &PythonHeader::start_datetime, nb::sig("def start(self) -> datetime.datetime"),
                      "Date and time as stored in the file, truncated to microseconds.")
         .def_prop_ro(
-            "start_ns", [](const RecordingHeader& h) { return h.start.time_since_epoch().count(); },
+            "start_ns", [](const PythonHeader& h) { return h.start.time_since_epoch().count(); },
             "Full header timestamp in nanoseconds since 1970-01-01, with no time-zone conversion.")
         .def_prop_ro(
-            "subsecond_ns", [](const RecordingHeader& h) { return h.subsecond().count(); },
+            "subsecond_ns", [](const PythonHeader& h) { return h.subsecond().count(); },
             "Full fractional part of the start time, in nanoseconds.")
-        .def_prop_ro("record_duration_ns", [](const RecordingHeader& h) { return h.record_duration.count(); })
-        .def_ro("record_count", &RecordingHeader::record_count)
-        .def_ro("declared_record_count", &RecordingHeader::declared_record_count)
-        .def_ro("ignored_tail_bytes", &RecordingHeader::ignored_tail_bytes)
-        .def_ro("discontinuous", &RecordingHeader::discontinuous)
-        .def_ro("patient", &RecordingHeader::patient)
-        .def_ro("recording", &RecordingHeader::recording)
-        .def_ro("patient_code", &RecordingHeader::patient_code)
-        .def_ro("patient_name", &RecordingHeader::patient_name)
-        .def_ro("sex", &RecordingHeader::sex)
-        .def_ro("birthdate", &RecordingHeader::birthdate)
-        .def_ro("patient_additional", &RecordingHeader::patient_additional)
-        .def_ro("admin_code", &RecordingHeader::admin_code)
-        .def_ro("technician", &RecordingHeader::technician)
-        .def_ro("equipment", &RecordingHeader::equipment)
-        .def_ro("recording_additional", &RecordingHeader::recording_additional)
-        .def_prop_ro("signals", [](const RecordingHeader& h) { return h.signals; });
+        .def_prop_ro("record_duration_ns", [](const PythonHeader& h) { return h.record_duration.count(); })
+        .def_ro("record_count", &PythonHeader::record_count)
+        .def_ro("declared_record_count", &PythonHeader::declared_record_count)
+        .def_ro("ignored_tail_bytes", &PythonHeader::ignored_tail_bytes)
+        .def_ro("discontinuous", &PythonHeader::discontinuous)
+        .def_ro("patient", &PythonHeader::patient)
+        .def_ro("recording", &PythonHeader::recording)
+        .def_ro("patient_code", &PythonHeader::patient_code)
+        .def_ro("patient_name", &PythonHeader::patient_name)
+        .def_ro("sex", &PythonHeader::sex)
+        .def_ro("birthdate", &PythonHeader::birthdate)
+        .def_ro("patient_additional", &PythonHeader::patient_additional)
+        .def_ro("admin_code", &PythonHeader::admin_code)
+        .def_ro("technician", &PythonHeader::technician)
+        .def_ro("equipment", &PythonHeader::equipment)
+        .def_ro("recording_additional", &PythonHeader::recording_additional)
+        .def_prop_ro("signals", [](const PythonHeader& h) { return h.signals; });
 
     nb::class_<PythonReader> cls(m, "Reader");
     cls.def(nb::init<const std::filesystem::path&, AnnotationMode, bool, RecordCountPolicy>(), "path"_a,
@@ -497,8 +497,8 @@ NB_MODULE(fastbdf, m)
             "header",
             [](const PythonReader& self) {
                 auto reader = self.get();
-                return RecordingHeader{reader->header(), reader->record_count(), reader->declared_record_count(),
-                                       reader->ignored_tail_bytes(), reader->discontinuous()};
+                return PythonHeader{reader->header(), reader->record_count(), reader->declared_record_count(),
+                                    reader->ignored_tail_bytes(), reader->discontinuous()};
             },
             "Read-only snapshot of the file header, available after the reader closes.")
         .def_prop_ro(

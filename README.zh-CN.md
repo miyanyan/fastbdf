@@ -119,6 +119,8 @@ with fastbdf.Reader("example.bdf") as reader:
 <details>
 <summary>C++ · 创建并读回 BDF+ 文件</summary>
 
+各通道只需指定采样率（Hz）。写入器自动选择兼容的记录时长，优先使用 1 秒。创建后可通过 `writer.info().record_duration` 和 `writer.info().signals[i].samples_per_record` 查看实际时长与每通道样本数。
+
 ```cpp
 #include <array>
 #include <chrono>
@@ -132,9 +134,8 @@ int main()
 {
     using namespace std::chrono_literals;
     fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
-    info.record_duration = 1s;
-    info.add_signal_hz({.label = "Fp1", .unit = "uV"}, 4);
-    info.add_signal_hz({.label = "Temp", .unit = "C"}, 1);
+    info.add_signal({.label = "Fp1", .unit = "uV", .sample_rate_hz = 4});
+    info.add_signal({.label = "Temp", .unit = "C", .sample_rate_hz = 1});
 
     auto writer = fastbdf::Writer::create("example.bdf", info);
     writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});

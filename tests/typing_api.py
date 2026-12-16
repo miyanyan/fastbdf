@@ -14,6 +14,9 @@ def check_reader(path: Path) -> None:
         path, record_count_policy=fastbdf.RecordCountPolicy.infer
     ) as reader:
         assert_type(reader.header.start, datetime)
+        assert_type(reader.header.record_duration_ns, int)
+        assert_type(reader.signals[0].samples_per_record, int)
+        assert_type(reader.signals[0].sample_rate_hz, float)
         assert_type(reader.header.ignored_tail_bytes, int)
         assert_type(reader.events[0].duration_s, float | None)
         assert_type(reader.annotations[0], tuple[int, int | None, bytes])
@@ -61,12 +64,19 @@ def check_reader(path: Path) -> None:
 def check_writer(path: Path) -> None:
     eeg = fastbdf.Signal("EEG", sample_rate_hz=4)
     assert_type(eeg.sample_rate_hz, float)
-    assert_type(eeg.samples_per_record, None)
-    status = fastbdf.Signal.bdf_status(4)
-    assert_type(fastbdf.Signal.bdf_status(sample_rate_hz=4).sample_rate_hz, float)
-    info = fastbdf.RecordingInfo([eeg, status], format=fastbdf.Format.bdf_plus)
+    status = fastbdf.Signal.bdf_status(sample_rate_hz=4)
+    assert_type(status.sample_rate_hz, float)
+    info = fastbdf.RecordingInfo(
+        [eeg, status],
+        format=fastbdf.Format.bdf_plus,
+        record_duration_ns=fastbdf.AUTO_RECORD_DURATION,
+    )
+    assert_type(info.record_duration_ns, int)
     info.patient_code = "X"
     with fastbdf.Writer(path, info, non_finite=fastbdf.NonFinitePolicy.clamp) as writer:
+        assert_type(writer.record_duration_ns, int)
+        assert_type(writer.signals[0], fastbdf.SignalHeader)
+        assert_type(writer.signals[0].samples_per_record, int)
         channels = [np.zeros(4, np.float32), np.ones(4, np.float32)]
         assert_type(writer.write_signals(signals=channels), None)
         assert_type(writer.write_signals(signals=np.zeros((2, 8), np.float32)), None)
@@ -83,7 +93,11 @@ def check_rejections(
     reader: fastbdf.Reader, writer: fastbdf.Writer, info: fastbdf.RecordingInfo
 ) -> None:
     # Strict mode reports unused ignores if the stubs start accepting these calls.
-    fastbdf.Signal("EEG", 4, sample_rate_hz=4)  # type: ignore[call-overload]
+    fastbdf.Signal("EEG", 4)  # type: ignore[call-arg]
+    fastbdf.Signal("EEG", samples_per_record=4)  # type: ignore[call-arg]
+    fastbdf.Signal.bdf_status(4)  # type: ignore[call-arg]
+    info.record_duration_ns = None  # type: ignore[assignment]
+    writer.record_duration_ns = 100  # type: ignore[misc]
     fastbdf.Reader("input.edf", record_count_policy="infer")  # type: ignore[arg-type]
     fastbdf.Reader("input.edf", record_count_policy="guess")  # type: ignore[arg-type]
     fastbdf.Writer("output.edf", info, non_finite="clamp")  # type: ignore[arg-type]

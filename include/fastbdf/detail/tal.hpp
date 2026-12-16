@@ -92,7 +92,7 @@ inline bool parse_tals(std::span<const char> bytes, bool first_channel, Annotati
     return false;
 }
 
-inline std::chrono::nanoseconds record_onset(const RecordingInfo& info, std::uint64_t record)
+inline std::chrono::nanoseconds record_onset(const RecordingHeader& info, std::uint64_t record)
 {
     const auto duration = info.record_duration.count();
     const auto offset = info.subsecond();
@@ -102,14 +102,14 @@ inline std::chrono::nanoseconds record_onset(const RecordingInfo& info, std::uin
     return info.record_duration * static_cast<std::int64_t>(record) + offset;
 }
 
-inline std::string timekeeping(const RecordingInfo& info, std::uint64_t record)
+inline std::string timekeeping(const RecordingHeader& info, std::uint64_t record)
 {
     auto s = format_seconds(record_onset(info, record), true);
     s.append("\x14\x14\0", 3);
     return s;
 }
 
-inline std::string annotation_tal(const RecordingInfo& info, const Annotation& a)
+inline std::string annotation_tal(const RecordingHeader& info, const Annotation& a)
 {
     const auto offset = info.subsecond();
     if (a.onset.count() > (std::numeric_limits<std::int64_t>::max)() - offset.count())

@@ -40,7 +40,14 @@ public:
     /// Validate the layout and create or overwrite the file. Reserve Plus annotation capacity here.
     static Writer create(const std::filesystem::path& path, RecordingInfo info, WriterOptions options = {})
     {
-        return Writer(path, std::move(info), options);
+        return Writer(path, detail::make_header(std::move(info)), options);
+    }
+
+    /// Reuse a reader's metadata. Resolve the counts again from its rates and fixed duration.
+    template<std::same_as<RecordingHeader> Header>
+    static Writer create(const std::filesystem::path& path, Header header, WriterOptions options = {})
+    {
+        return Writer(path, std::move(header), options);
     }
 
     Writer(const Writer&) = delete;
@@ -60,8 +67,8 @@ public:
         }
     }
 
-    /// Metadata with the signal ranges resolved for the selected file format.
-    const RecordingInfo& info() const noexcept { return info_; }
+    /// Final record duration, per-channel sample counts and calibration ranges.
+    const RecordingHeader& info() const noexcept { return info_; }
 
     /// Count of complete records written so far.
     std::uint64_t records_written() const noexcept { return records_; }
@@ -227,7 +234,7 @@ public:
 private:
     static constexpr std::size_t chunk_bytes = 64 * 1024;
 
-    RecordingInfo info_;
+    RecordingHeader info_;
     WriterOptions options_;
     std::ofstream output_;
     std::vector<Annotation> annotations_;
@@ -451,7 +458,7 @@ private:
         records_ += count;
     }
 
-    Writer(const std::filesystem::path& path, RecordingInfo info, WriterOptions options)
+    Writer(const std::filesystem::path& path, RecordingHeader info, WriterOptions options)
         : info_(std::move(info))
         , options_(options)
         , layout_(detail::prepare_layout(info_, options_))

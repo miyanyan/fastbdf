@@ -22,7 +22,7 @@ using Codes = std::vector<int>;
 
 // A record contains consecutive channel blocks. Read each file through both
 // libraries and compare to explicit codes, including the returned sample count.
-void check_codes(const std::filesystem::path& path, const RecordingInfo& info, const std::vector<Codes>& records)
+void check_codes(const std::filesystem::path& path, const RecordingHeader& info, const std::vector<Codes>& records)
 {
     SCOPED_TRACE(path.string());
     Reader reader(path);
@@ -70,7 +70,7 @@ void compare_writers(const std::filesystem::path& dir, const char* name, const R
     ASSERT_GE(h, 0) << "create reference";
     fastbdf_test::EdflibFile edflib_file(h);
     for (size_t c = 0; c < info.signals.size(); ++c) {
-        const auto& s = info.signals[c];
+        const auto& s = writer.info().signals[c];
         const auto range =
             s.digital_range.value_or(bdf ? DigitalRange{-8388608, 8388607} : DigitalRange{-32768, 32767});
         int id = static_cast<int>(c);
@@ -85,15 +85,15 @@ void compare_writers(const std::filesystem::path& dir, const char* name, const R
     writer.close();
     ASSERT_EQ(edflib_file.close(), 0) << "finish reference";
 
-    check_codes(ref, info, reference_expected.empty() ? expected : reference_expected);
-    check_codes(fast, info, expected);
+    check_codes(ref, writer.info(), reference_expected.empty() ? expected : reference_expected);
+    check_codes(fast, writer.info(), expected);
 }
 
 void short_edf(const std::filesystem::path& dir)
 {
     RecordingInfo info;
-    info.add_signal({.label = "full", .samples_per_record = 5});
-    info.add_signal({.label = "limited", .digital_range = DigitalRange{-10, 10}, .samples_per_record = 4});
+    info.add_signal({.label = "full", .sample_rate_hz = 5});
+    info.add_signal({.label = "limited", .digital_range = DigitalRange{-10, 10}, .sample_rate_hz = 4});
 
     std::vector<short> first{-32768, -32767, 0, 32766, 32767, -11, -10, 10, 11};
     std::vector<short> second{32767, 1, -1, 0, -32768, 9, -9, 32767, -32768};
@@ -115,8 +115,8 @@ void digital_bdf(const std::filesystem::path& dir)
 {
     RecordingInfo info;
     info.format = Format::bdf_plus;
-    info.add_signal({.label = "A", .samples_per_record = 7});
-    info.add_signal({.label = "B", .samples_per_record = 4});
+    info.add_signal({.label = "A", .sample_rate_hz = 7});
+    info.add_signal({.label = "B", .sample_rate_hz = 4});
     constexpr int lo = -8388608;
     constexpr int hi = 8388607;
     Codes block{lo - 1, lo, lo + 1, -1, 0, 1, hi - 1, hi, hi + 1, 0x123456, -0x123456};
@@ -142,11 +142,11 @@ void negative_gain(const std::filesystem::path& dir, Format fmt)
     RecordingInfo info;
     info.format = fmt;
     info.add_signal(
-        {.label = "exact", .physical_range = {4, -4}, .digital_range = DigitalRange{-2, 2}, .samples_per_record = 11});
+        {.label = "exact", .physical_range = {4, -4}, .digital_range = DigitalRange{-2, 2}, .sample_rate_hz = 11});
     info.add_signal({.label = "asymmetric",
                      .physical_range = {19, -7},
                      .digital_range = DigitalRange{-100, 200},
-                     .samples_per_record = 5});
+                     .sample_rate_hz = 5});
     std::vector<double> samples{5,
                                 4,
                                 std::nextafter(2., 4.),

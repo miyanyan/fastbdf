@@ -6,9 +6,11 @@
 #include <cmath>
 #include <format>
 #include <span>
+#include <utility>
 
 #include <fastbdf/detail/edflib_limits.hpp>
 #include <fastbdf/detail/header_layout.hpp>
+#include <fastbdf/detail/record_duration.hpp>
 #include <fastbdf/detail/time.hpp>
 
 namespace fastbdf::detail
@@ -87,7 +89,29 @@ inline std::string birthdate(std::string_view value)
     return extended_date(d);
 }
 
-inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
+inline RecordingHeader make_header(RecordingInfo info)
+{
+    RecordingHeader header{.format = info.format,
+                           .start = info.start,
+                           .record_duration = info.record_duration,
+                           .patient = std::move(info.patient),
+                           .recording = std::move(info.recording),
+                           .patient_code = std::move(info.patient_code),
+                           .patient_name = std::move(info.patient_name),
+                           .sex = std::move(info.sex),
+                           .birthdate = std::move(info.birthdate),
+                           .patient_additional = std::move(info.patient_additional),
+                           .admin_code = std::move(info.admin_code),
+                           .technician = std::move(info.technician),
+                           .equipment = std::move(info.equipment),
+                           .recording_additional = std::move(info.recording_additional)};
+    header.signals.reserve(info.signals.size());
+    for (auto& signal : info.signals)
+        header.signals.push_back({std::move(signal)});
+    return header;
+}
+
+inline WriteLayout prepare_layout(RecordingHeader& info, WriterOptions& options)
 {
     WriteLayout layout;
     const auto& format = format_spec(info.format);
@@ -96,10 +120,6 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
     const auto max_record_bytes = layout.sample_bytes * edflib_limits::samples_per_record_limit;
 
     if ((info.signals.empty() && !layout.plus) || info.signals.size() > 4096) throw Error("invalid signal count");
-    if (info.record_duration.count() < 0 ||
-        (info.record_duration.count() == 0 && (!layout.plus || !info.signals.empty())) ||
-        format_seconds(info.record_duration, false).size() > fixed_header::record_duration.width)
-        throw Error("invalid data record duration");
     const auto year = std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(info.start)}.year();
     if (int(year) < 1985 || int(year) > 2084) throw Error("EDF start year must be 1985 through 2084");
     if (!layout.plus) info.start = std::chrono::floor<std::chrono::seconds>(info.start);
@@ -111,9 +131,29 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
         throw Error("invalid annotation channel allocation");
     if (!layout.plus) options.annotation_signals = 0;
 
+    for (const auto& s : info.signals) {
+        if (!(std::isfinite)(s.sample_rate_hz) || s.sample_rate_hz <= 0)
+            throw Error("sample_rate_hz for '" + s.label + "' must be finite and positive");
+    }
+    if (info.record_duration == auto_record_duration) {
+        // Reserve annotation space before choosing the waveform counts. Keep automatic EDF(+)
+        // records within 60 KiB. Explicit durations retain the EDFlib size limit.
+        const auto limit = is_bdf(info.format) ? max_record_bytes : std::size_t{61440};
+        const auto reserved = options.annotation_signals * options.annotation_bytes_per_signal;
+        if (reserved > limit) throw Error("annotation space exceeds the automatic record size limit");
+        info.record_duration = choose_record_duration(info.signals, (limit - reserved) / layout.sample_bytes);
+    }
+    if (info.record_duration.count() < 0 ||
+        (info.record_duration.count() == 0 && (!layout.plus || !info.signals.empty())) ||
+        format_seconds(info.record_duration, false).size() > fixed_header::record_duration.width)
+        throw Error("invalid data record duration");
+
     for (auto& s : info.signals) {
-        if (!s.samples_per_record || s.samples_per_record > max_decimal_count(signal_header::samples_per_record))
-            throw Error("invalid samples per record");
+        s.samples_per_record = samples_at(s.sample_rate_hz, info.record_duration);
+        if (!s.samples_per_record)
+            throw Error(
+                "sample_rate_hz for '" + s.label +
+                "' must give a positive whole number of samples per record; choose a compatible record_duration");
         const auto range = s.digital_range.value_or(format.digital_range);
         if (!format.allows_digital_range(range.min, range.max)) throw Error("invalid digital limits");
         s.digital_range = range;
@@ -158,7 +198,7 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
     return layout;
 }
 
-inline std::string encode_header(const RecordingInfo& info, const WriterOptions& options, const WriteLayout& layout)
+inline std::string encode_header(const RecordingHeader& info, const WriterOptions& options, const WriteLayout& layout)
 {
     const auto& format = format_spec(info.format);
     const auto ns = info.signals.size() + options.annotation_signals;
@@ -198,7 +238,7 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     put(fixed_header::signal_count, std::to_string(ns));
 
     std::size_t index = 0;
-    auto write_signal = [&](const SignalSpec& signal) {
+    auto write_signal = [&](const SignalHeader& signal) {
         auto put_field = [&](HeaderField spec, std::string value) {
             h.replace(fixed_header::size + spec.column_offset(ns, index), spec.width,
                       field(std::move(value), spec.width));
@@ -219,11 +259,11 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     for (const auto& signal : signals.first(layout.annotation_index))
         write_signal(signal);
     if (options.annotation_signals) {
-        const SignalSpec annotation{.label = std::string(format.annotation_label),
-                                    .physical_range = {-1, 1},
-                                    .digital_range = format.digital_range,
-                                    .samples_per_record = static_cast<std::uint32_t>(
-                                        options.annotation_bytes_per_signal / layout.sample_bytes)};
+        const SignalHeader annotation{
+            {.label = std::string(format.annotation_label),
+             .physical_range = {-1, 1},
+             .digital_range = format.digital_range},
+            static_cast<std::uint32_t>(options.annotation_bytes_per_signal / layout.sample_bytes)};
         for (std::size_t i = 0; i < options.annotation_signals; ++i)
             write_signal(annotation);
     }

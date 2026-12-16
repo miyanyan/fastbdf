@@ -306,7 +306,7 @@ struct Dataset
         for (unsigned c = 0; c < channels; ++c) {
             fastbdf::SignalSpec signal;
             signal.label = "ch" + std::to_string(c);
-            signal.samples_per_record = spr;
+            signal.sample_rate_hz = spr;
             signal.digital_range = fastbdf::DigitalRange{-8388608, 8388607};
             info.signals.push_back(signal);
         }
@@ -580,8 +580,9 @@ void ShortReadAcrossRecords(benchmark::State& state)
     fastbdf_dev::TempDirectory directory;
     const auto path = directory.path() / "boundary.edf";
     const auto samples = static_cast<std::uint32_t>(state.range(0));
-    fastbdf::RecordingInfo info{.format = state.range(1) ? fastbdf::Format::edf_plus : fastbdf::Format::edf};
-    info.add_signal({.label = "EEG", .samples_per_record = samples});
+    fastbdf::RecordingInfo info{.format = state.range(1) ? fastbdf::Format::edf_plus : fastbdf::Format::edf,
+                                .record_duration = std::chrono::seconds{1}};
+    info.add_signal({.label = "EEG", .sample_rate_hz = static_cast<double>(samples)});
     auto writer = fastbdf::Writer::create(path, info);
     writer.write_record(std::vector<std::int16_t>(samples, 1));
     writer.write_record(std::vector<std::int16_t>(samples, 2));

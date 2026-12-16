@@ -1,0 +1,114 @@
+#pragma once
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <numeric>
+#include <span>
+
+#include <fastbdf/detail/header_layout.hpp>
+#include <fastbdf/detail/time.hpp>
+
+namespace fastbdf::detail
+{
+
+// Zero means that the rate cannot be represented by a whole number of samples.
+// Tolerate only binary floating-point error, e.g. 0.07 Hz over 100 seconds.
+inline std::uint32_t samples_at(double hz, std::chrono::nanoseconds duration)
+{
+    const auto samples = hz * std::chrono::duration<double>(duration).count();
+    const auto count = std::round(samples);
+    if (count >= 1 && count <= max_decimal_count(signal_header::samples_per_record) &&
+        std::abs(samples - count) <= 4 * std::numeric_limits<double>::epsilon() * count)
+        return static_cast<std::uint32_t>(count);
+    return 0;
+}
+
+// For a tick of 1/scale seconds, a channel at p/q samples per tick needs
+// a multiple of q ticks. Use continued fractions until the count is integral
+// to floating-point precision. Bound every denominator by the header width.
+inline std::int64_t period_ticks(double hz, std::int64_t scale, std::int64_t limit)
+{
+    using namespace std::chrono;
+    const nanoseconds tick{nanoseconds_per_second / scale};
+    double a = static_cast<double>(scale);
+    double b = std::fmod(hz, a);
+    std::int64_t previous = 0, current = 1;
+    while (!samples_at(hz, tick * current)) {
+        if (b == 0) return 0;
+        const double quotient = std::floor(a / b);
+        if (quotient > (limit - previous) / current) return 0;
+        const auto next = static_cast<std::int64_t>(quotient) * current + previous;
+        previous = current;
+        current = next;
+        const double remainder = std::fmod(a, b);
+        a = b;
+        b = remainder;
+    }
+    return current;
+}
+
+inline std::chrono::nanoseconds choose_record_duration(std::span<const SignalHeader> signals, std::size_t budget)
+{
+    using namespace std::chrono;
+    const auto sample_count = [&](nanoseconds duration) -> std::size_t {
+        std::size_t total = 0;
+        for (const auto& signal : signals) {
+            const auto n = samples_at(signal.sample_rate_hz, duration);
+            if (!n || n > budget - total) return 0;
+            total += n;
+        }
+        return total;
+    };
+
+    constexpr seconds second{1};
+    if (signals.empty() || sample_count(second)) return second;
+
+    // Eight characters allow eight integer digits or seven digits plus a
+    // decimal point. Sub-second values also need the leading zero.
+    constexpr std::int64_t max_digits = max_decimal_count(fixed_header::record_duration);
+    nanoseconds subdivision{}, closest{};
+    for (std::int64_t scale = 1; scale <= 1'000'000; scale *= 10) {
+        const auto limit = scale == 1 ? max_digits : max_digits / 10;
+        std::int64_t step = 1;
+        for (const auto& signal : signals) {
+            const auto period = period_ticks(signal.sample_rate_hz, scale, limit);
+            // Both factors are bounded by 99,999,999, so the LCM fits in int64_t.
+            step = std::lcm(step, period);
+            if (!step || step > limit) break;
+        }
+        if (!step || step > limit) continue;
+        const nanoseconds tick{nanoseconds_per_second / scale};
+        const auto count = sample_count(tick * step);
+        if (!count) continue;
+        if (scale == 1) return tick * step;
+
+        const auto max_multiple = (std::min)(limit / step, static_cast<std::int64_t>(budget / count));
+        const auto multiple = std::clamp((scale + step / 2) / step, std::int64_t{1}, max_multiple);
+        const auto duration = tick * step * multiple;
+        if ((!closest.count() || abs(duration - second) < abs(closest - second)) && sample_count(duration))
+            closest = duration;
+
+        // Prefer the largest exact subdivision of a second, e.g. 250 ms for
+        // 64 EDF+ channels at 1000 Hz. Only divisors of scale / step qualify.
+        if (scale % step) continue;
+        const auto per_second = scale / step;
+        const auto consider = [&](std::int64_t factor) {
+            const auto candidate = tick * step * factor;
+            if (factor <= max_multiple && candidate > subdivision && sample_count(candidate)) subdivision = candidate;
+        };
+        for (std::int64_t i = 1; i * i <= per_second; ++i) {
+            if (per_second % i) continue;
+            consider(i);
+            consider(per_second / i);
+        }
+    }
+    if (subdivision.count()) return subdivision;
+    if (closest.count()) return closest;
+    throw Error("No exact record duration fits all sample rates and the record size limit");
+}
+
+} // namespace fastbdf::detail

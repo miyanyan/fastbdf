@@ -49,7 +49,9 @@ def check_runtime():
 def check_recording(path):
     start = 1_704_067_199_999_999_999
     info = fastbdf.RecordingInfo(
-        [fastbdf.Signal.bdf_status(4)], format=fastbdf.Format.bdf_plus, start=start
+        [fastbdf.Signal.bdf_status(sample_rate_hz=4)],
+        format=fastbdf.Format.bdf_plus,
+        start=start,
     )
     samples = np.array([0, 1, 65535, -(1 << 23)], dtype=np.int32)
     with fastbdf.Writer(path, info) as writer:

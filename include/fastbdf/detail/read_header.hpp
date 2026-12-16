@@ -17,7 +17,7 @@ namespace fastbdf::detail
 
 struct Channel
 {
-    SignalSpec spec;
+    SignalHeader spec;
     std::uint64_t offset{};
     bool annotation{};
 };
@@ -25,7 +25,7 @@ struct Channel
 struct ReadHeader
 {
     // The recording start comes from the file header.
-    RecordingInfo info{.start = {}};
+    RecordingHeader info{.start = {}};
     std::vector<Channel> channels;
     std::vector<std::size_t> data_channels;
     std::uint64_t records{};
@@ -98,7 +98,7 @@ inline std::chrono::year_month_day parse_extended_date(std::string_view text, co
     return date;
 }
 
-inline void parse_identification(RecordingInfo& info)
+inline void parse_identification(RecordingHeader& info)
 {
     if (info.format != Format::edf_plus && info.format != Format::bdf_plus) return;
 
@@ -229,14 +229,15 @@ inline ReadHeader read_header(const FileSource& file, RecordCountPolicy count_po
         header.record_bytes += product(static_cast<std::uint64_t>(samples), header.width);
         c.annotation = plus && s.label == format.annotation_label;
         if (!c.annotation) {
+            if (header.info.record_duration.count() == 0) throw Error("Zero duration requires annotation-only EDF+");
+            s.sample_rate_hz =
+                static_cast<double>(samples) * nanoseconds_per_second / header.info.record_duration.count();
             header.data_channels.push_back(header.channels.size());
             header.info.signals.push_back(s);
         }
         header.channels.push_back(std::move(c));
     }
 
-    if (header.info.record_duration.count() == 0 && (!plus || !header.data_channels.empty()))
-        throw Error("Zero duration requires annotation-only EDF+");
     if (header.record_bytes > header.width * edflib_limits::samples_per_record_limit)
         throw Error("Data record exceeds the EDFlib size limit");
 

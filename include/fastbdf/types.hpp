@@ -5,7 +5,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -153,8 +152,7 @@ inline constexpr std::uint32_t trigger_mask = 0x00ffffu;      ///< Bits 0-15: tr
 inline constexpr std::uint32_t system_mask = 0xff0000u;       ///< Bits 16-23: device status.
 } // namespace bdf_status
 
-/// Waveform metadata and calibration. The sampling rate is samples_per_record divided by the record duration in
-/// seconds.
+/// Waveform configuration. The writer resolves the rate against the final record duration.
 struct SignalSpec
 {
     std::string label;
@@ -164,19 +162,28 @@ struct SignalSpec
     PhysicalRange physical_range{-1, 1};
     /// An omitted range is resolved against the final format by Writer::create().
     std::optional<DigitalRange> digital_range;
-    std::uint32_t samples_per_record = 1;
+    double sample_rate_hz{};
 
     /// Append this signal after the other waveforms. Write signed 24-bit codes
     /// as int32_t samples and use reader.select_unique(bdf_status::label) to read them.
-    static SignalSpec bdf_status(std::uint32_t samples_per_record)
+    static SignalSpec bdf_status(double sample_rate_hz)
     {
         constexpr auto range = detail::bdf_spec.digital_range;
         return {.label = fastbdf::bdf_status::label,
                 .physical_range = {range.min, range.max},
                 .digital_range = range,
-                .samples_per_record = samples_per_record};
+                .sample_rate_hz = sample_rate_hz};
     }
 };
+
+/// Resolved waveform metadata in Writer::info() and Reader::header().
+struct SignalHeader : SignalSpec
+{
+    std::uint32_t samples_per_record{};
+};
+
+/// Choose a duration at creation. Zero remains available for annotation-only files.
+inline constexpr auto auto_record_duration = std::chrono::nanoseconds{-1};
 
 /// Error categories reported by Error::code().
 enum class Errc
@@ -213,15 +220,15 @@ inline std::string_view trim_spaces(std::string_view s)
         s.remove_suffix(1);
     return s;
 }
-} // namespace detail
 
-/// File metadata supplied to Writer::create() or returned by Reader::header().
-struct RecordingInfo
+template<class Signal>
+struct Recording
 {
     Format format = Format::edf_plus;
     /// Plus formats store the fraction in the first record's timekeeping annotation.
     std::chrono::sys_time<std::chrono::nanoseconds> start = std::chrono::system_clock::now();
-    std::chrono::nanoseconds record_duration = std::chrono::seconds{1};
+    /// Prefer one second when automatic. An explicit duration is always binding.
+    std::chrono::nanoseconds record_duration = auto_record_duration;
     std::string patient;
     std::string recording;
 
@@ -236,7 +243,7 @@ struct RecordingInfo
     std::string equipment;
     std::string recording_additional;
 
-    std::vector<SignalSpec> signals;
+    std::vector<Signal> signals;
 
     /// Fractional part of the recording start in the range [0, 1 second).
     std::chrono::nanoseconds subsecond() const noexcept
@@ -246,33 +253,22 @@ struct RecordingInfo
         return remainder < nanoseconds::zero() ? remainder + seconds{1} : remainder;
     }
 
-    /// Append a waveform channel with a positive number of samples per record.
+    /// Add a waveform in file order. The duration can still change before creation.
     void add_signal(SignalSpec signal)
+        requires std::same_as<Signal, SignalSpec>
     {
-        if (!signal.samples_per_record) throw Error("A signal needs at least one sample per record");
+        if (!(std::isfinite)(signal.sample_rate_hz) || signal.sample_rate_hz <= 0)
+            throw Error("sample_rate_hz must be finite and positive");
         signals.push_back(std::move(signal));
     }
-
-    /// Append a channel, computing samples_per_record from the current record_duration.
-    /// Set the duration first. The rate must give a whole number of samples per record.
-    void add_signal_hz(SignalSpec signal, double sample_rate_hz)
-    {
-        if (!(std::isfinite)(sample_rate_hz) || sample_rate_hz <= 0)
-            throw Error("sample_rate_hz must be finite and positive");
-
-        const double samples = sample_rate_hz * std::chrono::duration<double>(record_duration).count();
-        const double count = std::round(samples);
-        // Allow binary floating-point error for decimal rates, e.g. 0.07 Hz over 100 seconds.
-        const double tolerance = 4 * std::numeric_limits<double>::epsilon() * count;
-        if (!(count >= 1 && count <= (std::numeric_limits<std::uint32_t>::max)() &&
-              std::abs(samples - count) <= tolerance))
-            throw Error("sample_rate_hz for '" + signal.label +
-                        "' must give a positive whole number of samples per record");
-
-        signal.samples_per_record = static_cast<std::uint32_t>(count);
-        add_signal(std::move(signal));
-    }
 };
+} // namespace detail
+
+/// Configuration supplied to Writer::create().
+using RecordingInfo = detail::Recording<SignalSpec>;
+
+/// File metadata after resolving the duration and per-channel sample counts.
+using RecordingHeader = detail::Recording<SignalHeader>;
 
 /// A Plus event with an onset relative to the first record, optional duration and text.
 struct Annotation

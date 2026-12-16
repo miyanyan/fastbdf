@@ -472,12 +472,12 @@ def check_file(path, **reader_options):
 
 
 def check_writer(path):
-    default = fastbdf.Signal("default", 2)
+    default = fastbdf.Signal("default", sample_rate_hz=2)
     assert default.digital_min is None and default.digital_max is None
     signals = [
         fastbdf.Signal(
             name,
-            2,
+            sample_rate_hz=2,
             physical_range=(-100, 100),
             digital_range=(-100, 100),
             transducer="AgAgCl",
@@ -587,7 +587,7 @@ def check_writer(path):
 
 def check_gap(path):
     info = fastbdf.RecordingInfo(
-        [fastbdf.Signal("EEG", 2)],
+        [fastbdf.Signal("EEG", sample_rate_hz=2)],
         format=fastbdf.Format.edf_plus,
         start=datetime(2024, 1, 1),
     )
@@ -615,8 +615,10 @@ def check_write_signals(path, file_format):
     # Each half-second record has three fast samples and two slow samples.
     info = fastbdf.RecordingInfo(
         [
-            fastbdf.Signal("fast", 3),
-            fastbdf.Signal("slow", 2, physical_range=(0, 1), digital_range=(0, 100)),
+            fastbdf.Signal("fast", sample_rate_hz=6),
+            fastbdf.Signal(
+                "slow", sample_rate_hz=4, physical_range=(0, 1), digital_range=(0, 100)
+            ),
         ],
         format=file_format,
         record_duration_ns=500_000_000,
@@ -679,7 +681,11 @@ def check_write_signals(path, file_format):
 
 def check_homogeneous_signals(path, file_format):
     info = fastbdf.RecordingInfo(
-        [fastbdf.Signal("fast", 3), fastbdf.Signal("slow", 1)], format=file_format
+        [
+            fastbdf.Signal("fast", sample_rate_hz=3),
+            fastbdf.Signal("slow", sample_rate_hz=1),
+        ],
+        format=file_format,
     )
     reference = path.with_suffix(".reference")
     with (
@@ -702,7 +708,11 @@ def check_homogeneous_signals(path, file_format):
 
 def check_signal_matrix(path, file_format):
     info = fastbdf.RecordingInfo(
-        [fastbdf.Signal("left", 3), fastbdf.Signal("right", 3)], format=file_format
+        [
+            fastbdf.Signal("left", sample_rate_hz=3),
+            fastbdf.Signal("right", sample_rate_hz=3),
+        ],
+        format=file_format,
     )
     reference = path.with_suffix(".reference")
     with (
@@ -735,7 +745,10 @@ def check_non_finite_policy(path, file_format):
     # oversized range also exercises the fallback calibration path.
     for physical_range in [(-100, 100), (1e308, -1e308)]:
         signal = fastbdf.Signal(
-            "x", 5, physical_range=physical_range, digital_range=(-100, 100)
+            "x",
+            sample_rate_hz=5,
+            physical_range=physical_range,
+            digital_range=(-100, 100),
         )
         info = fastbdf.RecordingInfo([signal], format=file_format)
         data = np.array([np.nan, np.inf, 0, -np.inf, np.nan])
@@ -771,7 +784,9 @@ def check_non_finite_policy(path, file_format):
 def check_long_annotation(path, file_format):
     # The timekeeping TAL and event framing use five bytes each.
     info = fastbdf.RecordingInfo(
-        [fastbdf.Signal("EEG", 1)], format=file_format, start=1_704_067_200_000_000_000
+        [fastbdf.Signal("EEG", sample_rate_hz=1)],
+        format=file_format,
+        start=1_704_067_200_000_000_000,
     )
     record = np.zeros(1, dtype=np.int32)
     text = "开始" * 18 + "\n!"
@@ -818,19 +833,23 @@ def check_rates_and_events(path, file_format):
     rate = fastbdf.Signal(
         "EEG", sample_rate_hz=2.5, unit="uV", physical_range=(-80, 80)
     )
-    counted = fastbdf.Signal("Temp", samples_per_record=2)
-    assert isinstance(rate, fastbdf.Signal)
-    assert rate.sample_rate_hz == 2.5 and rate.samples_per_record is None
-    assert counted.samples_per_record == 2
+    temp = fastbdf.Signal("Temp", sample_rate_hz=1)
+    assert rate.sample_rate_hz == 2.5
+    assert not hasattr(rate, "samples_per_record")
+    info = fastbdf.RecordingInfo([rate, temp], format=file_format)
+    assert info.record_duration_ns == fastbdf.AUTO_RECORD_DURATION
     for duration, expected_samples in ((2, 5), (4, 10)):
-        info = fastbdf.RecordingInfo(
-            [rate, counted],
-            format=file_format,
-            record_duration_ns=duration * NS_PER_SECOND,
-        )
+        if duration == 4:
+            info.record_duration_ns = 4 * NS_PER_SECOND
         text = "刺激开始" * 6
         with fastbdf.Writer(path, info, annotation_bytes_per_signal=240) as writer:
-            writer.write_record(np.arange(expected_samples + 2, dtype=np.int32))
+            assert writer.record_duration_ns == duration * NS_PER_SECOND
+            assert [s.samples_per_record for s in writer.signals] == [
+                expected_samples,
+                duration,
+            ]
+            assert [s.sample_rate_hz for s in writer.signals] == [2.5, 1]
+            writer.write_record(np.arange(expected_samples + duration, dtype=np.int32))
             for invalid in (float("inf"), float("-inf"), float("nan"), 1e10, -1e10):
                 rejects(writer.add_event, invalid, "bad onset")
                 rejects(writer.add_event, 0, "bad duration", duration_s=invalid)
@@ -842,15 +861,16 @@ def check_rates_and_events(path, file_format):
             writer.add_annotation(500_000_000, b"legacy")
         with fastbdf.Reader(path, fastbdf.AnnotationMode.lazy) as reader:
             sig = reader.signals[0]
+            assert isinstance(sig, fastbdf.SignalHeader)
+            assert sig.sample_rate_hz == 2.5
+            assert reader.header.record_duration_ns == duration * NS_PER_SECOND
             assert (
                 sig.samples_per_record,
                 sig.unit,
                 sig.physical_min,
                 sig.physical_max,
             ) == (expected_samples, "uV", -80, 80)
-            assert (
-                reader.sample_rate(0) == 2.5 and reader.sample_rate(1) == 2 / duration
-            )
+            assert reader.sample_rate(0) == 2.5 and reader.sample_rate(1) == 1
             assert reader.annotations == [
                 (-125_000_000, 250_000_000, text.encode()),
                 (1, 0, b"instant"),
@@ -868,24 +888,31 @@ def check_rates_and_events(path, file_format):
     for hz in (0, -1, float("nan"), float("inf")):
         rejects(fastbdf.Signal, "bad", sample_rate_hz=hz)
     rejects(fastbdf.Signal, "missing")
-    rejects(fastbdf.Signal, "both", 2, sample_rate_hz=2)
-    for duration_ns in (0, -NS_PER_SECOND, NS_PER_SECOND):
-        with np.testing.assert_raises_regex(
-            ValueError, "EEG.*whole number.*record_duration_ns"
-        ):
-            fastbdf.RecordingInfo(
-                [rate], format=file_format, record_duration_ns=duration_ns
-            )
-    rejects(
-        fastbdf.RecordingInfo,
-        [fastbdf.Signal("huge", sample_rate_hz=1e80)],
-        format=file_format,
+    rejects(fastbdf.Signal, "old", 2)
+    rejects(fastbdf.Signal, "old", samples_per_record=2)
+    rejects(fastbdf.Signal.bdf_status, 2)
+    rejects(fastbdf.Signal.bdf_status, samples_per_record=2)
+    rejects(fastbdf.Signal.bdf_status, sample_rate_hz=0)
+    original = path.read_bytes()
+    for duration_ns in (0, -NS_PER_SECOND, NS_PER_SECOND, 1):
+        info.record_duration_ns = duration_ns
+        rejects(fastbdf.Writer, path, info)
+        assert path.read_bytes() == original
+    info.record_duration_ns = fastbdf.AUTO_RECORD_DURATION
+    with fastbdf.Writer(path, info) as writer:
+        assert writer.record_duration_ns == 2 * NS_PER_SECOND
+        writer.write_record(np.zeros(7, dtype=np.int32))
+    assert info.record_duration_ns == fastbdf.AUTO_RECORD_DURATION
+    huge = fastbdf.RecordingInfo(
+        [fastbdf.Signal("huge", sample_rate_hz=1e80)], format=file_format
     )
+    rejects(fastbdf.Writer, path, huge)
     decimal = fastbdf.Signal("slow", sample_rate_hz=0.07)
     info = fastbdf.RecordingInfo(
-        [decimal], format=file_format, record_duration_ns=100 * NS_PER_SECOND
+        [decimal], format=file_format, record_duration_ns=fastbdf.AUTO_RECORD_DURATION
     )
     with fastbdf.Writer(path, info) as writer:
+        assert writer.record_duration_ns == 100 * NS_PER_SECOND
         writer.write_record(np.zeros(7, dtype=np.int32))
         writer.add_annotation(0, b"\xff")
     with fastbdf.Reader(path) as reader:
@@ -896,12 +923,8 @@ def check_rates_and_events(path, file_format):
 
 
 def check_bdf_status(path, fmt):
-    eeg = fastbdf.Signal("Cz", samples_per_record=500, unit="uV")
-    status = (
-        fastbdf.Signal.bdf_status(500)
-        if fmt == fastbdf.Format.bdf
-        else fastbdf.Signal.bdf_status(sample_rate_hz=1000)
-    )
+    eeg = fastbdf.Signal("Cz", sample_rate_hz=1000, unit="uV")
+    status = fastbdf.Signal.bdf_status(sample_rate_hz=1000)
     start_ns = (
         1_704_067_199_999_999_999  # One nanosecond before midnight on 2024-01-01.
     )

@@ -24,7 +24,7 @@
 using namespace std::chrono_literals;
 using namespace fastbdf;
 namespace fs = std::filesystem;
-std::int64_t nanoseconds_in_one_second();
+std::chrono::nanoseconds default_record_duration();
 
 namespace
 {
@@ -141,7 +141,7 @@ TEST_P(ClassicFormats, FillsMatrixWindowsInRequestedChannelOrder)
         info.add_signal({.label = label,
                          .physical_range = {-2000, 2000},
                          .digital_range = DigitalRange{-2000, 2000},
-                         .samples_per_record = samples});
+                         .sample_rate_hz = samples});
     auto writer = Writer::create(matrix_file, info);
     for (int record = 0; record < 2; ++record) {
         std::array<std::int32_t, 2 * samples> codes;
@@ -272,11 +272,11 @@ TEST_F(NativeTest, ShortReadAcrossRecordsSkipsOtherSignalsAndAnnotations)
     const auto path = temp.path() / "boundary.bdf";
     constexpr std::uint32_t samples = 32768;
     RecordingInfo info{.format = Format::bdf_plus};
-    info.add_signal({.label = "slow"});
+    info.add_signal({.label = "slow", .sample_rate_hz = 1});
     info.add_signal({.label = "fast",
                      .physical_range = {-100, 100},
                      .digital_range = DigitalRange{-100, 100},
-                     .samples_per_record = samples});
+                     .sample_rate_hz = samples});
 
     auto writer = Writer::create(path, info, {.annotation_position = AnnotationPosition::middle});
     for (const std::int16_t value : {10, 20}) {
@@ -312,7 +312,7 @@ TEST_F(NativeTest, LongRecording)
     RecordingInfo info;
     info.format = Format::edf;
     info.record_duration = 99999999s;
-    info.add_signal({.label = "x", .samples_per_record = 1});
+    info.add_signal({.label = "x", .sample_rate_hz = 1.0 / 99999999});
     const auto last_in_range = (std::chrono::nanoseconds::max)().count() / info.record_duration.count();
     auto writer = Writer::create(path, info);
     for (std::int64_t r = 0; r <= last_in_range + 1; ++r)
@@ -346,7 +346,7 @@ TEST_F(NativeTest, RecordingStartPrecision)
         SCOPED_TRACE(static_cast<int>(format));
         const bool plus = format == Format::edf_plus || format == Format::bdf_plus;
         RecordingInfo info{.format = format, .start = midnight - 1ns};
-        info.add_signal({.label = "x"});
+        info.add_signal({.label = "x", .sample_rate_hz = 1});
         auto writer = Writer::create(path, info);
         writer.write_record(std::array<std::int32_t, 1>{0});
         if (plus) writer.add_annotation({2ns, std::nullopt, "next day"});
@@ -389,7 +389,7 @@ TEST_F(NativeTest, SampleOffsetOverflow)
     info.format = Format::edf;
     info.record_duration = 90'000'000s;
     constexpr unsigned samples = 25'005;
-    info.add_signal({.label = "x", .samples_per_record = samples});
+    info.add_signal({.label = "x", .sample_rate_hz = samples / 90'000'000.0});
 
     auto writer = Writer::create(path, info);
     writer.write_record(std::vector<std::int16_t>(samples));
@@ -417,7 +417,7 @@ TEST_F(NativeTest, WriteSamples)
     const auto path = temp.path() / "recording.dat";
     RecordingInfo info;
     for (const char* label : {"A", "B"}) {
-        info.add_signal({.label = label, .digital_range = DigitalRange{-100, 100}, .samples_per_record = 2});
+        info.add_signal({.label = label, .digital_range = DigitalRange{-100, 100}, .sample_rate_hz = 2});
     }
 
     auto w = Writer::create(path, info);
@@ -438,17 +438,24 @@ TEST_F(NativeTest, WriteSamples)
         << "typed channel writes";
 }
 
-TEST_F(NativeTest, WritesMixedRatesInHertzAndSamplesPerRecord)
+TEST_F(NativeTest, SelectsCommonDurationForMixedRates)
 {
     const auto path = temp.path() / "rates.edf";
-    RecordingInfo info{.record_duration = 2s};
-    info.add_signal_hz({.label = "EEG", .unit = "uV", .physical_range = {-80, 80}}, 2.5);
-    info.add_signal({.label = "Temp", .samples_per_record = 2});
+    RecordingInfo info;
+    EXPECT_EQ(info.record_duration, auto_record_duration);
+    info.add_signal({.label = "EEG", .unit = "uV", .physical_range = {-80, 80}, .sample_rate_hz = 2.5});
+    info.add_signal({.label = "Temp", .sample_rate_hz = 1});
     auto writer = Writer::create(path, info);
+    EXPECT_EQ(writer.info().record_duration, 2s);
+    EXPECT_EQ(writer.info().signals[0].samples_per_record, 5);
+    EXPECT_EQ(writer.info().signals[1].samples_per_record, 2);
+    EXPECT_EQ(info.record_duration, auto_record_duration);
     writer.write_record(std::array<std::int16_t, 7>{1, 2, 3, 4, 5, 6, 7});
     writer.close();
 
     Reader reader(path);
+    EXPECT_EQ(reader.header().record_duration, 2s);
+    EXPECT_EQ(reader.signals()[0].sample_rate_hz, 2.5);
     EXPECT_EQ(reader.sample_rate(0), 2.5);
     EXPECT_EQ(reader.sample_rate(1), 1);
     EXPECT_EQ(reader.signals()[0].samples_per_record, 5);
@@ -457,28 +464,100 @@ TEST_F(NativeTest, WritesMixedRatesInHertzAndSamplesPerRecord)
     EXPECT_EQ(reader.sample_count(1), 2);
 }
 
-TEST(RecordingInfoTest, ResolvesDecimalRatesWithoutRoundingFractionalSamples)
+TEST_F(NativeTest, ResolvesRatesAtCreationAndHonorsExplicitDurations)
 {
-    RecordingInfo info{.record_duration = 100s};
-    info.add_signal_hz({.label = "slow"}, 0.07);
-    ASSERT_EQ(info.signals.size(), 1);
-    EXPECT_EQ(info.signals.front().samples_per_record, 7);
+    const auto path = temp.path() / "fixed.edf";
+    RecordingInfo info;
+    info.add_signal({.label = "slow", .sample_rate_hz = 0.07});
+    auto writer = Writer::create(path, info);
+    EXPECT_EQ(writer.info().record_duration, 100s);
+    EXPECT_EQ(writer.info().signals[0].samples_per_record, 7);
+    writer.write_record(std::array<std::int16_t, 7>{});
+    writer.close();
 
-    for (const double hz :
-         {0., -1., 0.071, 1e80, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
-        EXPECT_THROW(info.add_signal_hz({.label = "invalid"}, hz), Error);
+    info.record_duration = 1s;
+    EXPECT_THROW(Writer::create(path, info), Error);
+    EXPECT_EQ(Reader(path).header().record_duration, 100s);
+    info.record_duration = 200s;
+    auto fixed = Writer::create(path, info);
+    EXPECT_EQ(fixed.info().record_duration, 200s);
+    EXPECT_EQ(fixed.info().signals[0].samples_per_record, 14);
+    fixed.write_record(std::array<std::int16_t, 14>{});
+    fixed.close();
+}
+
+TEST_F(NativeTest, ChoosesAWholeSecondOrExactSubdivisionWithinTheRecordBudget)
+{
+    const auto path = temp.path() / "blocks.edf";
+    RecordingInfo info;
+    info.signals.assign(64, SignalSpec{.label = "EEG", .sample_rate_hz = 1000});
+    auto writer = Writer::create(path, info);
+    EXPECT_EQ(writer.info().record_duration, 250ms);
+    EXPECT_EQ(writer.info().signals[0].samples_per_record, 250);
+    writer.write_record(std::vector<std::int16_t>(64 * 250));
+    writer.close();
+    EXPECT_EQ(Reader(path).sample_rate(0), 1000);
+
+    // At 30,700 Hz the waveform alone fits in 60 KiB. The annotation channel also needs room.
+    info.signals.assign(1, SignalSpec{.label = "EEG", .sample_rate_hz = 30700});
+    auto small_reserve = Writer::create(temp.path() / "small.edf", info, {.annotation_bytes_per_signal = 32});
+    EXPECT_EQ(small_reserve.info().record_duration, 1s);
+    auto large_reserve = Writer::create(temp.path() / "large.edf", info);
+    EXPECT_EQ(large_reserve.info().record_duration, 500ms);
+}
+
+TEST_F(NativeTest, CombinesFractionalPeriodsAndSupportsExactSubsecondRecords)
+{
+    RecordingInfo info;
+    info.add_signal({.label = "A", .sample_rate_hz = 1.0 / 3});
+    info.add_signal({.label = "B", .sample_rate_hz = 2.5});
+    auto mixed = Writer::create(temp.path() / "fractional.edf", info);
+    EXPECT_EQ(mixed.info().record_duration, 6s);
+    EXPECT_EQ(mixed.info().signals[0].samples_per_record, 2);
+    EXPECT_EQ(mixed.info().signals[1].samples_per_record, 15);
+    mixed.write_record(std::array<std::int16_t, 17>{});
+    mixed.close();
+
+    // Neither a whole second nor an integer subdivision fits both rates.
+    info.signals[0].sample_rate_hz = 30000;
+    auto subsecond = Writer::create(temp.path() / "subsecond.edf", info);
+    EXPECT_EQ(subsecond.info().record_duration, 800ms);
+    EXPECT_EQ(subsecond.info().signals[0].samples_per_record, 24000);
+    EXPECT_EQ(subsecond.info().signals[1].samples_per_record, 2);
+    subsecond.write_record(std::vector<std::int16_t>(24002));
+    subsecond.close();
+
+    info.format = Format::bdf_plus;
+    info.signals = {SignalSpec::bdf_status(6000000)};
+    auto high_rate = Writer::create(temp.path() / "status.bdf", info);
+    EXPECT_EQ(high_rate.info().record_duration, 500ms);
+    EXPECT_EQ(high_rate.info().signals[0].samples_per_record, 3000000);
+}
+
+TEST_F(NativeTest, RejectsInvalidAndUnrepresentableRatesBeforeOpeningTheFile)
+{
+    const auto path = temp.path() / "invalid.edf";
+    RecordingInfo info;
+    for (const double hz : {0., -1., std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+        EXPECT_THROW(info.add_signal({.label = "invalid", .sample_rate_hz = hz}), Error);
+    EXPECT_TRUE(info.signals.empty());
+    for (const auto hz : {0., 1e-80, 1e80, 2.50001}) {
+        info.signals = {{.label = "invalid", .sample_rate_hz = hz}};
+        EXPECT_THROW(Writer::create(path, info), Error);
+    }
+    info.signals = {{.label = "valid", .sample_rate_hz = 1}};
     for (const auto duration : {0s, -1s}) {
         info.record_duration = duration;
-        EXPECT_THROW(info.add_signal_hz({.label = "invalid"}, 1), Error);
+        EXPECT_THROW(Writer::create(path, info), Error);
     }
-    EXPECT_EQ(info.signals.size(), 1);
+    EXPECT_FALSE(fs::exists(path));
 }
 
 TEST_F(NativeTest, ResolvesDigitalRangesFromFinalFormat)
 {
     RecordingInfo info;
-    info.add_signal({.label = "full"});
-    info.add_signal({.label = "limited", .digital_range = DigitalRange{-100, 100}});
+    info.add_signal({.label = "full", .sample_rate_hz = 1});
+    info.add_signal({.label = "limited", .digital_range = DigitalRange{-100, 100}, .sample_rate_hz = 1});
     const float endpoints[] = {1.0f, -1.0f};
 
     for (const auto format : {Format::edf, Format::bdf, Format::edf_plus, Format::bdf_plus}) {
@@ -505,7 +584,7 @@ TEST_F(NativeTest, ResolvesDigitalRangesFromFinalFormat)
 TEST_F(NativeTest, RejectsDigitalRangeOutsideFinalFormat)
 {
     RecordingInfo info{.format = Format::bdf};
-    info.add_signal({.label = "wide", .digital_range = DigitalRange{-8388608, 8388607}});
+    info.add_signal({.label = "wide", .digital_range = DigitalRange{-8388608, 8388607}, .sample_rate_hz = 1});
     info.format = Format::edf;
     EXPECT_THROW(Writer::create(temp.path() / "range.edf", info), Error);
 }
@@ -514,7 +593,7 @@ TEST_F(NativeTest, PreservesTruncationAtNonBinaryGainBoundary)
 {
     const auto path = temp.path() / "boundary.edf";
     RecordingInfo info{.format = Format::edf};
-    info.add_signal({.label = "EEG", .physical_range = {-250, 250}, .samples_per_record = 3});
+    info.add_signal({.label = "EEG", .physical_range = {-250, 250}, .sample_rate_hz = 3});
 
     auto writer = Writer::create(path, info);
     // At this input, division yields code 1 but multiplying by the reciprocal yields 0.
@@ -537,7 +616,7 @@ TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
         info.add_signal({.label = "tiny",
                          .physical_range = {-bound, bound},
                          .digital_range = DigitalRange{-32766, 32766},
-                         .samples_per_record = 2});
+                         .sample_rate_hz = 2});
 
         auto writer = Writer::create(path, info);
         writer.write_record(std::array{0.0, bound / 2});
@@ -557,7 +636,7 @@ TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
 
 TEST(NativeLinkage, HeaderOnlyCrossTranslationUnit)
 {
-    EXPECT_EQ(nanoseconds_in_one_second(), 1'000'000'000);
+    EXPECT_EQ(default_record_duration(), fastbdf::auto_record_duration);
 }
 
 TEST(SampleCodec, DecodesUnpaddedRowsAcrossBlockBoundaries)
@@ -709,14 +788,14 @@ TEST(SampleCodec, QuantizedBytesMatchScalarAtCodeBoundaries)
 TEST_F(NativeTest, RejectsNonAsciiSignalLabel)
 {
     RecordingInfo invalid_header;
-    invalid_header.add_signal({.label = "Andr\xe9", .samples_per_record = 1});
+    invalid_header.add_signal({.label = "Andr\xe9", .sample_rate_hz = 1});
     EXPECT_THROW(Writer::create(temp.path() / "non-ascii.edf", invalid_header), Error);
 }
 
 TEST_F(NativeTest, BdfEndpointsAndSanitizedAnnotationRoundTrip)
 {
     RecordingInfo info;
-    info.add_signal({.label = "Fp1", .physical_range = {-1e20, 1}, .samples_per_record = 2});
+    info.add_signal({.label = "Fp1", .physical_range = {-1e20, 1}, .sample_rate_hz = 2});
     info.format = Format::bdf_plus;
     auto path = temp.path() / "endpoints.bdf";
     const std::array<std::int32_t, 2> endpoints{-8388608, 8388607};
