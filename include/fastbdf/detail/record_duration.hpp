@@ -82,22 +82,34 @@ inline std::chrono::nanoseconds choose_record_duration(std::span<const SignalSpe
         }
         if (!step || step > limit) continue;
         const nanoseconds tick{nanoseconds_per_second / scale};
-        const auto count = sample_count(tick * step);
+        const auto period = tick * step;
+        const auto count = sample_count(period);
         if (!count) continue;
-        if (scale == 1) return tick * step;
+        if (scale == 1) return period;
 
         const auto max_multiple = (std::min)(limit / step, static_cast<std::int64_t>(budget / count));
-        const auto multiple = std::clamp((scale + step / 2) / step, std::int64_t{1}, max_multiple);
-        const auto duration = tick * step * multiple;
-        if ((!closest.count() || abs(duration - second) < abs(closest - second)) && sample_count(duration))
-            closest = duration;
+        // Rounding can invalidate a multiple of a valid period. Walk outwards from
+        // one second, keeping the already validated period as the last fallback.
+        auto lower = (std::min)(scale / step, max_multiple);
+        auto upper = lower + 1;
+        while (lower > 0 || upper <= max_multiple) {
+            const bool take_upper =
+                lower == 0 || (upper <= max_multiple && upper * step - scale <= scale - lower * step);
+            const auto multiple = take_upper ? upper++ : lower--;
+            const auto candidate = period * multiple;
+            if (closest.count() && abs(candidate - second) >= abs(closest - second)) break;
+            if (multiple == 1 || sample_count(candidate)) {
+                closest = candidate;
+                break;
+            }
+        }
 
         // Prefer the largest exact subdivision of a second, e.g. 250 ms for
         // 64 EDF+ channels at 1000 Hz. Only divisors of scale / step qualify.
         if (scale % step) continue;
         const auto per_second = scale / step;
         const auto consider = [&](std::int64_t factor) {
-            const auto candidate = tick * step * factor;
+            const auto candidate = period * factor;
             if (factor <= max_multiple && candidate > subdivision && sample_count(candidate)) subdivision = candidate;
         };
         for (std::int64_t i = 1; i * i <= per_second; ++i) {

@@ -571,6 +571,27 @@ TEST_F(NativeTest, CombinesFractionalPeriodsAndSupportsExactSubsecondRecords)
     EXPECT_EQ(high_rate.info().signals[0].samples_per_record, 3000000);
 }
 
+TEST_F(NativeTest, TriesNearbyMultiplesWhenRoundingRejectsTheNearestDuration)
+{
+    const auto path = temp.path() / "nearby.edf";
+    const auto check = [&](double hz, auto nearest, auto expected, std::uint32_t count) {
+        RecordingInfo info;
+        info.add_signal({.label = "EEG", .sample_rate_hz = hz});
+        auto writer = Writer::create(path, info);
+        ASSERT_EQ(writer.info().record_duration, expected);
+        ASSERT_EQ(writer.info().signals[0].samples_per_record, count);
+        writer.write_record(std::vector<std::int16_t>(count));
+        writer.close();
+
+        info.record_duration = nearest;
+        EXPECT_THROW(Writer::create(path, info), Error);
+        EXPECT_EQ(Reader(path).header().record_duration, expected);
+    };
+    // Multiples of 107 ms and 141 ms respectively. The nearest valid choice can be on either side.
+    check(65.420560747663615, 963ms, 856ms, 56);
+    check(7.092198581560291, 987ms, 1128ms, 8);
+}
+
 TEST_F(NativeTest, RejectsInvalidAndUnrepresentableRatesBeforeOpeningTheFile)
 {
     const auto path = temp.path() / "invalid.edf";
