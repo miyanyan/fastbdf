@@ -102,7 +102,9 @@ with fastbdf.Reader("events.edf") as reader:
 
 `RecordingInfo` 用实际记录时长换算样本数，各通道结果须为正整数。比如 2.5 Hz 可以配 2 秒记录，每条恰好 5 点。`add_event()` 接受相对录制起点的秒数，写入时取最近的纳秒；省略 `duration_s` 表示时长未知，`duration_s=0` 表示零时长。`reader.events` 严格按 UTF-8 解码，遇到无效字节会抛出 `UnicodeDecodeError`。需要原始字节或精确整数纳秒时，使用原有的 `reader.annotations` 和 `writer.add_annotation()`。
 
-EDF+ 和 BDF+ 默认在每条记录中为每个注释通道预留 120 字节，包含事件正文、时间信息和分隔符。写长注释时可以调大容量，例如 `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`。事件放不下时，`close()` 或正常退出 `with` 会报错。
+EDF+ 和 BDF+ 默认在每条记录中为每个注释通道预留 120 字节，包含事件正文、时间信息和分隔符。创建 Writer 时指定所需字节数即可。Writer 会把正数向上补齐到至少 32 字节和完整的样本边界。例如 `fastbdf.Writer(path, info, annotation_bytes_per_signal=121)` 会给 EDF+ 预留 122 字节，给 BDF+ 预留 123 字节。
+
+单条事件超过通道容量时，`add_event()` 或 `add_annotation()` 会报告至少需要的字节数，可以改短正文后重试。事件可以先于样本写入，`close()` 或正常退出 `with` 时会根据最终记录数检查所有事件能否放下。
 
 ## BDF 的 Status 触发通道
 

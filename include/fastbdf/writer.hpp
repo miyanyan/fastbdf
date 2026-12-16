@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -160,8 +161,8 @@ public:
         }
     }
 
-    /// Supply UTF-8 text. close() must fit each complete TAL into one annotation channel of one record,
-    /// including any timekeeping already in that channel, or it throws Error.
+    /// Supply UTF-8 text. Reject events too large for any single annotation channel immediately.
+    /// close() checks the combined capacity of the records written by then.
     /// For EDFlib 1.27 interoperability, callers must limit descriptions to 512 UTF-8 bytes for its reader
     /// and to 40 UTF-8 bytes if the text will be written again with its writer.
     void add_annotation(Annotation annotation)
@@ -174,7 +175,21 @@ public:
         if (auto end = text.find('\0'); end != text.npos) text.resize(end);
         for (char& c : text)
             if (!detail::valid_annotation_byte(c)) c = '.';
-        annotations_.push_back(std::move(annotation));
+
+        auto tal = detail::annotation_tal(info_, annotation);
+        std::size_t required = tal.size();
+        if (options_.annotation_signals == 1) {
+            // Whole-second steps preserve the fractional start. Otherwise a later
+            // timestamp can be shorter, down to "+0" and three delimiter bytes.
+            required += info_.record_duration % std::chrono::seconds{1} == std::chrono::nanoseconds::zero()
+                            ? detail::timekeeping(info_, 0).size()
+                            : 5;
+        }
+        if (required > options_.annotation_bytes_per_signal)
+            throw Error("annotation exceeds channel capacity: increase annotation_bytes_per_signal to at least " +
+                        std::to_string(required) + " bytes (currently " +
+                        std::to_string(options_.annotation_bytes_per_signal) + " bytes)");
+        annotation_tals_.push_back(std::move(tal));
     }
 
     /// Flush complete records to the output stream. Annotations and the record count remain pending.
@@ -230,7 +245,7 @@ private:
     RecordingInfo info_;
     WriterOptions options_;
     std::ofstream output_;
-    std::vector<Annotation> annotations_;
+    std::vector<std::string> annotation_tals_;
     std::vector<char> record_buffer_;
     std::size_t channel_offset_{};
     detail::WriteLayout layout_;
@@ -256,16 +271,10 @@ private:
         const auto block_bytes = options_.annotation_bytes_per_signal;
         const auto capacity_error = [&](std::string reason) {
             return Error(std::move(reason) + "; increase annotation_bytes_per_signal when creating the writer " +
-                         "(currently " + std::to_string(block_bytes) + " bytes, use a multiple of " +
-                         std::to_string(layout_.sample_bytes) + ")");
+                         "(currently " + std::to_string(block_bytes) + " bytes)");
         };
 
-        for (const auto& annotation : annotations_) {
-            auto tal = detail::annotation_tal(info_, annotation);
-            if (tal.size() > block_bytes)
-                throw capacity_error("annotation requires " + std::to_string(tal.size()) +
-                                     " bytes and exceeds channel capacity");
-
+        for (const auto& tal : annotation_tals_) {
             while (blocks.empty() || blocks.back().size() + tal.size() > block_bytes) {
                 const auto slot = blocks.size();
                 const auto record = slot / options_.annotation_signals;

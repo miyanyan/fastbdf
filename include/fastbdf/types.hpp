@@ -63,7 +63,8 @@ enum class NonFinitePolicy
 struct WriterOptions
 {
     std::size_t annotation_signals = 1;
-    std::size_t annotation_bytes_per_signal = 120; ///< Multiple of 2 for EDF+ or 3 for BDF+.
+    /// Requested bytes per channel. Positive sizes round up to at least 32 bytes and a whole sample.
+    std::size_t annotation_bytes_per_signal = 120;
     AnnotationPosition annotation_position = AnnotationPosition::end;
     NonFinitePolicy non_finite = NonFinitePolicy::reject;
 };

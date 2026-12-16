@@ -782,16 +782,24 @@ def check_long_annotation(path, file_format):
     with fastbdf.Reader(path) as reader:
         assert reader.events == [(0, None, text)]
 
-    # One extra byte exhausts the record. A larger event exceeds the channel on its own.
-    for extra in ("!", "中文注释"):
-        with (
-            np.testing.assert_raises_regex(
-                RuntimeError, "increase annotation_bytes_per_signal.*120 bytes"
-            ),
-            fastbdf.Writer(path, info) as writer,
-        ):
-            writer.write_record(record)
-            writer.add_event(0, text + extra)
+    # Even an extra record cannot help a single event that needs more than 120 bytes.
+    with fastbdf.Writer(path, info) as writer:
+        for extra in ("!", "中文注释"):
+            size = 120 + len(extra.encode())
+            with np.testing.assert_raises_regex(
+                RuntimeError,
+                f"increase annotation_bytes_per_signal.*{size} bytes.*120 bytes",
+            ):
+                writer.add_event(0, text + extra)
+        writer.write_record(record)
+        writer.add_event(0, "replacement")
+    with fastbdf.Reader(path) as reader:
+        assert reader.events == [(0, None, "replacement")]
+    with fastbdf.Writer(path, info, annotation_bytes_per_signal=121) as writer:
+        writer.write_record(record)
+        writer.add_event(0, text + "!")
+    with fastbdf.Reader(path) as reader:
+        assert reader.events == [(0, None, text + "!")]
     with fastbdf.Writer(path, info, annotation_bytes_per_signal=240) as writer:
         writer.write_record(record)
         writer.add_event(0, text + "中文注释")
