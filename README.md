@@ -75,7 +75,17 @@ with fastbdf.Reader("recording.bdf") as reader:
     )
 ```
 
-Create a one-second BDF+ recording with two sampling rates and a text event. Both examples create or overwrite `example.bdf` in the current directory.
+For a single channel or a NumPy matrix with one row per channel, write the whole recording in one call. This creates or overwrites `pair.edf` as EDF+.
+
+```python
+import fastbdf
+import numpy as np
+
+data = np.array([[0.5, 1.0, -0.5, 0.0], [1.0, 2.0, 3.0, 4.0]])
+fastbdf.write("pair.edf", data, sample_rate_hz=4, labels=["Fp1", "Fp2"], unit="uV", events=[(0.25, "start")])
+```
+
+For mixed rates or streaming data, use `Writer`. Both examples below create or overwrite `example.bdf` with two sampling rates and a text event.
 
 <details>
 <summary>Python · Write and read back a BDF+ file</summary>

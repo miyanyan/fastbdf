@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -16,10 +18,13 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/filesystem.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
+#include <fastbdf/detail/recording_plan.hpp>
 #include <fastbdf/writer.hpp>
 
 namespace nb = nanobind;
@@ -245,6 +250,104 @@ std::chrono::nanoseconds event_time(double seconds)
         throw nb::value_error("Event time must be finite and fit in signed 64-bit nanoseconds");
     return std::chrono::nanoseconds{static_cast<std::int64_t>(ns)};
 }
+
+Annotation make_event(double onset_s, std::string text, std::optional<double> duration_s = {})
+{
+    Annotation event{.onset = event_time(onset_s), .text = std::move(text)};
+    if (!std::ranges::all_of(event.text, detail::valid_annotation_byte))
+        throw nb::value_error("Event text contains a control character forbidden in EDF+ annotations");
+    if (duration_s) {
+        if (*duration_s < 0) throw nb::value_error("duration_s must be nonnegative");
+        event.duration = event_time(*duration_s);
+    }
+    return event;
+}
+
+Format format_from_path(const std::filesystem::path& path)
+{
+    auto extension = path.extension().string();
+    for (auto& c : extension)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (extension == ".edf") return Format::edf_plus;
+    if (extension == ".bdf") return Format::bdf_plus;
+    throw nb::value_error("Use an .edf or .bdf filename or specify format explicitly");
+}
+
+template<class T>
+PhysicalRange sample_range(std::span<const T> channel, Format format)
+{
+    detail::validate_finite_samples(channel);
+    const auto [low, high] = std::ranges::minmax(channel);
+    if constexpr (DigitalSample<T>) {
+        const auto range = detail::format_spec(format).digital_range;
+        if (low < range.min || high > range.max)
+            throw nb::value_error("Digital sample outside the selected file format's range");
+        return {static_cast<double>(range.min), static_cast<double>(range.max)};
+    }
+    else {
+        if (low == high) {
+            if (low == 0) return {0, 1};
+            return low > 0 ? PhysicalRange{0, detail::physical_bound(high, true)}
+                           : PhysicalRange{detail::physical_bound(low, false), 0};
+        }
+        return {detail::physical_bound(low, false), detail::physical_bound(high, true)};
+    }
+}
+
+using EventInput = std::variant<std::pair<double, std::string>, std::tuple<double, std::optional<double>, std::string>>;
+using RecordingArray = nb::ndarray<nb::numpy, nb::ro, nb::c_contig, nb::device::cpu>;
+
+void write_recording(const std::filesystem::path& path, const RecordingArray& data, double sample_rate_hz,
+                     std::optional<std::vector<std::string>> labels, const std::string& unit,
+                     std::vector<EventInput> events, std::optional<Format> format, nb::object start)
+{
+    if (data.ndim() != 1 && data.ndim() != 2)
+        throw nb::value_error("Expected a single channel or a (channels, samples) matrix");
+    const auto rows = data.ndim() == 1 ? 1 : data.shape(0);
+    const auto cols = data.shape(data.ndim() - 1);
+    if (!rows || !cols) throw nb::value_error("Expected at least one channel and one sample");
+    if (labels && labels->size() != rows) throw nb::value_error("Expected one label per channel");
+    const auto selected = format ? *format : format_from_path(path);
+    const bool plus = selected == Format::edf_plus || selected == Format::bdf_plus;
+    if (!plus && !events.empty()) throw nb::value_error("Events require EDF+ or BDF+");
+    if (rows + plus > 4096) throw nb::value_error("More than 4096 signals including annotation channels");
+
+    auto info = recording_info({}, selected, 0, start);
+    std::vector<Annotation> annotations;
+    annotations.reserve(events.size());
+    for (auto& input : events) {
+        if (auto pair = std::get_if<0>(&input))
+            annotations.push_back(make_event(pair->first, std::move(pair->second)));
+        else {
+            auto& [onset, duration, text] = std::get<1>(input);
+            annotations.push_back(make_event(onset, std::move(text), duration));
+        }
+    }
+    const auto grid = detail::record_grid(info, rows, cols, sample_rate_hz, annotations);
+    info.record_duration = grid.duration;
+    const WriterOptions options{.annotation_bytes_per_signal = grid.annotation_bytes};
+
+    with_sample_type(data.dtype(), [&]<class T>() {
+        const auto values = aligned_samples<T>(data);
+        std::vector<std::span<const T>> channels;
+        channels.reserve(rows);
+        info.signals.reserve(rows);
+        for (std::size_t i = 0; i < rows; ++i) {
+            const auto channel = values.subspan(i * cols, cols);
+            channels.push_back(channel);
+            info.add_signal({.label = labels ? std::move((*labels)[i]) : "Ch" + std::to_string(i + 1),
+                             .unit = unit,
+                             .physical_range = sample_range(channel, selected),
+                             .samples_per_record = grid.samples_per_record});
+        }
+        // Validate the entire input before Writer::create opens the destination for truncation.
+        auto writer = Writer::create(path, std::move(info), options);
+        for (auto& event : annotations)
+            writer.add_annotation(std::move(event));
+        writer.write_signals(channels);
+        writer.close();
+    });
+}
 } // namespace
 
 nb::object make_rate_signal(SignalSpec signal, double hz)
@@ -368,14 +471,7 @@ void bind_writer(nb::module_& m)
         .def(
             "add_event",
             [](PythonWriter& self, double onset_s, nb::str text, std::optional<double> duration_s) {
-                Annotation event{.onset = event_time(onset_s), .text = nb::cast<std::string>(text)};
-                if (!std::ranges::all_of(event.text, detail::valid_annotation_byte))
-                    throw nb::value_error("Event text contains a control character forbidden in EDF+ annotations");
-                if (duration_s) {
-                    if (*duration_s < 0) throw nb::value_error("duration_s must be nonnegative");
-                    event.duration = event_time(*duration_s);
-                }
-                self.get().add_annotation(std::move(event));
+                self.get().add_annotation(make_event(onset_s, nb::cast<std::string>(text), duration_s));
             },
             "onset_s"_a, "text"_a, nb::kw_only(), "duration_s"_a = nb::none(),
             "Add a UTF-8 Plus event in seconds relative to recording start, rounded to the nearest nanosecond.");
@@ -384,4 +480,15 @@ void bind_writer(nb::module_& m)
     bind_sample_writes<std::int32_t>(cls);
     bind_sample_writes<float>(cls);
     bind_sample_writes<double>(cls);
+
+    m.def("write", &write_recording, "path"_a, "data"_a, nb::kw_only(), "sample_rate_hz"_a, "labels"_a = nb::none(),
+          "unit"_a = "", "events"_a = nb::tuple(), "format"_a = nb::none(), "start"_a = nb::none(),
+          nb::sig("def write(path: _Path, data: numpy.typing.NDArray[numpy.int16 | numpy.int32 | numpy.float32 | "
+                  "numpy.float64], *, sample_rate_hz: float, labels: collections.abc.Sequence[str] | None = None, "
+                  "unit: str = '', events: collections.abc.Sequence[tuple[float, str] | tuple[float, float | None, "
+                  "str]] = (), "
+                  "format: fastbdf.Format | None = None, start: datetime.datetime | int | None = None) -> None"),
+          "Create or overwrite a recording from one channel or a (channels, samples) NumPy matrix. "
+          "Use digital integers or physical floats. The .edf and .bdf extensions select EDF+ and BDF+. "
+          "Events are (onset_s, text) or (onset_s, duration_s, text).");
 }

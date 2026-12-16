@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include <fastbdf/detail/recording_plan.hpp>
 #include <fastbdf/detail/sample_codec.hpp>
 #include <fastbdf/fastbdf.hpp>
 #include <fastbdf_dev/temp_directory.hpp>
@@ -522,6 +523,21 @@ TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
 TEST(NativeLinkage, HeaderOnlyCrossTranslationUnit)
 {
     EXPECT_EQ(nanoseconds_in_one_second(), 1'000'000'000);
+}
+
+TEST(RecordingPlan, ShortensRecordsToLeaveSpaceForEvents)
+{
+    // 96 * 54612 waveform samples leave only 128 slots in a one-second record.
+    const Annotation events[]{{250ms, {}, std::string(450, 'x')}};
+    for (auto format : {Format::edf_plus, Format::bdf_plus}) {
+        const RecordingInfo info{.format = format};
+        EXPECT_EQ(detail::record_grid(info, 96, 54612, 54612, {}).duration, 1s);
+        const auto grid = detail::record_grid(info, 96, 54612, 54612, events);
+        EXPECT_EQ(grid.duration, 500ms);
+        EXPECT_EQ(grid.samples_per_record, 27306);
+        EXPECT_GT(grid.annotation_bytes, events[0].text.size());
+        EXPECT_EQ(grid.annotation_bytes % detail::format_spec(format).sample_bytes, 0);
+    }
 }
 
 TEST(SampleCodec, DecodesUnpaddedRowsAcrossBlockBoundaries)

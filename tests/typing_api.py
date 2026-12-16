@@ -59,6 +59,17 @@ def check_reader(path: Path) -> None:
 
 
 def check_writer(path: Path) -> None:
+    assert_type(fastbdf.write(path, np.zeros(4, np.int16), sample_rate_hz=4), None)
+    fastbdf.write(
+        path,
+        np.zeros((2, 8), np.float32),
+        sample_rate_hz=4,
+        labels=["A", "B"],
+        unit="uV",
+        events=[(0, "start"), fastbdf.Event(1, 0.25, "stimulus")],
+        format=fastbdf.Format.edf_plus,
+        start=datetime(2024, 1, 1),
+    )
     eeg = fastbdf.Signal("EEG", sample_rate_hz=4)
     assert_type(eeg.sample_rate_hz, float)
     assert_type(eeg.samples_per_record, None)
@@ -98,5 +109,8 @@ def check_rejections(
     writer.add_event(0, b"start")  # type: ignore[arg-type]
     writer.add_annotation(0, 123)  # type: ignore[arg-type]
     unsupported: NDArray[np.uint32] = np.zeros(4, np.uint32)
+    fastbdf.write("bad.edf", unsupported, sample_rate_hz=4)  # type: ignore[arg-type]
+    fastbdf.write("bad.edf", codes)  # type: ignore[call-arg]
+    fastbdf.write("bad.edf", codes, sample_rate_hz=4, events=[(0, b"x")])  # type: ignore[list-item]
     writer.write_signals([unsupported])  # type: ignore[list-item]
     writer.write_signals(unsupported.reshape(2, 2))  # type: ignore[arg-type]
