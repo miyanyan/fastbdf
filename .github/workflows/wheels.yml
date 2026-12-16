@@ -14,8 +14,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  version:
+  changes:
     if: github.event_name != 'push' || github.event.deleted == false
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/changes.yml
+
+  version:
+    needs: changes
+    if: needs.changes.outputs.scope == 'full' || needs.changes.outputs.scope == 'headers'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,11 +58,14 @@ jobs:
           if-no-files-found: error
 
   wheels:
-    needs: version
+    needs: [changes, version]
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15]
+        os: >-
+          ${{ fromJSON(needs.changes.outputs.scope == 'headers'
+              && '["ubuntu-24.04"]'
+              || '["windows-2022", "ubuntu-24.04", "ubuntu-24.04-arm", "macos-15-intel", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,9 +101,40 @@ jobs:
           name: fastbdf-distributions
           path: dist/
 
+  checks:
+    name: Python distributions
+    needs: [changes, version, wheels, distributions]
+    if: always() && (github.event_name != 'push' || github.event.deleted == false)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify required distribution results
+        env:
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          CHANGES: ${{ needs.changes.result }}
+          VERSION: ${{ needs.version.result }}
+          WHEELS: ${{ needs.wheels.result }}
+          DISTRIBUTIONS: ${{ needs.distributions.result }}
+        run: |
+          test "$CHANGES" = success
+          case "$SCOPE" in
+            docs|benchmarks) expected=skipped ;;
+            headers|full) expected=success ;;
+            *) exit 1 ;;
+          esac
+          for result in "$VERSION" "$WHEELS" "$DISTRIBUTIONS"; do
+            test "$result" = "$expected"
+          done
+
+  release-tests:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.deleted == false
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/interop.yml
+
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: distributions
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.deleted == false
+    needs: [checks, distributions, release-tests]
     runs-on: ubuntu-24.04
     environment:
       name: pypi
