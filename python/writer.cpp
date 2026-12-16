@@ -17,9 +17,8 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
+#include <fastbdf/python/recording_info.hpp>
 #include <fastbdf/writer.hpp>
-
-#include "recording_info.hpp"
 
 namespace nb = nanobind;
 using namespace nb::literals;
