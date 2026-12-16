@@ -119,7 +119,7 @@ The keyword-only `mapped` option selects file access for the lifetime of the rea
 <details>
 <summary>C++ · Write and read back a BDF+ file</summary>
 
-Specify each channel's rate in Hz. The writer chooses a compatible record duration, preferring one second. Inspect `writer.info().record_duration` and `writer.info().signals[i].samples_per_record` for the resulting layout.
+Specify each channel's rate in Hz. The writer chooses the shortest compatible whole number of seconds. Set `info.record_duration` explicitly for shorter records. Inspect `writer.info().record_duration` and `writer.info().signals[i].samples_per_record` for the resulting layout.
 
 ```cpp
 #include <array>

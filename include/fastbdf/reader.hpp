@@ -460,7 +460,7 @@ private:
         const bool nearby_records =
             small_read && !file_.mapped() &&
             last_record - first_record <= min_record_bytes_for_split_read / header_.record_bytes;
-        if (first_record == last_record ||
+        if (first_record == last_record || header_.record_bytes > target_batch_bytes ||
             (!nearby_records && channel_bytes * sparse_read_divisor < header_.record_bytes) || short_boundary_read) {
             // At most the first fragment and the following record determine the largest read.
             const auto first_part = (std::min<std::size_t>)(count, spr - offset);
@@ -653,7 +653,8 @@ private:
     WindowRead choose_window_read(std::span<const std::size_t> signals, std::uint64_t selected_bytes,
                                   std::uint64_t record_count, const Rows& result) const
     {
-        if (signals.size() == 1) return WindowRead::per_channel;
+        // Keep a small window from requiring a buffer as large as an entire oversized record.
+        if (signals.size() == 1 || header_.record_bytes > target_batch_bytes) return WindowRead::per_channel;
         if (selected_bytes >= header_.record_bytes / sparse_read_divisor) return WindowRead::whole_records;
         if (record_count < 3 || selected_bytes > target_batch_bytes) return WindowRead::per_channel;
 

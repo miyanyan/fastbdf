@@ -102,11 +102,13 @@ writer.close();
 
 写入时只需用 `sample_rate_hz` 指定每个通道的采样率。原先以每记录样本数配置的通道，按「每记录样本数 ÷ 记录时长（秒）」换算。例如原来每 500 ms 写 128 点，现在填写 256 Hz。
 
-`RecordingInfo::record_duration` 是 `std::chrono::nanoseconds`，默认值为 `fastbdf::auto_record_duration`。创建 Writer 时才会计算各通道的每记录样本数，因此可以先添加通道、再设置时长。自动模式优先选 1 秒，其次选能容纳所有通道的最短整数秒。若整秒记录过大，优先选择能整分 1 秒的最长可用时长，再考虑其他能精确表示的时长。自动模式为注释预留空间，EDF 和 EDF+ 每条最多 61,440 字节，BDF 和 BDF+ 沿用 EDFlib 的 15 MiB 上限。
+`RecordingInfo::record_duration` 是 `std::chrono::nanoseconds`，默认值为 `fastbdf::auto_record_duration`。Writer 在创建时选择所有通道都能写入整数个样本的最短整数秒时长。
 
-自动模式会将与正整数相差小于 `1e-12 Hz` 的采样率按该整数处理。例如，`200.0000000000002 Hz` 会按 `200 Hz` 写入。`writer.info().signals[i].sample_rate_hz` 显示归整后的值，传入的 `RecordingInfo` 保持不变。显式指定时长时，Writer 直接校验原始采样率。
+自动模式将各采样率表示为分数，以分母的最小公倍数作为记录的秒数。允许的采样率误差小于 `1e-12 Hz`。例如，`2.5000000000002 Hz` 会按 `2.5 Hz` 写入。`writer.info().signals[i].sample_rate_hz` 显示实际使用的值，传入的 `RecordingInfo` 保持不变。
 
-例如 2.5 Hz 和 1 Hz 的通道会自动选择 2 秒，每条分别写入 5 点和 2 点。显式设置 `info.record_duration = 1s` 时，2.5 Hz 无法得到整数个样本，`Writer::create` 会在打开目标文件前抛出 `fastbdf::Error`。显式时长沿用 EDFlib 的记录大小上限。只有纯注释文件可指定 `0ns`。
+文件头最多容纳 9,999 个通道（含注释），每通道每条记录最多 99,999,999 个样本。Writer 按完整记录分配缓冲区，大记录可能需要更多内存。EDFlib 等读取器可能拒绝过大的记录或过多的通道。若需符合 [EDF+ 的 61,440 字节上限](https://www.edfplus.info/specs/guidelines.html)，请将注释空间计入记录大小。例如 64 个 1000 Hz 通道默认使用 1 秒，显式指定 250 ms 后每条波形数据占 32,000 字节。
+
+显式指定时长时，Writer 直接校验原始采样率。例如 2.5 Hz 和 1 Hz 的通道会自动选择 2 秒，每条分别写入 5 点和 2 点。显式设置 `info.record_duration = 1s` 时，2.5 Hz 无法得到整数个样本，`Writer::create` 会在打开目标文件前抛出 `fastbdf::Error`。只有纯注释文件可指定 `0ns`。
 
 `writer.info()` 和 `reader.header()` 都返回 `const fastbdf::RecordingInfo&`，通道类型统一为 `SignalSpec`。新建通道的 `samples_per_record` 默认为 0，仅用于查看结果。通过 `writer.info().record_duration` 和 `writer.info().signals[i].samples_per_record` 获取实际布局，原始配置保持不变。
 

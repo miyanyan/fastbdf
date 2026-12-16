@@ -85,11 +85,13 @@ Each access to `reader.header` or `writer.info` returns a new `RecordingInfo` co
 
 `record_count` and `Signal.samples_per_record` are read-only results. Editing the duration leaves the previous sample counts on the copy. A new writer recalculates them from the rates and final duration. Reusing metadata does not copy samples, events or record counts.
 
-Omit `record_duration_ns` or use `fastbdf.AUTO_RECORD_DURATION` for automatic selection. At creation the writer prefers one second, then the shortest compatible whole number of seconds. If that record would be too large, it prefers the longest exact subdivision of a second that fits, then other representable durations. Including annotation space, automatic records are limited to 61,440 bytes for EDF/EDF+ and 15 MiB for BDF/BDF+. Inspect `writer.record_duration_ns` and `writer.signals[i].samples_per_record` for the resolved layout.
+Omit `record_duration_ns` or use `fastbdf.AUTO_RECORD_DURATION` for the shortest whole number of seconds that gives each channel an integer sample count. Inspect `writer.record_duration_ns` and `writer.signals[i].samples_per_record` for the resolved layout.
 
-Automatic selection rounds a rate to the nearest positive integer if the difference is less than `1e-12 Hz`. For example, `200.0000000000002 Hz` becomes `200 Hz` in `writer.signals[i].sample_rate_hz`. The input `RecordingInfo` stays unchanged. With an explicit duration, the writer validates the original rate.
+The writer approximates each rate as a fraction with an error below `1e-12 Hz` and takes the least common multiple of the denominators. For example, `2.5000000000002 Hz` becomes `2.5 Hz` in `writer.signals[i].sample_rate_hz`. The input `RecordingInfo` stays unchanged.
 
-An explicit duration must work for every channel. It retains the EDFlib record size limit. Only annotation-only files can use zero. This example sets half-second records with 128 EEG samples and one temperature sample.
+The header allows up to 9,999 channels including annotations and 99,999,999 samples per channel per record. The writer can buffer a whole record, so larger records may require more memory. Readers such as EDFlib may reject large records or high channel counts. To meet the [EDF+ limit of 61,440 bytes](https://www.edfplus.info/specs/guidelines.html), check the size including annotations. For example, 64 channels at 1000 Hz default to one second. Setting 250 ms reduces the waveform data to 32,000 bytes per record.
+
+An explicit duration must give each original rate a whole sample count. Only annotation-only files can use zero. This example sets half-second records with 128 EEG samples and one temperature sample.
 
 ```python
 import fastbdf

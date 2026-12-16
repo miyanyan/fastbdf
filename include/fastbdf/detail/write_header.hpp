@@ -4,11 +4,12 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <format>
+#include <ios>
 #include <span>
 #include <utility>
 
-#include <fastbdf/detail/edflib_limits.hpp>
 #include <fastbdf/detail/header_layout.hpp>
 #include <fastbdf/detail/record_duration.hpp>
 #include <fastbdf/detail/time.hpp>
@@ -95,43 +96,40 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
     const auto& format = format_spec(info.format);
     layout.sample_bytes = format.sample_bytes;
     layout.plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
-    const auto max_record_bytes = layout.sample_bytes * edflib_limits::samples_per_record_limit;
-
-    if ((info.signals.empty() && !layout.plus) || info.signals.size() > 4096) throw Error("invalid signal count");
+    if (!layout.plus) options.annotation_signals = 0;
+    constexpr auto max_signals = max_decimal_count(fixed_header::signal_count);
+    if (info.signals.size() > max_signals || options.annotation_signals > max_signals - info.signals.size())
+        throw Error("signal count including annotations exceeds four digits");
+    const auto ns = info.signals.size() + options.annotation_signals;
+    if (!ns) throw Error("invalid signal count");
     const auto year = std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(info.start)}.year();
     if (int(year) < 1985 || int(year) > 2084) throw Error("EDF start year must be 1985 through 2084");
     if (!layout.plus) info.start = std::chrono::floor<std::chrono::seconds>(info.start);
 
-    if (layout.plus &&
-        (!options.annotation_signals || options.annotation_signals > 64 || options.annotation_bytes_per_signal < 32 ||
-         options.annotation_bytes_per_signal > max_record_bytes ||
-         options.annotation_bytes_per_signal % layout.sample_bytes))
+    if (layout.plus && (!options.annotation_signals || options.annotation_bytes_per_signal < 32 ||
+                        options.annotation_bytes_per_signal / layout.sample_bytes >
+                            max_decimal_count(signal_header::samples_per_record) ||
+                        options.annotation_bytes_per_signal % layout.sample_bytes))
         throw Error("invalid annotation channel allocation");
-    if (!layout.plus) options.annotation_signals = 0;
 
     for (const auto& s : info.signals) {
         if (!(std::isfinite)(s.sample_rate_hz) || s.sample_rate_hz <= 0)
             throw Error("sample_rate_hz for '" + s.label + "' must be finite and positive");
     }
-    if (info.record_duration == auto_record_duration) {
-        // Reserve annotation space before choosing the waveform counts. Keep automatic EDF(+)
-        // records within 60 KiB. Explicit durations retain the EDFlib size limit.
-        const auto limit = is_bdf(info.format) ? max_record_bytes : std::size_t{61440};
-        const auto reserved = options.annotation_signals * options.annotation_bytes_per_signal;
-        if (reserved > limit) throw Error("annotation space exceeds the automatic record size limit");
-        info.record_duration = choose_record_duration(info.signals, (limit - reserved) / layout.sample_bytes);
-    }
+    if (info.record_duration == auto_record_duration) info.record_duration = choose_record_duration(info.signals);
     if (info.record_duration.count() < 0 ||
         (info.record_duration.count() == 0 && (!layout.plus || !info.signals.empty())) ||
         format_seconds(info.record_duration, false).size() > fixed_header::record_duration.width)
         throw Error("invalid data record duration");
 
+    // The four-digit channel count and eight-digit sample counts bound the sum to less than 3 TB.
+    std::uint64_t data_bytes = 0;
     for (auto& s : info.signals) {
         s.samples_per_record = samples_at(s.sample_rate_hz, info.record_duration);
         if (!s.samples_per_record)
-            throw Error(
-                "sample_rate_hz for '" + s.label +
-                "' must give a positive whole number of samples per record; choose a compatible record_duration");
+            throw Error("sample_rate_hz for '" + s.label +
+                        "' must give a positive whole number of samples per record that fits eight digits; "
+                        "choose a compatible record_duration");
         const auto range = s.digital_range.value_or(format.digital_range);
         if (!format.allows_digital_range(range.min, range.max)) throw Error("invalid digital limits");
         s.digital_range = range;
@@ -153,25 +151,21 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
 
         const auto label = detail::trim_spaces(s.label);
         if (is_reserved_annotation_label(label)) throw Error("reserved annotation label");
-        if (s.samples_per_record > (max_record_bytes - layout.data_bytes) / layout.sample_bytes)
-            throw Error("data record exceeds the EDFlib size limit");
-        layout.data_bytes += std::size_t(s.samples_per_record) * layout.sample_bytes;
+        data_bytes += std::uint64_t{s.samples_per_record} * layout.sample_bytes;
     }
 
+    const auto record_bytes =
+        data_bytes + std::uint64_t{options.annotation_signals} * options.annotation_bytes_per_signal;
+    if (!std::in_range<std::size_t>(record_bytes) || !std::in_range<std::streamsize>(record_bytes))
+        throw Error("data record too large for this platform");
+    layout.data_bytes = static_cast<std::size_t>(data_bytes);
+    layout.record_bytes = static_cast<std::size_t>(record_bytes);
     layout.annotation_index = options.annotation_position == AnnotationPosition::start
                                   ? 0
                                   : (options.annotation_position == AnnotationPosition::middle ? info.signals.size() / 2
                                                                                                : info.signals.size());
     for (std::size_t i = 0; i < layout.annotation_index; ++i)
         layout.annotation_offset += std::size_t(info.signals[i].samples_per_record) * layout.sample_bytes;
-    if (options.annotation_signals &&
-        options.annotation_bytes_per_signal > (max_record_bytes - layout.data_bytes) / options.annotation_signals)
-        throw Error("data record exceeds the EDFlib size limit");
-    layout.record_bytes = layout.data_bytes + options.annotation_signals * options.annotation_bytes_per_signal;
-    if (layout.record_bytes > max_record_bytes) throw Error("data record exceeds the EDFlib size limit");
-
-    const auto ns = info.signals.size() + options.annotation_signals;
-    if (ns > 4096) throw Error("More than 4096 signals including annotation channels");
     layout.header_bytes = header_size(ns);
     return layout;
 }

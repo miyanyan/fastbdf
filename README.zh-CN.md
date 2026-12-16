@@ -119,7 +119,7 @@ with fastbdf.Reader("example.bdf") as reader:
 <details>
 <summary>C++ · 创建并读回 BDF+ 文件</summary>
 
-各通道只需指定采样率（Hz）。写入器自动选择兼容的记录时长，优先使用 1 秒。创建后可通过 `writer.info().record_duration` 和 `writer.info().signals[i].samples_per_record` 查看实际时长与每通道样本数。
+各通道只需指定采样率（Hz）。写入器自动选择兼容的最短整数秒时长。如需更短的记录，可显式设置 `info.record_duration`。创建后可通过 `writer.info().record_duration` 和 `writer.info().signals[i].samples_per_record` 查看实际时长与每通道样本数。
 
 ```cpp
 #include <array>

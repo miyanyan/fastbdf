@@ -225,7 +225,7 @@ struct RecordingInfo
     Format format = Format::edf_plus;
     /// Plus formats store the fraction in the first record's timekeeping annotation.
     std::chrono::sys_time<std::chrono::nanoseconds> start = std::chrono::system_clock::now();
-    /// Prefer one second when automatic. An explicit duration is always binding.
+    /// Automatic durations use the smallest compatible whole number of seconds.
     std::chrono::nanoseconds record_duration = auto_record_duration;
     std::string patient;
     std::string recording;
