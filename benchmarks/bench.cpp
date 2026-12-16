@@ -328,7 +328,7 @@ struct Dataset
             auto writer = fastbdf::Writer::create(path, info);
             for (unsigned r = 0; r < records; ++r)
                 writer.write_record(record);
-            writer.finish();
+            writer.close();
         }
         else {
             const auto handle = edfopen_file_writeonly(path.string().c_str(), EDFLIB_FILETYPE_BDFPLUS, channels);
@@ -585,7 +585,7 @@ void ShortReadAcrossRecords(benchmark::State& state)
     auto writer = fastbdf::Writer::create(path, info);
     writer.write_record(std::vector<std::int16_t>(samples, 1));
     writer.write_record(std::vector<std::int16_t>(samples, 2));
-    writer.finish();
+    writer.close();
 
     fastbdf::Reader reader(path);
     std::array<std::int32_t, 64> out{};

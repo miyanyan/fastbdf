@@ -82,7 +82,7 @@ void compare_writers(const std::filesystem::path& dir, const char* name, const R
     }
 
     ASSERT_NO_FATAL_FAILURE(write(writer, h));
-    writer.finish();
+    writer.close();
     ASSERT_EQ(edflib_file.close(), 0) << "finish reference";
 
     check_codes(ref, info, reference_expected.empty() ? expected : reference_expected);

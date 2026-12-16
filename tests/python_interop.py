@@ -190,7 +190,7 @@ def write_fastbdf(path, kind, headers, codes, events):
         for onset, duration, text in events:
             writer.add_event(onset, text, duration_s=duration)
         assert writer.records_written == 4
-    assert writer.finished
+    assert writer.closed
 
 
 def check_biosemi_excerpts():

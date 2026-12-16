@@ -13,7 +13,7 @@ int main()
     auto writer = fastbdf::Writer::create("consumer.bdf", info);
     const std::array<std::int32_t, 3> samples{-8388608, 0, 8388607};
     writer.write_record(samples);
-    writer.finish();
+    writer.close();
 
     fastbdf::Reader reader("consumer.bdf");
     std::array<std::int32_t, 3> result{};

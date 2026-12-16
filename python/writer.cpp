@@ -119,24 +119,26 @@ struct PythonWriter
         return *writer;
     }
 
-    void finish()
+    bool closed() const noexcept { return !writer || !writer->is_open(); }
+
+    void close()
     {
-        if (writer) writer->finish();
+        if (writer) writer->close();
     }
 
     void exit(nb::handle exception_type)
     {
-        if (exception_type.is_none()) {
-            try {
-                finish();
-            }
-            catch (...) {
-                writer.reset();
-                throw;
-            }
-        }
-        else {
+        if (!exception_type.is_none()) {
+            // Let the noexcept destructor finalize without masking the Python exception.
             writer.reset();
+            return;
+        }
+        try {
+            close();
+        }
+        catch (...) {
+            writer.reset();
+            throw;
         }
     }
 };
@@ -304,24 +306,23 @@ void bind_writer(nb::module_& m)
             "path"_a, "info"_a, nb::kw_only(), "annotation_signals"_a = WriterOptions{}.annotation_signals,
             "annotation_bytes_per_signal"_a = WriterOptions{}.annotation_bytes_per_signal,
             "annotation_position"_a = WriterOptions{}.annotation_position, "non_finite"_a = WriterOptions{}.non_finite,
-            "Create or overwrite a recording. Use with or call finish() explicitly. "
+            "Create or overwrite a recording. Use with or call close() explicitly. "
             "By default NaN and infinity raise an error. With NonFinitePolicy.clamp, NaN and negative infinity "
             "map to the lower physical endpoint and positive infinity to the upper.")
         .def(
             "__enter__",
             [](PythonWriter& self) -> PythonWriter& {
-                if (self.get().finished()) throw nb::value_error("Writer is closed");
+                if (self.closed()) throw nb::value_error("Writer is closed");
                 return self;
             },
             nb::rv_policy::reference)
         .def(
             "__exit__", [](PythonWriter& self, nb::handle type, nb::handle, nb::handle) { self.exit(type); },
             "exc_type"_a.none(), "exc_value"_a.none(), "traceback"_a.none())
-        .def("finish", &PythonWriter::finish, "Finalize annotations and record count, then close. Safe to repeat.")
-        .def("close", &PythonWriter::finish)
+        .def("close", &PythonWriter::close, "Finalize annotations and record count, then close. Safe to repeat.")
         .def("flush", [](PythonWriter& self) { self.get().flush(); })
         .def_prop_ro("records_written", [](PythonWriter& self) { return self.get().records_written(); })
-        .def_prop_ro("finished", [](PythonWriter& self) { return self.writer && self.writer->finished(); })
+        .def_prop_ro("closed", &PythonWriter::closed, "True when the output file is closed.")
         // A matrix is also a sequence of rows. Try the whole array first.
         .def("write_signals", &write_signal_matrix, "signals"_a.noconvert(),
              nb::sig("def write_signals(self, signals: numpy.typing.NDArray[numpy.int16 | numpy.int32 | "

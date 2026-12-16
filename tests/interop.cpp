@@ -70,7 +70,7 @@ static void create_fast(const std::filesystem::path& p, const RecordingInfo& h,
         }
         w.write_record(all);
     }
-    w.finish();
+    w.close();
 }
 
 static void create_upstream(const std::filesystem::path& p, const RecordingInfo& h, bool bdf,
@@ -232,7 +232,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
     {
         auto w = Writer::create(f, h);
         w.write_record(samples);
-        w.finish();
+        w.close();
     }
     int handle = edfopen_file_writeonly(u.string().c_str(), bdf ? EDFLIB_FILETYPE_BDFPLUS : EDFLIB_FILETYPE_EDFPLUS, 2);
     ASSERT_GE(handle, 0) << "physical upstream create";
@@ -273,7 +273,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
         auto w = Writer::create(packed, h);
         for (unsigned r = 0; r < 4; ++r)
             w.write_packed_record(bytes);
-        w.finish();
+        w.close();
     }
 
     auto hdr = std::make_unique<edflib_hdr_t>();
@@ -302,7 +302,7 @@ static void annotation_modes(const std::filesystem::path& dir, bool bdf, std::si
         std::vector<std::int32_t> record(10);
         for (unsigned i = 0; i < 4; ++i)
             w.write_record(record);
-        w.finish();
+        w.close();
     }
 
     Reader reader(path, mode);
@@ -427,7 +427,7 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
                             }
                             w.write_record(record);
                         }
-                        w.finish();
+                        w.close();
                     }
                     Reader copy(chained);
                     auto ref = std::make_unique<edflib_hdr_t>();
@@ -628,7 +628,7 @@ static void verify_writer_formats(const std::filesystem::path& dir, bool bdf)
     const auto long_text = std::string(EDFLIB_MAX_ANNOTATION_LEN, 'x') + "extra";
     w.add_annotation({100ns, 0ns, long_text});
     w.add_annotation({500ms, std::nullopt, "next"});
-    w.finish();
+    w.close();
     verify_external(events);
 
     Reader long_reader(events);
