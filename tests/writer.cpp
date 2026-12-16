@@ -355,6 +355,30 @@ TEST_F(WriterTest, RejectsInvalidPackedBatchBeforeWriting)
     EXPECT_THROW(writer.write_packed_records({}), Error);
 }
 
+TEST_P(WriterFormats, HomogeneousBatchesMatchVariantInputsAtDifferentRates)
+{
+    info.format = GetParam();
+    info.signals[1].samples_per_record = 1;
+    const std::vector<std::vector<std::int32_t>> channels{{1, 2, 3, 4, 5, 6}, {-10, -20}};
+    const std::array views{std::span{channels[0]}, std::span{channels[1]}};
+    auto writer = Writer::create(path, info);
+    const std::array incomplete{views[0], views[1].first(1)};
+    EXPECT_THROW(writer.write_signals(incomplete), Error);
+    EXPECT_EQ(writer.records_written(), 0u);
+    writer.write_signals(channels);
+    writer.write_signals(views);
+    EXPECT_EQ(writer.records_written(), 4u);
+    writer.finish();
+
+    const auto reference = temp.path() / "reference";
+    auto mixed = Writer::create(reference, info);
+    const std::array<Writer::SignalSamples, 2> batch{views[0], views[1]};
+    mixed.write_signals(batch);
+    mixed.write_signals(batch);
+    mixed.finish();
+    EXPECT_EQ(contents(path), contents(reference));
+}
+
 TEST_F(WriterTest, ValidatesSignalBatchBeforeWritingOversizedRecords)
 {
     info.format = Format::edf;
@@ -362,7 +386,7 @@ TEST_F(WriterTest, ValidatesSignalBatchBeforeWritingOversizedRecords)
     constexpr std::size_t samples = 40000;
     info.signals[0].samples_per_record = samples;
     std::vector<double> data(2 * samples, 0.25);
-    const std::array<Writer::SignalSamples, 1> channels{std::span{data}};
+    const std::array channels{std::span{data}};
     auto writer = Writer::create(path, info);
     data.back() = std::numeric_limits<double>::quiet_NaN();
     EXPECT_THROW(writer.write_signals(channels), Error);

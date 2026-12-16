@@ -604,15 +604,23 @@ def check_write_signals(path, file_format):
         assert writer.records_written == 3
 
         invalid_batches = (
+            [],
+            np.zeros(
+                (2, 6), dtype=np.float32
+            ),  # Different record counts at the two rates.
             [fast],
             [fast, slow, slow],
             [fast, slow[:-1]],  # Incomplete last record.
             [fast, slow[:-2]],  # Complete records, different counts.
             [fast, slow.reshape(2, 3)],
             [fast, slow.astype(np.int64)],
+            [fast.astype(np.uint32), slow.astype(np.uint32)],
+            [fast.astype(np.float16), slow.astype(np.float16)],
+            [fast.astype(np.float32), slow.astype(np.uint32)],
             [fast, slow.astype(">f8")],
             [fast, np.zeros(12)[::2]],
             [fast, np.ndarray((6,), dtype=np.float64, buffer=bytearray(49), offset=1)],
+            [fast, np.ndarray((6,), dtype=np.int16, buffer=bytearray(13), offset=1)],
             [fast, np.array([0, 1, 0, 1, 0, np.nan])],
             [fast[:0], slow],
         )
@@ -642,6 +650,59 @@ def check_write_signals(path, file_format):
             actual = np.empty(reader.sample_count(i), dtype=np.int32)
             assert reader.read_digital_into(i, 0, actual) == len(expected)
             np.testing.assert_array_equal(actual, expected)
+
+
+def check_homogeneous_signals(path, file_format):
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal("fast", 3), fastbdf.Signal("slow", 1)], format=file_format
+    )
+    reference = path.with_suffix(".reference")
+    with (
+        fastbdf.Writer(path, info) as writer,
+        fastbdf.Writer(reference, info) as single,
+    ):
+        for dtype in (np.int16, np.int32, np.float32, np.float64):
+            fast = np.array([-1, 0, 1, 0, -1, 1], dtype=dtype)
+            slow = np.array([1, -1], dtype=dtype)
+            fast.flags.writeable = False
+            rejects(writer.write_signals, [fast, slow[:1]])
+            assert writer.records_written == single.records_written
+            writer.write_signals(signals=[fast, slow])
+            for i in range(2):
+                single.write_samples(fast[3 * i : 3 * (i + 1)])
+                single.write_samples(slow[i : i + 1])
+        assert writer.records_written == 8
+    assert path.read_bytes() == reference.read_bytes()
+
+
+def check_signal_matrix(path, file_format):
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal("left", 3), fastbdf.Signal("right", 3)], format=file_format
+    )
+    reference = path.with_suffix(".reference")
+    with (
+        fastbdf.Writer(path, info) as writer,
+        fastbdf.Writer(reference, info) as by_row,
+    ):
+        writer.write_signals(np.empty((2, 0), dtype=np.float32))
+        for invalid in (
+            np.zeros((1, 6), dtype=np.float32),
+            np.zeros((2, 5), dtype=np.float32),
+            np.zeros((2, 6), dtype=np.uint32),
+            np.zeros((2, 12), dtype=np.float32)[:, ::2],
+            np.ndarray((2, 6), dtype=np.float32, buffer=bytearray(49), offset=1),
+            np.array([[0, 1, 0, 1, 0, 1], [0, 1, 0, 1, 0, np.nan]]),
+        ):
+            rejects(writer.write_signals, invalid)
+            assert writer.records_written == 0
+
+        for dtype in (np.int16, np.int32, np.float32, np.float64):
+            matrix = np.array([[-1, 0, 1, 0, -1, 1], [1, 0, -1, 1, 0, 0]], dtype=dtype)
+            matrix.flags.writeable = False
+            writer.write_signals(signals=matrix)
+            by_row.write_signals(list(matrix))
+        assert writer.records_written == 8
+    assert path.read_bytes() == reference.read_bytes()
 
 
 def check_non_finite_policy(path, file_format):
@@ -915,6 +976,8 @@ def main():
             fastbdf.Format.bdf_plus,
         ):
             check_write_signals(Path(directory) / "signals", fmt)
+            check_homogeneous_signals(Path(directory) / "homogeneous", fmt)
+            check_signal_matrix(Path(directory) / "matrix", fmt)
             check_non_finite_policy(Path(directory) / "finite-samples", fmt)
         for suffix, file_format in (
             ("edf", fastbdf.Format.edf_plus),

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -87,11 +88,17 @@ RecordingInfo recording_info(std::vector<SignalInput> signals, Format format, st
 template<class T, class... Shape>
 using Input = nb::ndarray<nb::numpy, const T, nb::c_contig, nb::device::cpu, Shape...>;
 
-template<class T, class... Shape>
-std::span<const T> samples(Input<T, Shape...> input)
+template<class T>
+std::span<const T> aligned_samples(const auto& input)
 {
     if (reinterpret_cast<std::uintptr_t>(input.data()) % alignof(T)) throw nb::value_error("Samples must be aligned");
-    return {input.data(), input.size()};
+    return {static_cast<const T*>(input.data()), input.size()};
+}
+
+template<class T, class... Shape>
+std::span<const T> samples(const Input<T, Shape...>& input)
+{
+    return aligned_samples<T>(input);
 }
 
 struct PythonWriter
@@ -134,6 +141,61 @@ struct PythonWriter
     }
 };
 
+using SignalArray = nb::ndarray<nb::numpy, nb::ro, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+using SignalMatrix = nb::ndarray<nb::numpy, nb::ro, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+
+template<class F>
+auto with_sample_type(nb::dlpack::dtype dtype, F fn)
+{
+    if (dtype == nb::dtype<std::int16_t>()) return fn.template operator()<std::int16_t>();
+    if (dtype == nb::dtype<std::int32_t>()) return fn.template operator()<std::int32_t>();
+    if (dtype == nb::dtype<float>()) return fn.template operator()<float>();
+    if (dtype == nb::dtype<double>()) return fn.template operator()<double>();
+    throw nb::type_error("Signal dtype must be int16, int32, float32 or float64");
+}
+
+void write_signal_matrix(PythonWriter& self, const SignalMatrix& input)
+{
+    auto& writer = self.get();
+    const auto rows = input.shape(0);
+    const auto cols = input.shape(1);
+    if (rows != writer.info().signals.size()) throw nb::value_error("Expected one matrix row per waveform channel");
+
+    with_sample_type(input.dtype(), [&]<class T>() {
+        const auto values = aligned_samples<T>(input);
+        std::vector<std::span<const T>> channels;
+        channels.reserve(rows);
+        for (std::size_t i = 0; i < rows; ++i)
+            channels.push_back(values.subspan(i * cols, cols));
+        writer.write_signals(channels);
+    });
+}
+
+void write_signals(PythonWriter& self, const std::vector<SignalArray>& signals)
+{
+    auto& writer = self.get();
+    if (signals.empty()) return writer.write_signals({});
+
+    const auto dtype = signals.front().dtype();
+    if (std::ranges::all_of(signals, [dtype](const auto& signal) { return signal.dtype() == dtype; })) {
+        return with_sample_type(dtype, [&]<class T>() {
+            std::vector<std::span<const T>> channels;
+            channels.reserve(signals.size());
+            for (const auto& signal : signals)
+                channels.push_back(aligned_samples<T>(signal));
+            writer.write_signals(channels);
+        });
+    }
+
+    std::vector<Writer::SignalSamples> channels;
+    channels.reserve(signals.size());
+    for (const auto& signal : signals) {
+        channels.push_back(with_sample_type(
+            signal.dtype(), [&]<class T>() -> Writer::SignalSamples { return aligned_samples<T>(signal); }));
+    }
+    writer.write_signals(channels);
+}
+
 template<class T>
 void bind_sample_writes(nb::class_<PythonWriter>& cls)
 {
@@ -173,8 +235,6 @@ void bind_sample_writes(nb::class_<PythonWriter>& cls)
 }
 
 using Packed = Input<std::uint8_t, nb::ndim<1>>;
-using SignalArray = std::variant<Input<std::int16_t, nb::ndim<1>>, Input<std::int32_t, nb::ndim<1>>,
-                                 Input<float, nb::ndim<1>>, Input<double, nb::ndim<1>>>;
 
 std::chrono::nanoseconds event_time(double seconds)
 {
@@ -262,21 +322,19 @@ void bind_writer(nb::module_& m)
         .def("flush", [](PythonWriter& self) { self.get().flush(); })
         .def_prop_ro("records_written", [](PythonWriter& self) { return self.get().records_written(); })
         .def_prop_ro("finished", [](PythonWriter& self) { return self.writer && self.writer->finished(); })
-        .def(
-            "write_signals",
-            [](PythonWriter& self, const std::vector<SignalArray>& signals) {
-                auto& writer = self.get();
-                std::vector<Writer::SignalSamples> channels;
-                channels.reserve(signals.size());
-                for (const auto& signal : signals)
-                    channels.push_back(
-                        std::visit([](const auto& array) -> Writer::SignalSamples { return samples(array); }, signal));
-                writer.write_signals(channels);
-            },
-            "signals"_a.noconvert(),
-            "Append one 1-D C-contiguous, aligned array per waveform channel in file order. Each array must "
-            "contain the same number of whole records at its native rate. Integers are digital codes and floats "
-            "are physical values in the channel's unit.")
+        // A matrix is also a sequence of rows. Try the whole array first.
+        .def("write_signals", &write_signal_matrix, "signals"_a.noconvert(),
+             nb::sig("def write_signals(self, signals: numpy.typing.NDArray[numpy.int16 | numpy.int32 | "
+                     "numpy.float32 | numpy.float64]) -> None"),
+             "Append whole records from an aligned, C-contiguous (channels, samples) matrix in file order. "
+             "All channels must have the same sample rate.")
+        .def("write_signals", &write_signals, "signals"_a.noconvert(),
+             nb::sig("def write_signals(self, signals: collections.abc.Sequence[numpy.typing.NDArray[numpy.int16] | "
+                     "numpy.typing.NDArray[numpy.int32] | numpy.typing.NDArray[numpy.float32] | "
+                     "numpy.typing.NDArray[numpy.float64]]) -> None"),
+             "Append one 1-D C-contiguous, aligned array per waveform channel in file order. Each array must "
+             "contain the same number of whole records at its native rate. Integers are digital codes and floats "
+             "are physical values in the channel's unit.")
         .def(
             "write_packed_record",
             [](PythonWriter& self, Packed data) { self.get().write_packed_record(std::as_bytes(samples(data))); },

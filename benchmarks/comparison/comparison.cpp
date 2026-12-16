@@ -93,7 +93,7 @@ struct Fixture
     int channels, rate, records;
     std::vector<Request> requests;
     std::span<double> data;
-    std::vector<fastbdf::Writer::SignalSamples> rows;
+    std::vector<std::span<const double>> rows;
     std::vector<std::span<const double>> blocks;
 };
 
@@ -301,7 +301,7 @@ try {
     input.data = {signals.get(), count};
     input.rows.reserve(input.channels);
     for (int ch = 0; ch < input.channels; ++ch)
-        input.rows.emplace_back(std::span<const double>(signals.get() + ch * length, length));
+        input.rows.emplace_back(signals.get() + ch * length, length);
     input.blocks.reserve(input.records);
     for (int i = 0; i < input.records; ++i)
         input.blocks.emplace_back(packed.get() + i * width, width);

@@ -34,6 +34,8 @@ with fastbdf.Reader("python-example.bdf") as reader:
 
 `write_signals([fp1_codes, temp_codes])` takes one aligned, C-contiguous 1-D NumPy array per channel in file order. Each record here takes four Fp1 samples and one Temp sample, so arrays of length eight and two supply two records. Each channel can use `int16` or `int32` digital codes, or `float32` or `float64` physical values. It checks every channel before writing. A partial record or unequal record counts raise an error before any record in the batch is written. Call it again at a record boundary to append more data. A multi-record call encodes and submits bounded chunks to the output stream, including the final partial chunk before returning. Use `flush()` when you need to flush the stream.
 
+When all channels share a sample rate and dtype, pass an aligned, C-contiguous NumPy matrix directly to `writer.write_signals(matrix)`. Its shape is `(channels, samples_per_channel)`, with one row per waveform channel in file order. Each row can span multiple whole records. For example, a `(64, 512)` matrix writes two records if each channel has 256 samples per record.
+
 **Writing physical values.** For a device with a ±100 µV range, supply floating-point samples in µV and set `physical_range` explicitly. The default range is `(-1, 1)`. Values outside the range saturate at its endpoints. This example checks the round trip to within one EDF digital step.
 
 ```python

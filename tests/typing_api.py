@@ -67,6 +67,10 @@ def check_writer(path: Path) -> None:
     info = fastbdf.RecordingInfo([eeg, status], format=fastbdf.Format.bdf_plus)
     info.patient_code = "X"
     with fastbdf.Writer(path, info, non_finite=fastbdf.NonFinitePolicy.clamp) as writer:
+        channels = [np.zeros(4, np.float32), np.ones(4, np.float32)]
+        assert_type(writer.write_signals(signals=channels), None)
+        assert_type(writer.write_signals(signals=np.zeros((2, 8), np.float32)), None)
+        assert_type(writer.write_signals(np.zeros((2, 8), np.int32)), None)
         writer.write_signals([np.zeros(4, np.float32), np.zeros(4, np.int32)])
         writer.add_annotation(0, b"start")
         writer.add_event(0.25, "stimulus", duration_s=0.5)
@@ -90,3 +94,6 @@ def check_rejections(
     reader.read_digital_into(0, 0, physical)  # type: ignore[arg-type]
     writer.add_event(0, b"start")  # type: ignore[arg-type]
     writer.add_annotation(0, 123)  # type: ignore[arg-type]
+    unsupported: NDArray[np.uint32] = np.zeros(4, np.uint32)
+    writer.write_signals([unsupported])  # type: ignore[list-item]
+    writer.write_signals(unsupported.reshape(2, 2))  # type: ignore[arg-type]
