@@ -312,11 +312,7 @@ void write_recording(const std::filesystem::path& path, const RecordingArray& da
     if (!plus && !events.empty()) throw nb::value_error("Events require EDF+ or BDF+");
     if (rows + plus > 4096) throw nb::value_error("More than 4096 signals including annotation channels");
 
-    WriterOptions options;
-    const auto reserved = plus ? options.annotation_bytes_per_signal / detail::format_spec(selected).sample_bytes : 0;
-    const auto grid =
-        detail::record_grid(cols, sample_rate_hz, (detail::edflib_limits::samples_per_record_limit - reserved) / rows);
-    auto info = recording_info({}, selected, grid.duration.count(), start);
+    auto info = recording_info({}, selected, 0, start);
     std::vector<Annotation> annotations;
     annotations.reserve(events.size());
     for (auto& input : events) {
@@ -327,9 +323,9 @@ void write_recording(const std::filesystem::path& path, const RecordingArray& da
             annotations.push_back(make_event(onset, std::move(text), duration));
         }
     }
-    if (plus)
-        options.annotation_bytes_per_signal =
-            detail::annotation_bytes(info, annotations, cols / grid.samples_per_record);
+    const auto grid = detail::record_grid(info, rows, cols, sample_rate_hz, annotations);
+    info.record_duration = grid.duration;
+    const WriterOptions options{.annotation_bytes_per_signal = grid.annotation_bytes};
 
     with_sample_type(data.dtype(), [&]<class T>() {
         const auto values = aligned_samples<T>(data);
