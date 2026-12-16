@@ -14,7 +14,7 @@ from statistics import median
 
 import mne
 import numpy as np
-from library_reads import ENGINES, physical
+from library_reads import ENGINES, physical, physical_buffers
 from python_bench import peak_rss, synthetic
 
 CHANNELS = 64
@@ -22,7 +22,7 @@ RATE = 512
 READERS = (*ENGINES, "MNE")
 
 
-def read(engine, path, seconds, full):
+def read(engine, path, seconds, full, out):
     bdf = path.suffix == ".bdf"
     count = seconds * RATE
     if engine == "MNE":
@@ -33,11 +33,12 @@ def read(engine, path, seconds, full):
         engine,
         path,
         bdf,
-        list(range(CHANNELS)),
         [count] * CHANNELS,
         seconds,
         full,
         False,
+        groups=None,
+        out=out,
     )
     return rows
 
@@ -65,13 +66,14 @@ def measure(path, seconds, full, repeats):
     for run in range(repeats + 1):
         shift = run % len(READERS)
         for engine in READERS[shift:] + READERS[:shift]:
+            out = physical_buffers(engine, [seconds * RATE] * CHANNELS)
             begin = time.perf_counter_ns()
-            rows = read(engine, path, seconds, full)
+            rows = read(engine, path, seconds, full, out)
             elapsed = time.perf_counter_ns() - begin
             if run:
                 times[engine].append(elapsed)
             check(rows, seconds, path.suffix == ".bdf")
-            del rows
+            del rows, out
     print(
         path.name, seconds, {k: median(v) / 1e6 for k, v in times.items()}, flush=True
     )
@@ -80,7 +82,9 @@ def measure(path, seconds, full, repeats):
 
 def preview_memory(path, engine):
     # Fresh process per reader. Capture the high-water mark before validation.
-    rows = read(engine, path, 10, False)
+    rows = read(
+        engine, path, 10, False, physical_buffers(engine, [10 * RATE] * CHANNELS)
+    )
     peak = peak_rss()
     check(rows, 10, path.suffix == ".bdf")
     print(peak)

@@ -2,7 +2,8 @@
 
 Run: python benchmarks/python_bench.py [--file recording.bdf] [--records 120]
 Synthetic data: 64 EEG channels, 512 Hz, one-second BDF records. Timings include
-allocated float64 output and conversion to SI volts. Imports, fixture creation,
+conversion to SI volts. fastbdf fills preallocated float64 buffers and MNE
+allocates its result inside get_data. Imports, fixture creation,
 verification and output disposal are excluded. This is not a cold-disk benchmark.
 """
 
@@ -119,8 +120,7 @@ def selection(path, requested):
     return candidates, float(rate), int(count)
 
 
-def fast_read(reader, channels, start_ns, stop_ns, count):
-    result = np.empty((len(channels), count), dtype=np.float64)
+def fast_read(reader, channels, start_ns, stop_ns, result):
     reader.read_physical_window_into(
         [c[0] for c in channels], start_ns, stop_ns, result
     )
@@ -175,7 +175,11 @@ def memory_child(payload):
     if payload["engine"] == "fastbdf":
         with fastbdf.Reader(payload["path"]) as reader:
             result = fast_read(
-                reader, channels, 0, count * NANOSECONDS_PER_SECOND // int(rate), count
+                reader,
+                channels,
+                0,
+                count * NANOSECONDS_PER_SECOND // int(rate),
+                np.full((len(channels), count), np.nan),
             )
     else:
         with open_mne(payload["path"], [c[1] for c in channels]) as raw:
@@ -244,6 +248,7 @@ def benchmark(path, args, is_synthetic=False):
     # Alternate implementation order per repetition; first pair is warm-up.
     for case in ("open+first10s", "open+full"):
         stop = min(count, round(10 * rate)) if case == "open+first10s" else count
+        out = np.full((len(channels), stop), np.nan)
         for run in range(args.repeats + 1):
             results = {}
             for engine in ("fastbdf", "MNE") if run % 2 == 0 else ("MNE", "fastbdf"):
@@ -255,7 +260,7 @@ def benchmark(path, args, is_synthetic=False):
                             channels,
                             0,
                             stop * NANOSECONDS_PER_SECOND // int(rate),
-                            stop,
+                            out,
                         )
                 else:
                     with open_mne(path, names) as raw:
@@ -275,6 +280,7 @@ def benchmark(path, args, is_synthetic=False):
 
     with fastbdf.Reader(str(path)) as reader, open_mne(path, names) as raw:
         # Same requests and outputs, resident readers; warm one request each.
+        out = np.full((4, length), np.nan)
         for run, (picks, start) in enumerate([windows[0]] + windows):
             # Floor to the nanosecond before each sample: the reader selects the first
             # native sample at or after that nanosecond. Windows may cross any record.
@@ -285,7 +291,7 @@ def benchmark(path, args, is_synthetic=False):
             for engine in ("fastbdf", "MNE") if run % 2 == 0 else ("MNE", "fastbdf"):
                 begin = time.perf_counter()
                 if engine == "fastbdf":
-                    result = fast_read(reader, selected, start_ns, stop_ns, length)
+                    result = fast_read(reader, selected, start_ns, stop_ns, out)
                 else:
                     result = raw.get_data(picks=picks, start=start, stop=start + length)
                 elapsed = time.perf_counter() - begin

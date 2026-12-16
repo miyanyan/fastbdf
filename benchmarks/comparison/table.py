@@ -4,7 +4,6 @@ import argparse
 import json
 from pathlib import Path
 
-ENGINES = ("fastbdf", "edfio", "pyEDFlib", "MNE", "EDFlib", "BioSig")
 WORKLOADS = (
     ("open", "Open + close", "打开并关闭"),
     ("first10s", "First 10 s", "前 10 秒"),
@@ -17,8 +16,22 @@ WORKLOADS = (
 
 
 def table(report, language):
-    engines = report.get("engines", ENGINES)
+    engines = report["engines"]
     chinese = language == "zh"
+    platform = report["platform"].split("-")[0]
+    if "WSL2" in report["platform"]:
+        platform += " (WSL2)"
+    if chinese:
+        yield f"# {platform} · {report['seconds']} 秒合成记录"
+        yield ""
+        yield f"热缓存下测量 {report['repeats']} 次，表中为中位耗时（毫秒）。随机 64 点显示 P95 延迟（微秒）。"
+        yield "打开并关闭包括文件头解析和库自动预加载数据的耗时，不主动请求波形。"
+    else:
+        yield f"# {platform} · {report['seconds']}-second synthetic recordings"
+        yield ""
+        yield f"Median of {report['repeats']} warm-cache runs in milliseconds. Random reads show P95 latency in microseconds."
+        yield "Open + close includes header parsing and any automatic loading, with no explicit waveform request."
+    yield ""
     titles = ("格式", "场景") if chinese else ("Format", "Workload")
     yield "| " + " | ".join((*titles, *engines)) + " |"
     yield "| --- | --- |" + " ---: |" * len(engines)

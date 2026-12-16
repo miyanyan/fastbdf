@@ -16,12 +16,13 @@ def worker():
 
     labels = [f"EEG {i:02d}" for i in range(16)]
     data = np.random.default_rng(2026).uniform(-90, 90, (16, 120 * 256))
+    rows = list(data)
     with tempfile.TemporaryDirectory() as directory:
         for fmt in sys.stdin:
             path = Path(directory) / ("waves." + fmt.strip())
             path.unlink(missing_ok=True)
             start = perf_counter_ns()
-            bench.write("fastbdf Python", path, data, rate=256, labels=labels)
+            bench.write("fastbdf Python", path, rows, rate=256, labels=labels)
             ns = perf_counter_ns() - start
             bench.check_written(path, data, rate=256, labels=labels)
             print(ns, flush=True)

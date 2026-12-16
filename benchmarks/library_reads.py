@@ -5,10 +5,8 @@ import hashlib
 import json
 import math
 import multiprocessing
-import os
 import platform
 import subprocess
-import sys
 import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -22,10 +20,7 @@ import edfio
 import fastbdf
 import numpy as np
 import pyedflib
-from comparison.benchmark_env import ALLOCATOR, engine_pattern, native_engines
-
-if sys.platform == "linux":
-    import resource
+from comparison.native import engine_pattern, native_engines
 
 ENGINES = ("fastbdf", "edfio", "pyEDFlib")
 PLUS_EVENTS = (
@@ -120,24 +115,44 @@ def read_events(engine, reader):
     return tuple((a.onset, a.duration, a.text) for a in reader.annotations)
 
 
-def physical(engine, path, bdf, ids, sizes, stop, full, with_events, groups=None):
+def physical_buffers(engine, sizes):
+    # A window_into matrix has one width. Group unequal native lengths without
+    # resampling or padding the shorter channels.
+    if engine not in ("fastbdf", "fastbdf-mapped", "pyEDFlib"):
+        return None
+    channels = {}
+    for ch, size in enumerate(sizes):
+        channels.setdefault(size, []).append(ch)
+    matrices = []
+    rows = [None] * len(sizes)
+    for n, ids in channels.items():
+        matrix = np.full((len(ids), n), np.nan)
+        matrices.append((ids, matrix))
+        for ch, row in zip(ids, matrix, strict=True):
+            rows[ch] = row
+    return rows, matrices
+
+
+def physical(engine, path, bdf, sizes, stop, full, with_events, groups, out):
     with open_reader(engine, path, bdf, full, groups) as reader:
         events = read_events(engine, reader) if with_events else ()
-        if engine in ("fastbdf", "fastbdf-mapped"):
-            values = reader.read_physical_window(
-                ids, 0, stop * 1_000_000_000, as_list=True
-            )
+        if out is not None:
+            values, matrices = out
+            if engine == "pyEDFlib":
+                for ch, row in enumerate(values):
+                    reader.readsignal(ch, 0, len(row), row)
+            else:
+                for channels, matrix in matrices:
+                    reader.read_physical_window_into(
+                        channels, 0, stop * 1_000_000_000, matrix
+                    )
         elif engine == "MNE":
-            values = [None] * len(ids)
+            values = [None] * len(sizes)
             for raw, channels in reader:
                 data = raw.get_data(stop=sizes[channels[0][0]])
                 for (ch, _, scale, *_), row in zip(channels, data, strict=True):
                     row *= scale
                     values[ch] = row
-        elif engine == "pyEDFlib":
-            values = [
-                reader.readSignal(i, n=n) for i, n in zip(ids, sizes, strict=True)
-            ]
         else:
             values = [
                 s.data if full else s.get_data_slice(0, n / s.sampling_frequency)
@@ -146,15 +161,19 @@ def physical(engine, path, bdf, ids, sizes, stop, full, with_events, groups=None
         return values, events
 
 
-def digital(engine, readers, channel, start, rate):
+def digital_buffer():
+    return np.full(64, -(2**31), dtype=np.int32)
+
+
+def digital(engine, readers, channel, start, rate, out):
     reader = readers[engine]
     if engine in ("fastbdf", "fastbdf-mapped"):
-        out = np.empty(64, np.int32)
         if reader.read_digital_into(channel, start, out) != len(out):
             raise ValueError("short fastbdf read")
         return out
     if engine == "pyEDFlib":
-        return reader.readSignal(channel, start=start, n=64, digital=True)
+        reader.read_digital_signal(channel, start, len(out), out)
+        return out
     if engine == "MNE":
         # The Raw API returns physical values. Recover codes using file calibration
         # inside the timer, then check the exact int32 result against every peer.
@@ -162,31 +181,24 @@ def digital(engine, readers, channel, start, rate):
             for i, (ch, _, scale, gain, offset) in enumerate(channels):
                 if ch == channel:
                     row = raw.get_data(picks=[i], start=start, stop=start + 64)[0]
-                    return np.rint((row * scale - offset) / gain).astype(np.int32)
+                    out[:] = np.rint((row * scale - offset) / gain)
+                    return out
         raise ValueError(f"Missing channel {channel}")
     raw = reader.signals[channel].get_digital_slice(start / rate, (start + 64) / rate)
     # Detach views of edfio's resident signal and return the common int32 dtype.
-    return np.array(raw, dtype=np.int32, copy=True)
+    out[:] = raw
+    return out
 
 
-def measure(iteration, times, operation, *args, faults=None):
+def measure(iteration, times, operation, *args, buffers=None):
     engines = tuple(times)
     shift = iteration % len(engines)
     outputs = {}
     for engine in engines[shift:] + engines[:shift]:
-        if faults is not None:
-            before = resource.getrusage(resource.RUSAGE_SELF)
+        params = (*args, buffers[engine]) if buffers is not None else args
         begin = time.perf_counter_ns()
-        result = operation(engine, *args)
+        result = operation(engine, *params)
         elapsed = (time.perf_counter_ns() - begin) / 1e6
-        if faults is not None and iteration:
-            after = resource.getrusage(resource.RUSAGE_SELF)
-            faults.setdefault(engine, []).append(
-                {
-                    "minor": after.ru_minflt - before.ru_minflt,
-                    "major": after.ru_majflt - before.ru_majflt,
-                }
-            )
         outputs[engine] = result
         if iteration:
             times[engine].append(elapsed)
@@ -201,15 +213,14 @@ def short_read_sessions(path, bdf, requests, rates, engines, repeats, groups):
         results = {}
         for engine in engines[first:] + engines[:first]:
             elapsed = []
-            codes = []
+            codes = [digital_buffer() for _ in requests]
             begin = time.perf_counter_ns()
             with open_reader(engine, path, bdf, groups=groups) as reader:
                 readers = {engine: reader}
-                for channel, offset in requests:
+                for (channel, offset), row in zip(requests, codes, strict=True):
                     start = time.perf_counter_ns()
-                    row = digital(engine, readers, channel, offset, rates[channel])
+                    digital(engine, readers, channel, offset, rates[channel], row)
                     elapsed.append(time.perf_counter_ns() - start)
-                    codes.append(row)
             del readers, reader
             total = time.perf_counter_ns() - begin
             if run:
@@ -226,7 +237,7 @@ def short_read_sessions(path, bdf, requests, rates, engines, repeats, groups):
     return sessions
 
 
-def native_reads(executable, path, repeats, requests, timings, faults):
+def native_reads(executable, path, repeats, requests, timings):
     # The C++ process reads the original file. Only request coordinates and
     # observations cross the process boundary, outside the timed regions.
     spec = [f"{repeats} {len(requests)}", *(f"{ch} {i}" for ch, i in requests)]
@@ -268,10 +279,6 @@ def native_reads(executable, path, repeats, requests, timings, faults):
             ]
         elif row["repetition_index"]:
             timings[work].setdefault(name, []).append(round(row["real_time"]) / 1e6)
-            if work == "full" and faults is not None:
-                faults.setdefault(name, []).append(
-                    {key: int(row[f"{key}_faults"]) for key in ("minor", "major")}
-                )
     for work, cases in timings.items():
         expected = len(requests) if work == "digital64" else repeats
         for name in names:
@@ -326,7 +333,6 @@ def python_reads(
     repeats,
 ):
     plus = bool(expected_events)
-    faults = {} if sys.platform == "linux" else None
     timings = {
         work: {e: [] for e in engines}
         for work in ("open", "first10s", "full", "digital64")
@@ -345,31 +351,47 @@ def python_reads(
             ]
         )
         # In an isolated worker, prepare a reference once outside all timed reads.
-        args = path, bdf, ids, sizes, stop, full, plus, groups
-        reference_rows = physical("fastbdf", *args)[0] if len(engines) == 1 else None
+        args = path, bdf, sizes, stop, full, plus, groups
+        reference_rows = None
+        if len(engines) == 1:
+            with fastbdf.Reader(path) as reader:
+                reference_rows = reader.read_physical_window(
+                    ids, 0, stop * 1_000_000_000, as_list=True
+                )
+        buffers = {e: physical_buffers(e, sizes) for e in engines}
         for run in range(repeats + 1):
             outputs = measure(
                 run,
                 timings[work],
                 physical,
                 *args,
-                faults=faults if full else None,
+                buffers=buffers,
             )
             check_physical(outputs, reference_rows, sizes, bounds, expected_events)
             del outputs
-        del reference_rows
+        del reference_rows, buffers
 
     with ExitStack() as stack:
         readers = {
             e: stack.enter_context(open_reader(e, path, bdf, groups=groups))
             for e in dict.fromkeys((*engines, "fastbdf"))
         }
+        buffers = {e: digital_buffer() for e in readers}
         for run, (ch, start) in enumerate([requests[0], *requests]):
             outputs = measure(
-                run, timings["digital64"], digital, readers, ch, start, rates[ch]
+                run,
+                timings["digital64"],
+                digital,
+                readers,
+                ch,
+                start,
+                rates[ch],
+                buffers=buffers,
             )
             if "fastbdf" not in outputs:
-                outputs["fastbdf"] = digital("fastbdf", readers, ch, start, rates[ch])
+                outputs["fastbdf"] = digital(
+                    "fastbdf", readers, ch, start, rates[ch], buffers["fastbdf"]
+                )
             for codes in outputs.values():
                 assert (
                     codes.dtype == np.int32
@@ -378,7 +400,7 @@ def python_reads(
                 )
                 np.testing.assert_array_equal(codes, outputs["fastbdf"])
 
-    return timings, faults
+    return timings
 
 
 def benchmark(
@@ -459,19 +481,16 @@ def benchmark(
     if native:
         # Spawn once per configuration, keeping warm-up and repetitions together.
         timings = {}
-        faults = {} if sys.platform == "linux" else None
         for engine in engines:
             with ProcessPoolExecutor(
                 max_workers=1, mp_context=multiprocessing.get_context("spawn")
             ) as pool:
-                results, counts_by_engine = pool.submit(read, (engine,)).result()
+                results = pool.submit(read, (engine,)).result()
             for work, values in results.items():
                 timings.setdefault(work, {}).update(values)
-            if faults is not None:
-                faults.update(counts_by_engine)
-        native_versions = native_reads(native, path, repeats, requests, timings, faults)
+        native_versions = native_reads(native, path, repeats, requests, timings)
     else:
-        timings, faults = read(engines)
+        timings = read(engines)
     summary = {}
     for work, samples in timings.items():
         percentile = 95 if work == "digital64" else 50
@@ -491,8 +510,6 @@ def benchmark(
         "summary_ms": summary,
         "observations_ms": timings,
     }
-    if faults is not None:
-        report["full_page_faults"] = faults
     if native:
         report["native_versions"] = native_versions
         report["duration_s"] = float(duration * (counts[0] // per_record[0]))
@@ -546,9 +563,7 @@ def main():
         "versions": {e: version(e) for e in (*ENGINES, "numpy")},
         "python": platform.python_version(),
         "platform": platform.platform(),
-        "allocator_env": {
-            key: os.environ[key] for key in ALLOCATOR if key in os.environ
-        },
+        "preallocated": True,
         "seed": args.seed,
         "repeats": args.repeats,
         "windows": args.windows,

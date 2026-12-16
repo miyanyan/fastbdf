@@ -12,22 +12,21 @@
 [English](README.md) · **简体中文** · [Python 指南](docs/python-usage.zh-CN.md) · [C++ 指南](docs/cpp-usage.md) · [基准测试](#基准测试) · [更新日志](CHANGELOG.md)
 
 <p align="center">
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=sleep-edf&amp;platform=linux">
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-sleep-edf-dark.png">
-      <img src="docs/assets/benchmark-sleep-edf-light.png" width="860" alt="读完 22 小时 5 分钟的 7 通道 Sleep-EDF 记录，fastbdf C++ 用时 12.29 毫秒，Python 用时 12.33 毫秒，EDFlib 用时 88.20 毫秒。Linux（WSL2）热缓存下测量 9 次，取中位数。">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-dark.png">
+      <img src="docs/assets/benchmark-light.png" width="860" alt="Linux（WSL2）上全量读取 BioSemi BDF 的耗时中位数及 fastbdf C++ 相对各库的加速比。fastbdf C++ 9.40 ms（1.00×），fastbdf Python 10.28 ms（1.09×），BioSig 52.13 ms（5.55×），MNE 57.69 ms（6.14×），EDFlib 107.62 ms（11.45×），edfio 171.27 ms（18.23×），pyEDFlib 551.26 ms（58.66×）。">
     </picture>
   </a>
   <br>
-  <em>全量读取 48.3 MB 的 Sleep-EDF 文件，保留 1 Hz 和 100 Hz 两种采样率。Windows 11 上，C++ 用时 26.07 毫秒，Python 用时 25.78 毫秒。</em>
+  <em>7 个接口均以默认设置读取同一份 65 通道文件。加速比为各行耗时中位数除以 fastbdf C++ 的耗时中位数。</em>
   <br>
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=sleep-edf&amp;platform=linux"><strong>切换平台，查看各库实测结果 ↗</strong></a>
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig"><strong>切换平台，查看各库实测结果 ↗</strong></a> · <a href="#写入对比">查看写入对比 ↓</a>
 </p>
 
 - **保留各通道的采样率。** 同一秒的时间窗可以返回 256 个脑电样本和 1 个温度样本，各自保留原始单位。支持按标签或索引选择通道。
 - **复用输出内存。** 直接读入 NumPy 数组或已有的 C++ 缓冲区。可以按文件偏移读取，也可以对已录完的文件建立内存映射，反复读取短片段。
 - **记录事件与触发码。** EDF+/BDF+ 注释可保存 UTF-8 标签和可选持续时间。BioSemi Status 通道可保存与采样点对齐的触发码。
-- **预览长记录。** 从 [8 小时的 BDF](docs/benchmark-2026-12-13.md#recording-length-and-memory) 读取 64 个通道的前 10 秒，中位耗时 **0.74 ms**（Python，热缓存）。
 
 ## 安装
 
@@ -162,20 +161,38 @@ C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_i
 
 **交互式图表** · [Linux（WSL2）](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&platform=linux) · [Windows 11](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&platform=windows)
 
-切换平台可查看同一项测试的结果，也可以切换基准库，比较内存映射、预分配和不同写入策略的效果。Linux 测了含 BioSig 在内的 7 种接口，Windows 测了其中除 BioSig 外的 6 种。
+**真实文件** · [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=sleep-edf) 包含 22 小时 5 分钟的混合采样率信号，[BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=biosemi) 包含 5 分 28 秒的 65 通道信号。每项全量读取测量 9 次。主图选取两个平台、两份文件中，fastbdf 默认读取相对最快第三方库领先最多的一项。BioSig 仅在 Linux 上参与测试。Windows 11 上读取同一份 BioSemi 文件，fastbdf C++ 用时 17.45 ms，fastbdf Python 用时 18.29 ms，最快的第三方库 MNE 用时 94.30 ms。
 
-每种格式生成 6 份时长不同的文件，曲线上的每个点表示整文件读取或写入的中位耗时。下表列出 Linux 上 10 分钟文件的结果（毫秒），包含打开与关闭文件。每项在热缓存下测量 7 次，使用 Ryzen 7 9700X 和 Ubuntu 24.04（WSL2）。各库均使用相同的 [glibc 内存分配设置](benchmarks/comparison/README.md#output-allocation-on-linux)。
+### 写入对比
+
+7 个接口把同一组 10 分钟的合成信号分别写成 EDF 和 BDF。C++ 和 Python 映射同一份输入文件，在计时前准备好 fastbdf 的通道和记录视图。两列使用相同的时间刻度，加速比按各接口耗时除以同格式的 fastbdf C++ 耗时计算。
+
+<p align="center">
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;platform=linux&amp;op=write">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-writers-dark.png">
+      <img src="docs/assets/benchmark-writers-light.png" width="860" alt="Linux（WSL2）上 7 个写入接口的耗时中位数和加速比。写入 10 分钟 EDF，fastbdf C++ 用时 23.46 ms，Python 用时 23.77 ms。写入 BDF 分别用时 26.74 ms 和 27.40 ms。">
+    </picture>
+  </a>
+</p>
+
+在 Linux（WSL2）上用 Ryzen 7 9700X 和热缓存测量 7 次，取中位数。查看 15 秒到 10 分钟的写入曲线和参数对比 · [EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&platform=linux&op=write&format=edf) · [BDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&platform=linux&op=write)
+
+<details>
+<summary>10 分钟合成文件的读写耗时（毫秒）</summary>
 
 | 格式 | 操作 | fastbdf C++ | fastbdf Python | EDFlib |
 | --- | --- | ---: | ---: | ---: |
-| BDF | 全量读取 | 17.65 | 16.71 | 124.59 |
-| BDF | 写入 | 30.06 | 29.25 | 61.37 |
-| EDF | 全量读取 | 13.87 | 13.44 | 98.12 |
-| EDF | 写入 | 26.60 | 25.48 | 46.35 |
+| BDF | 全量读取 | 8.60 | 9.23 | 108.17 |
+| BDF | 写入 | 26.74 | 27.40 | 59.55 |
+| EDF | 全量读取 | 6.68 | 7.11 | 86.14 |
+| EDF | 写入 | 23.46 | 23.77 | 44.03 |
 
-**真实记录读取**　fastbdf C++ 和 Python 各测默认与内存映射两种方式，对比 EDFlib、pyEDFlib、edfio、MNE 和 BioSig。[Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=sleep-edf) 覆盖 22 小时 5 分钟的混合采样率信号，[BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=biosemi) 时长 5 分 28 秒，包含 65 个 1024 Hz 通道。柱状图按库对比全量读取、前 10 秒和打开文件的中位耗时，以及随机读取的 P95 延迟。写入对比统一使用合成 EDF 和 BDF 文件。
+</details>
 
-[测试方法与复现](benchmarks/comparison/README.md) · [Linux 测试结果](docs/results/2026-12-13/table-zh.md) · [Windows 测试结果](docs/results/2026-12-13/windows/table-zh.md)
+整文件读写包含打开、编解码和关闭。每个用例在预热前分配好调用方缓冲区，预热和正式测量共用同一块内存。库内部分配仍计时。交互图可切换内存映射、float32 和写入策略。误差线覆盖第 25 至 75 百分位。
+
+[测试方法与复现](benchmarks/comparison/README.md) · [Linux 测试结果](docs/results/linux/table-zh.md) · [Windows 测试结果](docs/results/windows/table-zh.md)
 
 ## 格式支持
 

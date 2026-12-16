@@ -12,22 +12,21 @@
 **English** · [简体中文](README.zh-CN.md) · [Python guide](docs/python-usage.md) · [C++ guide (中文)](docs/cpp-usage.md) · [Benchmarks](#benchmarks) · [Release notes](CHANGELOG.md)
 
 <p align="center">
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=sleep-edf&amp;platform=linux">
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-sleep-edf-dark.png">
-      <img src="docs/assets/benchmark-sleep-edf-light.png" width="860" alt="fastbdf reads all 22 hours and 5 minutes of a seven-channel Sleep-EDF recording in 12.29 ms with C++ and 12.33 ms with Python. EDFlib takes 88.20 ms. Median of nine warm-cache reads on Linux (WSL2).">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-dark.png">
+      <img src="docs/assets/benchmark-light.png" width="860" alt="BioSemi BDF full read on Linux (WSL2). Median time and fastbdf C++ speedup for each reader. fastbdf C++ 9.40 ms (1.00×), fastbdf Python 10.28 ms (1.09×), BioSig 52.13 ms (5.55×), MNE 57.69 ms (6.14×), EDFlib 107.62 ms (11.45×), edfio 171.27 ms (18.23×), pyEDFlib 551.26 ms (58.66×).">
     </picture>
   </a>
   <br>
-  <em>Full read of a 48.3 MB Sleep-EDF file at 1 and 100 Hz. On Windows 11, the same read took 26.07 ms in C++ and 25.78 ms in Python.</em>
+  <em>All seven readers processed the same 65-channel file with default settings. Speedup is the median read time for each row divided by the median for fastbdf C++.</em>
   <br>
-  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=sleep-edf&amp;platform=linux"><strong>Compare readers and platforms ↗</strong></a>
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig"><strong>Compare readers and platforms ↗</strong></a> · <a href="#write-benchmarks">Compare writers ↓</a>
 </p>
 
 - **Read on each channel’s sample grid.** A one-second window can return 256 EEG samples and one temperature sample in their original units. Select channels by label or index.
 - **Choose where samples go.** Read into NumPy arrays or reusable C++ buffers. Use positional I/O for individual windows or memory-map a finished file for repeated reads.
 - **Keep events with the recording.** Store UTF-8 labels and optional durations in EDF+/BDF+ annotations, or use a BioSemi Status channel for sample-aligned trigger codes.
-- **Preview a long recording.** Reading the first 10 seconds across 64 channels of an [8-hour BDF](docs/benchmark-2026-12-13.md#recording-length-and-memory) took **0.74 ms** in Python (warm-cache median).
 
 ## Installation
 
@@ -162,20 +161,38 @@ In C++, the third constructor argument defaults to `fastbdf::FileAccess::positio
 
 **Interactive charts** · [Linux (WSL2)](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=linux) · [Windows 11](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=windows)
 
-Switch platforms to compare the same workload. Choose a baseline or explore memory mapping, preallocated buffers and write options. The Linux build includes BioSig (seven interfaces). The Windows build covers the other six.
+**Public recordings** · [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=sleep-edf) spans 22 h 5 min at mixed sampling rates. [BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=biosemi) spans 5 min 28 s across 65 channels. We timed nine full reads per configuration. The headline shows the largest lead over the fastest third-party reader across both files and platforms, using default settings. BioSig is included on Linux only. On Windows 11, the same BioSemi read took 17.45 ms with fastbdf C++, 18.29 ms with fastbdf Python and 94.30 ms with MNE, the fastest third-party reader.
 
-Each format has six synthetic files of different durations. Each point shows the median time to read or write one whole file. The table shows the 10-minute Linux results in milliseconds, including open and close. Each case ran seven times with a warm cache on a Ryzen 7 9700X running Ubuntu 24.04 under WSL2. All workers used the same [glibc allocation settings](benchmarks/comparison/README.md#output-allocation-on-linux).
+### Write benchmarks
+
+Seven interfaces write the same 10 minutes of synthetic signals to EDF and BDF. Both drivers map the same input files and prepare fastbdf channel and record views before timing. Both columns use the same time scale. Each speedup divides the writer’s median time by the fastbdf C++ median for that format.
+
+<p align="center">
+  <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;platform=linux&amp;op=write">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-writers-dark.png">
+      <img src="docs/assets/benchmark-writers-light.png" width="860" alt="Median times and speedups for seven writers on Linux (WSL2). For 10 minutes of EDF, fastbdf C++ took 23.46 ms and fastbdf Python took 23.77 ms. BDF took 26.74 ms and 27.40 ms respectively.">
+    </picture>
+  </a>
+</p>
+
+Medians cover seven warm-cache runs on a Ryzen 7 9700X under Linux (WSL2). Explore write options and six durations from 15 seconds to 10 minutes · [EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=linux&op=write&format=edf) · [BDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=linux&op=write)
+
+<details>
+<summary>Read and write times for 10-minute synthetic files (ms)</summary>
 
 | Format | Operation | fastbdf C++ | fastbdf Python | EDFlib |
 | --- | --- | ---: | ---: | ---: |
-| BDF | Full read | 17.65 | 16.71 | 124.59 |
-| BDF | Write | 30.06 | 29.25 | 61.37 |
-| EDF | Full read | 13.87 | 13.44 | 98.12 |
-| EDF | Write | 26.60 | 25.48 | 46.35 |
+| BDF | Full read | 8.60 | 9.23 | 108.17 |
+| BDF | Write | 26.74 | 27.40 | 59.55 |
+| EDF | Full read | 6.68 | 7.11 | 86.14 |
+| EDF | Write | 23.46 | 23.77 | 44.03 |
 
-**Public recordings** · We compare fastbdf C++ and Python, each with and without memory mapping, against EDFlib, pyEDFlib, edfio, MNE and BioSig. [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=sleep-edf) spans 22 h 5 min at mixed rates. [BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=biosemi) spans 5 min 28 s with 65 channels at 1024 Hz. Bar charts compare median times by library for full reads, the first 10 seconds and opening the file, plus P95 latency for random reads. Write comparisons use synthetic EDF and BDF files.
+</details>
 
-[Method and reproduction](benchmarks/comparison/README.md) · [Linux results](docs/results/2026-12-13/table-en.md) · [Windows results](docs/results/2026-12-13/windows/table-en.md)
+Whole-file timings include open, decoding or encoding, and close. Each case reuses the same caller-provided buffers from warm-up through all measurements. Allocations inside each library are timed. The charts compare memory mapping, float32 output and write policies. Whiskers show the 25th to 75th percentiles.
+
+[Method and reproduction](benchmarks/comparison/README.md) · [Linux results](docs/results/linux/table-en.md) · [Windows results](docs/results/windows/table-en.md)
 
 ## Format support
 

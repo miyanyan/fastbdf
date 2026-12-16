@@ -4,8 +4,9 @@ Install numpy and mne, build fastbdf_mne_bench in Release mode, then run:
     python benchmarks/mne_bench.py <path-to-fastbdf_mne_bench>
 
 Continuous EDF+/BDF+, 16 equal-rate EEG channels, 512 Hz, 512 seconds by default.
-Both timings include open/header parsing, full allocated float64 output, unit
-conversion to volts, and reader close. Imports, process startup, fixture writing,
+Both timings include open/header parsing, a full read, conversion to volts and
+reader close. fastbdf reuses a float64 buffer. MNE allocates inside get_data.
+Imports, process startup, fixture writing,
 output export, correctness checks, and output disposal are excluded. One warm-up
 and five measurements per implementation; reports medians, not cold-disk speed.
 This does not benchmark preprocessing, lazy slices, mixed rates or annotations.
