@@ -139,7 +139,7 @@ int main()
     auto writer = fastbdf::Writer::create("example.bdf", info);
     writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
     writer.add_annotation({250ms, std::nullopt, "stimulus"});
-    writer.finish();
+    writer.close();
 
     fastbdf::Reader reader("example.bdf");
     auto ids = reader.select_unique({"Fp1", "Temp"});
@@ -153,7 +153,7 @@ C++ window reads require an output buffer. Use `read_physical_into` with `float`
 
 When every selected channel has the same number of samples, pass `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)` directly to `read_physical_into`. Use `column_major` for sample-interleaved storage or `strided(buffer, channels, samples, channel_stride, sample_stride)` for a padded matrix or subview. Both strides are in elements. For unequal sample counts, keep one output row per channel.
 
-In C++, the third constructor argument defaults to `fastbdf::FileAccess::positional`. To map a finished recording, use `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`. Call `finish()` on a writer to finalize the record count and events.
+In C++, the third constructor argument defaults to `fastbdf::FileAccess::positional`. To map a finished recording, use `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`. A writer attempts to finalize the record count and events on normal scope exit. Call `close()` explicitly to catch any errors.
 
 </details>
 

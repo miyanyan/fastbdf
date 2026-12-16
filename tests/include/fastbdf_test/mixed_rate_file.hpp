@@ -39,6 +39,6 @@ inline void write_mixed_rate_file(const std::filesystem::path& path, fastbdf::Fo
         }
         writer.write_record(values);
     }
-    writer.finish();
+    writer.close();
 }
 } // namespace fastbdf_test

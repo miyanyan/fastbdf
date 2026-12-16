@@ -46,7 +46,7 @@ int main(int argc, char** argv)
                             low + static_cast<std::int32_t>(((std::uint64_t(r) * rate + i) * 7919 + c * 104729) % span);
                 writer.write_record(data);
             }
-            writer.finish();
+            writer.close();
         }
 
         std::vector<std::size_t> ids(channels);

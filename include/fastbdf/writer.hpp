@@ -5,6 +5,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -23,6 +24,13 @@
 namespace fastbdf
 {
 
+class Writer;
+
+namespace detail
+{
+inline void disable_auto_close(Writer&) noexcept;
+}
+
 /// A contiguous, sized range of digital codes or physical values.
 template<class R>
 concept SampleRange =
@@ -33,7 +41,7 @@ concept SampleRange =
 /// Write a continuous EDF or BDF recording from a single thread.
 ///
 /// Supply metadata before creation and samples in signal order within each record.
-/// Call finish() explicitly to finalize the file and detect write errors.
+/// Call close() explicitly to detect errors while finalizing the file.
 class Writer
 {
 public:
@@ -47,7 +55,18 @@ public:
     Writer& operator=(const Writer&) = delete;
     Writer(Writer&&) noexcept = default;
     Writer& operator=(Writer&&) = delete;
-    ~Writer() = default;
+
+    /// Attempt to finalize on normal scope exit. Leave interrupted recordings unfinished.
+    ~Writer() noexcept
+    {
+        if (!close_on_destroy_ || !is_open() || std::uncaught_exceptions() > 0) return;
+        try {
+            close();
+        }
+        catch (...) {
+            // Only an explicit close() can report a finalization error to the caller.
+        }
+    }
 
     /// Metadata with the signal ranges resolved for the selected file format.
     const RecordingInfo& info() const noexcept { return info_; }
@@ -55,8 +74,8 @@ public:
     /// Count of complete records written so far.
     std::uint64_t records_written() const noexcept { return records_; }
 
-    /// True after finish() has completed successfully.
-    bool finished() const noexcept { return finished_; }
+    /// Whether the output file is still open, including after a validation error.
+    bool is_open() const noexcept { return output_.is_open(); }
 
     /// Write the next channel of the current record. Supply exactly its samples_per_record values.
     template<SampleRange R>
@@ -149,7 +168,7 @@ public:
         }
     }
 
-    /// Supply UTF-8 text. finish() must fit each complete TAL into one annotation channel of one record,
+    /// Supply UTF-8 text. close() must fit each complete TAL into one annotation channel of one record,
     /// including any timekeeping already in that channel, or it throws Error.
     /// For EDFlib 1.27 interoperability, callers must limit descriptions to 512 UTF-8 bytes for its reader
     /// and to 40 UTF-8 bytes if the text will be written again with its writer.
@@ -176,15 +195,17 @@ public:
 
     /// Write queued annotations, update the header and close the file. Safe to repeat after success.
     /// Throws Error for a partial record, insufficient annotation space or a failed write.
-    void finish()
+    void close()
     {
-        if (finished_) return;
-        ensure_open();
-        if (next_signal_) throw Error("cannot finish a partially written data record");
+        check_io();
+        if (!is_open()) return;
+        if (next_signal_) throw Error("cannot close a partially written data record");
         const bool generate_records = info_.signals.empty() && records_ == 0;
-        if (!records_ && !generate_records) throw Error("cannot finish without at least one data record");
+        if (!records_ && !generate_records) throw Error("cannot close without at least one data record");
 
         auto blocks = plan_annotation_blocks(generate_records);
+        // Do not retry a partially applied header or annotation update during destruction.
+        close_on_destroy_ = false;
         if (generate_records) {
             const auto count = blocks.empty() ? 1 : (blocks.size() - 1) / options_.annotation_signals + 1;
             while (records_ < count)
@@ -211,10 +232,11 @@ public:
         check_io();
         output_.close();
         check_io();
-        finished_ = true;
     }
 
 private:
+    friend void detail::disable_auto_close(Writer&) noexcept;
+
     static constexpr std::size_t chunk_bytes = 64 * 1024;
 
     RecordingInfo info_;
@@ -226,11 +248,11 @@ private:
     detail::WriteLayout layout_;
     std::size_t next_signal_{};
     std::uint64_t records_ = 0;
-    bool finished_ = false;
+    bool close_on_destroy_ = true;
 
     void ensure_open() const
     {
-        if (finished_ || !output_.is_open()) throw Error("Writer is closed", Errc::invalid_state);
+        if (!is_open()) throw Error("Writer is closed", Errc::invalid_state);
         check_io();
     }
 
@@ -454,4 +476,10 @@ private:
         check_io();
     }
 };
+
+// Context managers can release the file without committing an interrupted recording.
+inline void detail::disable_auto_close(Writer& writer) noexcept
+{
+    writer.close_on_destroy_ = false;
+}
 } // namespace fastbdf

@@ -151,7 +151,7 @@ TEST_P(ClassicFormats, FillsMatrixWindowsInRequestedChannelOrder)
         }
         writer.write_record(codes);
     }
-    writer.finish();
+    writer.close();
 
     Reader reader(matrix_file);
     const std::array<std::size_t, 3> ids{1, 0, 1};
@@ -283,7 +283,7 @@ TEST_F(NativeTest, ShortReadAcrossRecordsSkipsOtherSignalsAndAnnotations)
         writer.write_samples(std::array<std::int16_t, 1>{-1});
         writer.write_samples(std::vector<std::int16_t>(samples, value));
     }
-    writer.finish();
+    writer.close();
 
     Reader reader(path);
     std::array<std::int32_t, 4> codes{};
@@ -317,7 +317,7 @@ TEST_F(NativeTest, LongRecording)
     auto writer = Writer::create(path, info);
     for (std::int64_t r = 0; r <= last_in_range + 1; ++r)
         writer.write_record(std::array{static_cast<std::int32_t>(r)});
-    writer.finish();
+    writer.close();
 
     Reader reader(path);
     auto start = reader.record_start(last_in_range);
@@ -350,7 +350,7 @@ TEST_F(NativeTest, RecordingStartPrecision)
         auto writer = Writer::create(path, info);
         writer.write_record(std::array<std::int32_t, 1>{0});
         if (plus) writer.add_annotation({2ns, std::nullopt, "next day"});
-        writer.finish();
+        writer.close();
 
         Reader reader(path);
         EXPECT_EQ(reader.header().start, plus ? info.start : midnight - 1s);
@@ -371,7 +371,7 @@ TEST_F(NativeTest, AnnotationNanoseconds)
     auto writer = Writer::create(path, RecordingInfo{});
     writer.add_annotation({minimum, maximum, "limits"});
     writer.add_annotation({-1ns, 1ns, "one nanosecond"});
-    writer.finish();
+    writer.close();
 
     Reader reader(path);
     const auto& events = reader.annotations();
@@ -393,7 +393,7 @@ TEST_F(NativeTest, SampleOffsetOverflow)
 
     auto writer = Writer::create(path, info);
     writer.write_record(std::vector<std::int16_t>(samples));
-    writer.finish();
+    writer.close();
 
     Reader reader(path);
     // At 14/15 of this record, elapsed nanoseconds times samples exceeds UINT64_MAX.
@@ -429,7 +429,7 @@ TEST_F(NativeTest, WriteSamples)
     w.write_samples(0, physical);
     const double second[] = {0.5, -0.5};
     w.write_samples(std::span{second});
-    w.finish();
+    w.close();
 
     Reader reader(path);
     std::vector<std::vector<std::int32_t>> rows;
@@ -451,7 +451,7 @@ TEST_F(NativeTest, ResolvesDigitalRangesFromFinalFormat)
         const auto path = temp.path() / "range.dat";
         auto writer = Writer::create(path, info);
         writer.write_record(endpoints);
-        writer.finish();
+        writer.close();
 
         Reader reader(path);
         const auto& full = reader.signals()[0].digital_range.value();
@@ -484,7 +484,7 @@ TEST_F(NativeTest, PreservesTruncationAtNonBinaryGainBoundary)
     // At this input, division yields code 1 but multiplying by the reciprocal yields 0.
     constexpr double boundary = 1.5 * (500.0 / 65535.0);
     writer.write_record(std::array{std::nextafter(boundary, 0.0), boundary, std::nextafter(boundary, 1.0)});
-    writer.finish();
+    writer.close();
 
     Reader reader(path);
     std::array<std::int32_t, 3> digital{};
@@ -506,7 +506,7 @@ TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
         auto writer = Writer::create(path, info);
         writer.write_record(std::array{0.0, bound / 2});
         writer.write_record(std::array<std::int32_t, 2>{0, 16383});
-        writer.finish();
+        writer.close();
 
         Reader reader(path);
         std::array<std::int32_t, 2> digital{};
@@ -691,7 +691,7 @@ TEST_F(NativeTest, BdfEndpointsAndSanitizedAnnotationRoundTrip)
                                {},
                                "a\x7f"
                                "b"});
-        writer.finish();
+        writer.close();
     }
     Reader reader(path);
     std::array<std::int32_t, 2> data{};

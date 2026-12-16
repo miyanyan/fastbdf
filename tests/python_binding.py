@@ -524,9 +524,10 @@ def check_writer(path):
         )
         writer.add_annotation(0, b"zero", duration_ns=0)
         writer.flush()
-        assert writer.records_written == 4 and not writer.finished
+        assert writer.records_written == 4 and not writer.closed
+    assert writer.closed and writer.records_written == 4
     writer.close()
-    assert writer.finished and writer.records_written == 4
+    rejects(writer.__enter__)
     rejects(writer.write_record, matrix)
     with path.open("rb") as stream:
         stream.seek(168)
@@ -549,13 +550,28 @@ def check_writer(path):
         fastbdf.Writer(path, info) as partial,
     ):
         partial.write_samples(matrix[0])
-    assert not partial.finished
+    assert partial.closed
+    assert path.read_bytes()[236:244] == b"-1      "
+    explicit = fastbdf.Writer(path, info)
+    explicit.write_samples(matrix[0])
+    with np.testing.assert_raises_regex(RuntimeError, "partially written"):
+        explicit.close()
+    assert not explicit.closed
+    explicit.write_samples(matrix[1])
+    explicit.close()
+    assert explicit.closed
+    assert path.read_bytes()[236:244] == b"1       "
     with (
         np.testing.assert_raises_regex(KeyError, "body error"),
         fastbdf.Writer(path, info) as interrupted,
     ):
-        interrupted.write_samples(matrix[0])
+        interrupted.write_record(matrix)
+        interrupted.add_annotation(0, b"pending event")
         raise KeyError("body error")
+    assert interrupted.closed
+    interrupted.close()
+    raw = path.read_bytes()
+    assert raw[236:244] == b"-1      " and b"pending event" not in raw
     rejects(interrupted.write_samples, matrix[1])
     path.unlink()
 

@@ -116,7 +116,7 @@ void write_fast(const char* path, bool bdf, const Fixture& input, bool by_record
     }
     else
         writer.write_signals(input.rows);
-    writer.finish();
+    writer.close();
 }
 
 void annotations(fastbdf::Reader& file, std::span<event> out)

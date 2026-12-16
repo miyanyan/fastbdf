@@ -142,7 +142,7 @@ void run(const Workload& w, const std::filesystem::path& directory)
 
     writer.flush();
     const auto flushed = Clock::now();
-    writer.finish();
+    writer.close();
     const auto finished = Clock::now();
 
     fastbdf::Reader reader(path);

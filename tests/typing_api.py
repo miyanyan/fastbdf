@@ -75,6 +75,8 @@ def check_writer(path: Path) -> None:
         writer.add_annotation(0, b"start")
         writer.add_event(0.25, "stimulus", duration_s=0.5)
         assert_type(writer.records_written, int)
+        assert_type(writer.closed, bool)
+    assert_type(writer.close(), None)
 
 
 def check_rejections(
@@ -86,6 +88,7 @@ def check_rejections(
     fastbdf.Reader("input.edf", record_count_policy="guess")  # type: ignore[arg-type]
     fastbdf.Writer("output.edf", info, non_finite="clamp")  # type: ignore[arg-type]
     reader.header.patient = "X"  # type: ignore[misc]
+    writer.closed = True  # type: ignore[misc]
     reader.read_physical(0, dtype=np.int32)  # type: ignore[arg-type]
     reader.read_digital_window(["EEG"], 0, 100)  # type: ignore[list-item]
     codes = np.empty((1, 4), dtype=np.int32)

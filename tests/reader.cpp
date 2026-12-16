@@ -380,7 +380,7 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
             samples[i] = record * 1000 + static_cast<int>(i);
         writer.write_record(samples);
     }
-    writer.finish();
+    writer.close();
 
     Reader reader(path);
     const TimeRange window{1250ms, 4250ms};
@@ -424,7 +424,7 @@ TEST_F(ReaderTest, ReadsPartialAndFullRecordsOfOneSparseBdfChannel)
             record[i] = r * 1024 + i;
         writer.write_record(record);
     }
-    writer.finish();
+    writer.close();
 
     Reader reader(path);
     const auto check = [&](std::size_t first, std::size_t count) {
@@ -509,7 +509,7 @@ TEST_F(ReaderTest, DenseWindowsKeepRowOrderAndCheckRecordEnd)
     const std::array<std::int32_t, 16> samples{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     writer.write_record(samples);
     writer.write_record(samples);
-    writer.finish();
+    writer.close();
 
     Reader reader(path);
     const auto ids = reader.select_unique({"B", "A", "B"});
@@ -572,7 +572,7 @@ TEST_F(ReaderTest, RoundTripsPlusIdentificationFields)
     info.add_signal({.label = "EEG"});
     auto writer = Writer::create(path, info);
     writer.write_record(std::array<std::int16_t, 1>{42});
-    writer.finish();
+    writer.close();
 
     Reader reader(path);
     const auto& header = reader.header();

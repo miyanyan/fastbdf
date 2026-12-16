@@ -55,17 +55,20 @@ TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
     WriterOptions options;
     options.annotation_position = position;
     auto w = Writer::create(path, info, options);
+    EXPECT_TRUE(w.is_open());
     std::int32_t digital[] = {-101, 0, 101};
     w.write_samples(digital);
-    EXPECT_THROW(w.finish(), Error);
+    EXPECT_THROW(w.close(), Error);
+    EXPECT_TRUE(w.is_open());
     double bad[] = {0, std::numeric_limits<double>::quiet_NaN(), 1};
     EXPECT_THROW(w.write_samples(bad), Error);
     double physical[] = {-1e300, 0, 1e300};
     w.write_samples(physical);
     w.add_annotation({std::chrono::nanoseconds{1}, {}, "late \xc3\xa9"});
     w.flush();
-    w.finish();
-    w.finish();
+    w.close();
+    EXPECT_FALSE(w.is_open());
+    w.close();
     EXPECT_THROW(w.flush(), Error);
     EXPECT_THROW(w.write_record(digital), Error);
 
@@ -80,13 +83,13 @@ TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
     EXPECT_NE(bytes.find("late \xc3\xa9"), std::string::npos);
 }
 
-TEST_F(WriterTest, RejectsNegativeDurationAndEmptyFinish)
+TEST_F(WriterTest, RejectsNegativeDurationAndEmptyClose)
 {
     auto w = Writer::create(path, info);
     EXPECT_THROW(w.add_annotation({std::chrono::nanoseconds{}, std::chrono::nanoseconds{-1}, "negative duration"}),
                  Error);
-    EXPECT_THROW(w.finish(), Error);
-    EXPECT_FALSE(w.finished());
+    EXPECT_THROW(w.close(), Error);
+    EXPECT_TRUE(w.is_open());
 }
 
 template<PhysicalSample T>
@@ -119,7 +122,7 @@ void check_nonfinite_batch(const std::filesystem::path& path, RecordingInfo info
     }
     writer.write_signals(batch);
     EXPECT_EQ(writer.records_written(), 6u);
-    writer.finish();
+    writer.close();
 }
 
 TEST_F(WriterTest, RejectsNonFiniteBatchBeforeWritingAnyOfItsRecords)
@@ -138,7 +141,7 @@ TEST_F(WriterTest, ClampsNonFiniteSamplesToPhysicalEndpoints)
     auto writer = Writer::create(path, info, {.non_finite = NonFinitePolicy::clamp});
     writer.write_samples(values);
     writer.write_samples(values);
-    writer.finish();
+    writer.close();
 
     const auto bytes = contents(path);
     const std::array expected{-100, -100, 100, 100, 100, -100};
@@ -164,7 +167,7 @@ TEST_F(WriterTest, PacksEdfDigitalBlocksAndTailInChannelRange)
             return static_cast<std::int16_t>(std::clamp(code, -32768, 32767));
         });
         writer.write_record(narrow);
-        writer.finish();
+        writer.close();
         const auto bytes = contents(path);
         for (std::size_t i = 0; i < codes.size(); ++i) {
             EXPECT_EQ(sample(bytes, 512 + i * 2), std::clamp(codes[i], range.min, range.max));
@@ -183,6 +186,8 @@ TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
     packed.fill(std::byte{0});
 
     Writer writer(std::move(source));
+    EXPECT_FALSE(source.is_open());
+    EXPECT_TRUE(writer.is_open());
     const std::array<std::int16_t, 3> channel{1, 2, 3};
     writer.write_samples(channel);
     writer.flush();
@@ -191,7 +196,7 @@ TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
     EXPECT_EQ(flushed.substr(768), std::string(12, '\x17'));
 
     writer.write_samples(channel);
-    writer.finish();
+    writer.close();
     const auto finished = contents(path);
     EXPECT_EQ(finished.substr(236, 8), "2       ");
     ASSERT_EQ(finished.size(), 768 + 24);
@@ -199,7 +204,7 @@ TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
     EXPECT_EQ(sample(finished, 768 + 22), 3);
 }
 
-TEST_F(WriterTest, RetainsCompleteRecordsWhenDestroyedBeforeFinish)
+TEST_F(WriterTest, ClosesCompleteRecordsOnDestruction)
 {
     info.format = Format::edf;
     {
@@ -209,9 +214,52 @@ TEST_F(WriterTest, RetainsCompleteRecordsWhenDestroyedBeforeFinish)
     }
 
     const auto bytes = contents(path);
-    EXPECT_EQ(bytes.substr(236, 8), "-1      ");
+    EXPECT_EQ(bytes.substr(236, 8), "1       ");
     ASSERT_EQ(bytes.size(), 768 + 12);
     EXPECT_EQ(sample(bytes, 768 + 10), 6);
+}
+
+TEST_F(WriterTest, FinalizesAnnotationsOnDestructionAfterMove)
+{
+    {
+        auto source = Writer::create(path, info);
+        const std::int32_t data[6]{};
+        source.write_record(data);
+        source.add_annotation({{}, {}, "last event"});
+        Writer writer(std::move(source));
+    }
+    const auto bytes = contents(path);
+    EXPECT_EQ(bytes.substr(236, 8), "1       ");
+    EXPECT_NE(bytes.find("last event"), std::string::npos);
+}
+
+TEST_F(WriterTest, LeavesPartialRecordUnfinishedOnDestruction)
+{
+    {
+        auto writer = Writer::create(path, info);
+        const std::int32_t channel[3]{};
+        writer.write_samples(channel);
+    }
+    EXPECT_EQ(contents(path).substr(236, 8), "-1      ");
+}
+
+TEST_F(WriterTest, LeavesRecordingUnfinishedDuringStackUnwinding)
+{
+    struct Interrupted
+    {
+    };
+
+    const auto interrupted = [&] {
+        auto writer = Writer::create(path, info);
+        const std::int32_t data[6]{};
+        writer.write_record(data);
+        writer.add_annotation({{}, {}, "pending event"});
+        throw Interrupted{};
+    };
+    EXPECT_THROW(interrupted(), Interrupted);
+    const auto bytes = contents(path);
+    EXPECT_EQ(bytes.substr(236, 8), "-1      ");
+    EXPECT_EQ(bytes.find("pending event"), std::string::npos);
 }
 
 TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
@@ -228,7 +276,7 @@ TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
         std::fill(packed.begin() + waveform_bytes, packed.end(), std::byte{0x22});
         writer.write_packed_records(packed);
         writer.add_annotation({std::chrono::seconds(1), {}, "late"});
-        writer.finish();
+        writer.close();
 
         const auto bytes = contents(path);
         const auto annotation_bytes = options.annotation_bytes_per_signal;
@@ -287,8 +335,8 @@ TEST_P(WriterFormats, SignalBatchesMatchIndividualWritesAcrossChunksAndCalls)
             single.add_annotation(event);
             batch.add_annotation(event);
         }
-        single.finish();
-        batch.finish();
+        single.close();
+        batch.close();
         EXPECT_EQ(contents(reference), contents(path));
     }
 }
@@ -330,8 +378,8 @@ TEST_P(WriterFormats, PackedBatchMatchesIndividualRecords)
             single.add_annotation(event);
             batch.add_annotation(event);
         }
-        single.finish();
-        batch.finish();
+        single.close();
+        batch.close();
         EXPECT_EQ(contents(reference), contents(path));
     }
 }
@@ -350,7 +398,7 @@ TEST_F(WriterTest, RejectsInvalidPackedBatchBeforeWriting)
 
     writer.write_samples(channel);
     writer.write_packed_records(pair);
-    writer.finish();
+    writer.close();
     EXPECT_EQ(writer.records_written(), 3);
     EXPECT_THROW(writer.write_packed_records({}), Error);
 }
@@ -368,14 +416,14 @@ TEST_P(WriterFormats, HomogeneousBatchesMatchVariantInputsAtDifferentRates)
     writer.write_signals(channels);
     writer.write_signals(views);
     EXPECT_EQ(writer.records_written(), 4u);
-    writer.finish();
+    writer.close();
 
     const auto reference = temp.path() / "reference";
     auto mixed = Writer::create(reference, info);
     const std::array<Writer::SignalSamples, 2> batch{views[0], views[1]};
     mixed.write_signals(batch);
     mixed.write_signals(batch);
-    mixed.finish();
+    mixed.close();
     EXPECT_EQ(contents(path), contents(reference));
 }
 
@@ -394,12 +442,12 @@ TEST_F(WriterTest, ValidatesSignalBatchBeforeWritingOversizedRecords)
     data.back() = -0.5;
     writer.write_signals(channels);
     EXPECT_EQ(writer.records_written(), 2u);
-    writer.finish();
+    writer.close();
     const auto reference = temp.path() / "reference";
     auto single = Writer::create(reference, info);
     single.write_record(std::span{data}.first(samples));
     single.write_record(std::span{data}.last(samples));
-    single.finish();
+    single.close();
     EXPECT_EQ(contents(path), contents(reference));
 }
 
@@ -412,7 +460,7 @@ TEST_F(WriterTest, RejectsBatchWithUnrepresentableFinalOnset)
     EXPECT_EQ(writer.records_written(), 0);
 
     writer.write_packed_records(std::span{bytes}.first(24));
-    writer.finish();
+    writer.close();
     EXPECT_EQ(writer.records_written(), 2);
 }
 
@@ -425,17 +473,17 @@ TEST_F(WriterTest, EmptyPackedBatchAddsNoAnnotationOnlyRecords)
     EXPECT_EQ(writer.records_written(), 0);
     writer.write_packed_record({});
     EXPECT_EQ(writer.records_written(), 1);
-    writer.finish();
+    writer.close();
 }
 
-TEST_P(WriterFormats, AcceptsDataAfterEmptyFinish)
+TEST_P(WriterFormats, AcceptsDataAfterEmptyClose)
 {
     info.format = GetParam();
     auto w = Writer::create(path, info);
-    EXPECT_THROW(w.finish(), Error);
+    EXPECT_THROW(w.close(), Error);
     std::int32_t data[6]{};
     w.write_record(data);
-    w.finish();
+    w.close();
 }
 
 TEST_F(WriterTest, RejectsReservedAnnotationLabels)
@@ -459,7 +507,7 @@ TEST_F(WriterTest, WritesExtendedAnnotationCapacity)
     std::int32_t data[6]{};
     w.write_record(data);
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(512, 'a')});
-    w.finish();
+    w.close();
     EXPECT_NE(contents(path).find(std::string(512, 'a') + '\x14'), std::string::npos);
 }
 
@@ -470,7 +518,7 @@ TEST_F(WriterTest, FormatsAncientBirthdate)
     auto w = Writer::create(path, young);
     std::int32_t data[6]{};
     w.write_record(data);
-    w.finish();
+    w.close();
     EXPECT_NE(contents(path).find("01-JAN-0001"), std::string::npos);
 }
 
@@ -503,7 +551,7 @@ TEST_F(WriterTest, PreservesSmallNonzeroLimitsWhenReducingHeaderPrecision)
     EXPECT_NEAR(range.min, -1.234567891e-12, 5e-14);
     EXPECT_EQ(range.max, 123.0);
     writer.write_record(std::array<double, 6>{range.min, 0, range.max, 0, 0, 0});
-    writer.finish();
+    writer.close();
     const auto bytes = contents(path);
     EXPECT_EQ(sample(bytes, 1024), -100);
     EXPECT_EQ(sample(bytes, 1028), 100);
@@ -515,7 +563,7 @@ TEST_F(WriterTest, WritesAnnotationOnlyRecording)
     auto w = Writer::create(path, only);
     for (int i = 0; i < 20; ++i)
         w.add_annotation({std::chrono::nanoseconds{i}, {}, "latin\xe9"});
-    w.finish();
+    w.close();
     EXPECT_GT(w.records_written(), 0);
     EXPECT_NE(contents(path).find("latin\xe9"), std::string::npos);
 }
@@ -533,7 +581,7 @@ TEST_F(WriterTest, PacksAnnotationsAcrossSignalsAndRecords)
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(22, 'a')});
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(27, 'b')});
     w.add_annotation({std::chrono::nanoseconds{}, {}, "c"});
-    w.finish();
+    w.close();
     EXPECT_EQ(w.records_written(), 2);
 
     const auto bytes = contents(path);
@@ -552,10 +600,10 @@ TEST_F(WriterTest, RecoversFromInsufficientAnnotationCapacity)
     w.write_record(data);
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(22, 'a')});
     w.add_annotation({std::chrono::nanoseconds{}, {}, "later"});
-    EXPECT_THROW(w.finish(), Error);
+    EXPECT_THROW(w.close(), Error);
     EXPECT_EQ(w.records_written(), 1);
     w.write_record(data);
-    w.finish();
+    w.close();
     EXPECT_EQ(w.records_written(), 2);
     EXPECT_NE(contents(path).find("later"), std::string::npos);
 }
@@ -566,7 +614,7 @@ TEST_F(WriterTest, RejectsOversizedAnnotation)
     opts.annotation_bytes_per_signal = 32;
     auto w = Writer::create(path, RecordingInfo{}, opts);
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(23, 'a')});
-    EXPECT_THROW(w.finish(), Error);
+    EXPECT_THROW(w.close(), Error);
     EXPECT_EQ(w.records_written(), 0);
 }
 
@@ -584,7 +632,7 @@ TEST_F(WriterTest, WritesTinyPhysicalRange)
     auto w = Writer::create(path, tiny);
     std::int32_t data[6]{};
     w.write_record(data);
-    w.finish();
+    w.close();
 }
 
 TEST_F(WriterTest, InterpolatesHugePhysicalRange)
@@ -596,7 +644,7 @@ TEST_F(WriterTest, InterpolatesHugePhysicalRange)
     auto w = Writer::create(path, huge);
     double data[] = {-1e308, 0, 1e308, -1e308, 0, 1e308};
     w.write_record(data);
-    w.finish();
+    w.close();
 
     auto b = contents(path);
     EXPECT_EQ(sample(b, 1024), -100);
@@ -611,7 +659,7 @@ TEST_F(WriterTest, WritesZeroDurationAnnotationRecords)
     auto w = Writer::create(path, only);
     for (int i = 0; i < 30; ++i)
         w.add_annotation({std::chrono::nanoseconds{i}, std::chrono::nanoseconds{0}, "zero duration"});
-    w.finish();
+    w.close();
     EXPECT_GT(w.records_written(), 1);
     EXPECT_EQ(contents(path).substr(244, 8), "0       ");
 }
@@ -628,7 +676,7 @@ TEST_F(WriterTest, WritesPackedAndShortBdfRecords)
     w.write_packed_record(packed);
     std::int16_t short_data[] = {-101, 0, 101, -101, 0, 101};
     w.write_record(short_data);
-    w.finish();
+    w.close();
 
     const auto b = contents(path);
     EXPECT_EQ(b.substr(1024, sizeof(packed)), std::string(reinterpret_cast<const char*>(packed), sizeof(packed)));
