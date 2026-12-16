@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -99,41 +100,16 @@ public:
 
     /// Append a batch in file order. Each channel contributes the same number of whole records
     /// on its native sample grid. Channels may use different input types.
-    void write_signals(std::span<const SignalSamples> channels)
+    void write_signals(std::span<const SignalSamples> channels) { write_signals_impl(channels); }
+
+    /// Append channels of a single sample type, each on its native sample grid.
+    template<class R>
+        requires std::ranges::contiguous_range<const R> && std::ranges::sized_range<const R> &&
+                 SampleRange<std::ranges::range_value_t<const R>>
+    void write_signals(const R& channels)
     {
-        ensure_open();
-        if (next_signal_) throw Error("cannot write signals during a partially written record");
-        if (channels.size() != info_.signals.size()) throw Error("expected one sample array per waveform channel");
-
-        std::size_t records = 0;
-        for (std::size_t i = 0; i < channels.size(); ++i) {
-            const auto size = std::visit([](auto values) { return values.size(); }, channels[i]);
-            const auto per_record = info_.signals[i].samples_per_record;
-            if (size % per_record)
-                throw Error("channel " + std::to_string(i) + " has " + std::to_string(size) +
-                            " samples; expected a multiple of " + std::to_string(per_record));
-
-            const auto count = size / per_record;
-            if (i && count != records)
-                throw Error("channel " + std::to_string(i) + " has " + std::to_string(count) + " records; expected " +
-                            std::to_string(records));
-            records = count;
-        }
-        check_record_batch_size(records);
-
-        if (options_.non_finite == NonFinitePolicy::reject) {
-            for (const auto& channel : channels)
-                std::visit([](auto values) { detail::validate_finite_samples(values); }, channel);
-        }
-
-        // Submit every chunk, including the tail, before this call returns.
-        const auto per_write = (std::max)(std::size_t{1}, chunk_bytes / layout_.record_bytes);
-        for (std::size_t first = 0; first < records;) {
-            const auto count = (std::min)(per_write, records - first);
-            encode_signal_chunk(channels, first, count);
-            write_record_chunk(record_buffer_.data(), count);
-            first += count;
-        }
+        using Channel = std::ranges::range_value_t<const R>;
+        write_signals_impl(std::span<const Channel>{channels});
     }
 
     /// Append one packed little-endian waveform record, excluding annotation channels.
@@ -347,7 +323,58 @@ private:
         return block;
     }
 
-    void encode_signal_chunk(std::span<const SignalSamples> channels, std::size_t first, std::size_t count)
+    template<class F, class Channel>
+    static auto visit_samples(F fn, const Channel& channel)
+    {
+        if constexpr (std::same_as<Channel, SignalSamples>) {
+            return std::visit(fn, channel);
+        }
+        else {
+            using T = std::ranges::range_value_t<const Channel>;
+            return fn(std::span<const T>{channel});
+        }
+    }
+
+    template<class Channel>
+    void write_signals_impl(std::span<const Channel> channels)
+    {
+        ensure_open();
+        if (next_signal_) throw Error("cannot write signals during a partially written record");
+        if (channels.size() != info_.signals.size()) throw Error("expected one sample array per waveform channel");
+
+        std::size_t records = 0;
+        for (std::size_t i = 0; i < channels.size(); ++i) {
+            const auto size = visit_samples([](auto values) { return values.size(); }, channels[i]);
+            const auto per_record = info_.signals[i].samples_per_record;
+            if (size % per_record)
+                throw Error("channel " + std::to_string(i) + " has " + std::to_string(size) +
+                            " samples; expected a multiple of " + std::to_string(per_record));
+
+            const auto count = size / per_record;
+            if (i && count != records)
+                throw Error("channel " + std::to_string(i) + " has " + std::to_string(count) + " records; expected " +
+                            std::to_string(records));
+            records = count;
+        }
+        check_record_batch_size(records);
+
+        if (options_.non_finite == NonFinitePolicy::reject) {
+            for (const auto& channel : channels)
+                visit_samples([](auto values) { detail::validate_finite_samples(values); }, channel);
+        }
+
+        // Submit every chunk, including the tail, before this call returns.
+        const auto per_write = (std::max)(std::size_t{1}, chunk_bytes / layout_.record_bytes);
+        for (std::size_t first = 0; first < records;) {
+            const auto count = (std::min)(per_write, records - first);
+            encode_signal_chunk(channels, first, count);
+            write_record_chunk(record_buffer_.data(), count);
+            first += count;
+        }
+    }
+
+    template<class Channel>
+    void encode_signal_chunk(std::span<const Channel> channels, std::size_t first, std::size_t count)
     {
         record_buffer_.resize(count * layout_.record_bytes);
         std::size_t offset = 0;
@@ -355,7 +382,7 @@ private:
             if (i == layout_.annotation_index) offset += layout_.record_bytes - layout_.data_bytes;
             const auto& signal = info_.signals[i];
             const auto n = signal.samples_per_record;
-            std::visit(
+            visit_samples(
                 [&](auto values) {
                     for (std::size_t j = 0; j < count; ++j) {
                         auto* dest = record_buffer_.data() + j * layout_.record_bytes + offset;
