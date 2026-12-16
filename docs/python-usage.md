@@ -2,6 +2,30 @@
 
 [简体中文](python-usage.zh-CN.md) · [Project home](../README.md)
 
+## Write a complete array
+
+```python
+import fastbdf
+import numpy as np
+
+data = np.arange(24, dtype=np.int32).reshape(2, 12)
+fastbdf.write("pair.bdf", data, sample_rate_hz=8, labels=["A", "B"],
+              events=[(0.25, "start"), (1.0, 0.125, "stimulus")])
+with fastbdf.Reader("pair.bdf") as reader:
+    np.testing.assert_array_equal(reader.read_digital("B"), data[1])
+```
+
+`fastbdf.write(path, data, sample_rate_hz=...)` creates or overwrites a file and closes it before returning. Supply one channel or a `(channels, samples)` array. All channels share the rate and optional `unit`. Labels default to `Ch1`, `Ch2`, and so on. Pass `start` as a datetime or Unix nanoseconds. The default is the current UTC time.
+
+- `.edf` and `.bdf` select EDF+ and BDF+. An explicit `format` takes precedence. Classic EDF and BDF cannot store events.
+- `int16` and `int32` are digital codes with one unit per code. Out-of-range codes raise an error. For finite `float32` and `float64` values, the writer chooses a physical range for each row. Physical samples are quantized to the format's digital resolution.
+- Supply events in seconds as `(onset, text)` or `(onset, duration, text)`. You can also pass `reader.events`. The writer reserves space for the encoded text and timing before opening the file.
+- The writer prefers one-second records and adjusts the duration to preserve every sample. The example stores 12 samples per channel in 1.5 seconds. If the count and rate cannot be represented exactly, the call fails before opening the file. No samples are padded or dropped.
+
+Use `Writer` for streaming, different rates, per-channel units or a fixed calibration.
+
+## Read recordings and write mixed rates
+
 `Reader(path)` and `Reader(path, mapped=False)` use positional I/O for every read. To opt in to a read-only memory mapping, use `with fastbdf.Reader(path, mapped=True) as reader:`. The reader maps the file at open and the operating system loads pages on demand. This can speed up repeated short reads from a finished recording. Keep the file unchanged until the reader closes. If the mapping cannot be created, opening raises an error.
 
 If your code passed `mapped=None` for automatic access, omit the argument or pass `mapped=False`.
