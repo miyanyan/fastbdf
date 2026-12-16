@@ -89,29 +89,7 @@ inline std::string birthdate(std::string_view value)
     return extended_date(d);
 }
 
-inline RecordingHeader make_header(RecordingInfo info)
-{
-    RecordingHeader header{.format = info.format,
-                           .start = info.start,
-                           .record_duration = info.record_duration,
-                           .patient = std::move(info.patient),
-                           .recording = std::move(info.recording),
-                           .patient_code = std::move(info.patient_code),
-                           .patient_name = std::move(info.patient_name),
-                           .sex = std::move(info.sex),
-                           .birthdate = std::move(info.birthdate),
-                           .patient_additional = std::move(info.patient_additional),
-                           .admin_code = std::move(info.admin_code),
-                           .technician = std::move(info.technician),
-                           .equipment = std::move(info.equipment),
-                           .recording_additional = std::move(info.recording_additional)};
-    header.signals.reserve(info.signals.size());
-    for (auto& signal : info.signals)
-        header.signals.push_back({std::move(signal)});
-    return header;
-}
-
-inline WriteLayout prepare_layout(RecordingHeader& info, WriterOptions& options)
+inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
 {
     WriteLayout layout;
     const auto& format = format_spec(info.format);
@@ -198,7 +176,7 @@ inline WriteLayout prepare_layout(RecordingHeader& info, WriterOptions& options)
     return layout;
 }
 
-inline std::string encode_header(const RecordingHeader& info, const WriterOptions& options, const WriteLayout& layout)
+inline std::string encode_header(const RecordingInfo& info, const WriterOptions& options, const WriteLayout& layout)
 {
     const auto& format = format_spec(info.format);
     const auto ns = info.signals.size() + options.annotation_signals;
@@ -238,7 +216,7 @@ inline std::string encode_header(const RecordingHeader& info, const WriterOption
     put(fixed_header::signal_count, std::to_string(ns));
 
     std::size_t index = 0;
-    auto write_signal = [&](const SignalHeader& signal) {
+    auto write_signal = [&](const SignalSpec& signal) {
         auto put_field = [&](HeaderField spec, std::string value) {
             h.replace(fixed_header::size + spec.column_offset(ns, index), spec.width,
                       field(std::move(value), spec.width));
@@ -259,11 +237,11 @@ inline std::string encode_header(const RecordingHeader& info, const WriterOption
     for (const auto& signal : signals.first(layout.annotation_index))
         write_signal(signal);
     if (options.annotation_signals) {
-        const SignalHeader annotation{
-            {.label = std::string(format.annotation_label),
-             .physical_range = {-1, 1},
-             .digital_range = format.digital_range},
-            static_cast<std::uint32_t>(options.annotation_bytes_per_signal / layout.sample_bytes)};
+        const SignalSpec annotation{.label = std::string(format.annotation_label),
+                                    .physical_range = {-1, 1},
+                                    .digital_range = format.digital_range,
+                                    .samples_per_record = static_cast<std::uint32_t>(
+                                        options.annotation_bytes_per_signal / layout.sample_bytes)};
         for (std::size_t i = 0; i < options.annotation_signals; ++i)
             write_signal(annotation);
     }

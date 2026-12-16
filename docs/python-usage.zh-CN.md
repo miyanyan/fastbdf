@@ -81,6 +81,8 @@ with fastbdf.Reader("physical.edf") as reader:
 
 每个通道都使用必填关键字 `sample_rate_hz`，包括 `Signal.bdf_status`。从旧接口迁移时，用每记录样本数除以记录时长（秒）。例如每半秒 128 点对应 256 Hz。
 
+`writer.info` 和 `reader.header` 返回只读的 `RecordingInfo` 快照，都能作为新 `Writer` 的配置。新建 `Signal` 的 `samples_per_record` 默认为 0，仅用于查看结果。Writer 会根据采样率和最终时长重新计算样本数，保留原始配置。复用配置不会复制波形、事件或记录数。
+
 省略 `record_duration_ns` 或传入 `fastbdf.AUTO_RECORD_DURATION` 时，Writer 在创建时优先选择 1 秒，其次选择兼容的最短整数秒。如果整秒记录过大，优先选择能整分 1 秒的最长可用时长，再考虑其他能精确表示的时长。自动选择时每条记录包含注释在内，EDF/EDF+ 最多 61,440 字节，BDF/BDF+ 最多 15 MiB。通过 `writer.record_duration_ns` 和 `writer.signals[i].samples_per_record` 查看实际布局。
 
 显式指定时长时，每个通道都必须能写入整数个样本，记录大小沿用 EDFlib 上限。只有纯注释文件可指定零时长。以下示例将记录时长设为 0.5 秒，EEG 每条有 128 个样本，温度每条有 1 个。

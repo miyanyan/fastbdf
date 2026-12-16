@@ -41,6 +41,9 @@ static_assert(!std::is_constructible_v<Reader::Cursor, const Reader&&, std::size
 
 static_assert(std::is_nothrow_move_constructible_v<Writer>);
 static_assert(!std::is_move_assignable_v<Writer>);
+static_assert(std::is_same_v<decltype(std::declval<const Writer&>().info()), const RecordingInfo&>);
+static_assert(std::is_same_v<decltype(std::declval<const Reader&>().header()), const RecordingInfo&>);
+static_assert(std::is_same_v<decltype(std::declval<const Reader&>().signals()), const std::vector<SignalSpec>&>);
 
 template<class R>
 concept CanReadSamples = requires(Reader& reader, Reader::Cursor& cursor, R&& out) {
@@ -445,11 +448,13 @@ TEST_F(NativeTest, SelectsCommonDurationForMixedRates)
     EXPECT_EQ(info.record_duration, auto_record_duration);
     info.add_signal({.label = "EEG", .unit = "uV", .physical_range = {-80, 80}, .sample_rate_hz = 2.5});
     info.add_signal({.label = "Temp", .sample_rate_hz = 1});
+    EXPECT_EQ(info.signals[0].samples_per_record, 0);
     auto writer = Writer::create(path, info);
     EXPECT_EQ(writer.info().record_duration, 2s);
     EXPECT_EQ(writer.info().signals[0].samples_per_record, 5);
     EXPECT_EQ(writer.info().signals[1].samples_per_record, 2);
     EXPECT_EQ(info.record_duration, auto_record_duration);
+    EXPECT_EQ(info.signals[0].samples_per_record, 0);
     writer.write_record(std::array<std::int16_t, 7>{1, 2, 3, 4, 5, 6, 7});
     writer.close();
 
@@ -462,6 +467,38 @@ TEST_F(NativeTest, SelectsCommonDurationForMixedRates)
     EXPECT_EQ(reader.signals()[0].unit, "uV");
     EXPECT_EQ(reader.signals()[0].physical_range.max, 80);
     EXPECT_EQ(reader.sample_count(1), 2);
+}
+
+TEST_F(NativeTest, ReusingRecordingInfoRecalculatesCountsFromRatesAndDuration)
+{
+    RecordingInfo info;
+    info.add_signal({.label = "EEG", .sample_rate_hz = 2.5});
+    const auto source = temp.path() / "original.edf";
+    auto writer = Writer::create(source, info);
+    writer.write_record(std::array<std::int16_t, 5>{});
+    writer.close();
+
+    RecordingInfo copy = Reader(source).header();
+    ASSERT_EQ(copy.signals[0].samples_per_record, 5);
+    copy.record_duration = 1s;
+    const auto target = temp.path() / "copy.edf";
+    EXPECT_THROW(Writer::create(target, copy), Error);
+    EXPECT_FALSE(fs::exists(target));
+
+    copy.signals[0].sample_rate_hz = 4;
+    copy.add_signal({.label = "Temp", .sample_rate_hz = 1});
+    auto second = Writer::create(target, copy);
+    EXPECT_EQ(second.info().signals[0].samples_per_record, 4);
+    EXPECT_EQ(second.info().signals[1].samples_per_record, 1);
+    EXPECT_EQ(copy.signals[0].samples_per_record, 5);
+    EXPECT_EQ(copy.signals[1].samples_per_record, 0);
+    second.write_record(std::array<std::int16_t, 5>{});
+    second.close();
+
+    const Reader reader(target);
+    EXPECT_EQ(reader.sample_rate(0), 4);
+    EXPECT_EQ(reader.signals()[0].samples_per_record, 4);
+    EXPECT_EQ(reader.header().record_duration, 1s);
 }
 
 TEST_F(NativeTest, ResolvesRatesAtCreationAndHonorsExplicitDurations)
@@ -538,6 +575,7 @@ TEST_F(NativeTest, RejectsInvalidAndUnrepresentableRatesBeforeOpeningTheFile)
 {
     const auto path = temp.path() / "invalid.edf";
     RecordingInfo info;
+    EXPECT_THROW(info.add_signal({.label = "missing Hz", .samples_per_record = 10}), Error);
     for (const double hz : {0., -1., std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
         EXPECT_THROW(info.add_signal({.label = "invalid", .sample_rate_hz = hz}), Error);
     EXPECT_TRUE(info.signals.empty());

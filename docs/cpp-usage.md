@@ -106,7 +106,9 @@ writer.close();
 
 例如 2.5 Hz 和 1 Hz 的通道会自动选择 2 秒，每条分别写入 5 点和 2 点。显式设置 `info.record_duration = 1s` 时，2.5 Hz 无法得到整数个样本，`Writer::create` 会在打开目标文件前抛出 `fastbdf::Error`。显式时长沿用 EDFlib 的记录大小上限。只有纯注释文件可指定 `0ns`。
 
-通过 `writer.info().record_duration` 和 `writer.info().signals[i].samples_per_record` 获取实际布局，传入的配置保持不变。`writer.info()` 与 `reader.header()` 都返回 `const fastbdf::RecordingHeader&`，其中的 `SignalHeader` 包含采样率和每记录样本数。
+`writer.info()` 和 `reader.header()` 都返回 `const fastbdf::RecordingInfo&`，通道类型统一为 `SignalSpec`。新建通道的 `samples_per_record` 默认为 0，仅用于查看结果。通过 `writer.info().record_duration` 和 `writer.info().signals[i].samples_per_record` 获取实际布局，原始配置保持不变。
+
+可以直接将 `reader.header()` 传给 `Writer::create` 复用文件配置。要调整时长，先用 `auto info = reader.header();` 复制配置，再修改 `info.record_duration`。创建 Writer 时始终根据采样率和最终时长重新计算样本数，忽略传入的 `samples_per_record`。
 
 `create` 会覆盖目标路径。`info.start` 是一个纳秒精度的时间点，默认取 `system_clock::now()`。EDF+/BDF+ 将整秒写入文件头，将小数秒写入第一条记录的计时标注。普通 EDF/BDF 只保存整秒。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
 

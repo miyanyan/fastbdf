@@ -122,10 +122,10 @@ public:
     Reader& operator=(Reader&&) = default;
 
     /// Parsed metadata owned by this reader, including the fractional start time for Plus files.
-    const RecordingHeader& header() const noexcept { return header_.info; }
+    const RecordingInfo& header() const noexcept { return header_.info; }
 
     /// Waveform channels in file order. The index is the channel ID. Annotations are listed separately.
-    const std::vector<SignalHeader>& signals() const noexcept { return header_.info.signals; }
+    const std::vector<SignalSpec>& signals() const noexcept { return header_.info.signals; }
 
     /// Cached Plus events relative to the first record. In lazy mode the first call parses the events
     /// and can throw Error if the annotation data is malformed.

@@ -835,7 +835,9 @@ def check_rates_and_events(path, file_format):
     )
     temp = fastbdf.Signal("Temp", sample_rate_hz=1)
     assert rate.sample_rate_hz == 2.5
-    assert not hasattr(rate, "samples_per_record")
+    assert rate.samples_per_record == 0
+    with np.testing.assert_raises(AttributeError):
+        rate.samples_per_record = 5
     info = fastbdf.RecordingInfo([rate, temp], format=file_format)
     assert info.record_duration_ns == fastbdf.AUTO_RECORD_DURATION
     for duration, expected_samples in ((2, 5), (4, 10)):
@@ -843,6 +845,11 @@ def check_rates_and_events(path, file_format):
             info.record_duration_ns = 4 * NS_PER_SECOND
         text = "刺激开始" * 6
         with fastbdf.Writer(path, info, annotation_bytes_per_signal=240) as writer:
+            layout = writer.info
+            assert type(layout) is fastbdf.RecordingInfo
+            assert layout.record_duration_ns == writer.record_duration_ns
+            assert layout.signals[0].samples_per_record == expected_samples
+            assert info.signals[0].samples_per_record == 0
             assert writer.record_duration_ns == duration * NS_PER_SECOND
             assert [s.samples_per_record for s in writer.signals] == [
                 expected_samples,
@@ -860,8 +867,10 @@ def check_rates_and_events(path, file_format):
             writer.add_event(onset_s=0.6e-9, text="instant", duration_s=0)
             writer.add_annotation(500_000_000, b"legacy")
         with fastbdf.Reader(path, fastbdf.AnnotationMode.lazy) as reader:
+            header = reader.header
+            assert type(header) is fastbdf.RecordingInfo
             sig = reader.signals[0]
-            assert isinstance(sig, fastbdf.SignalHeader)
+            assert type(sig) is fastbdf.Signal
             assert sig.sample_rate_hz == 2.5
             assert reader.header.record_duration_ns == duration * NS_PER_SECOND
             assert (
@@ -885,6 +894,26 @@ def check_rates_and_events(path, file_format):
         )
         assert events[1:] == [(1e-9, 0.0, "instant"), (0.5, None, "legacy")]
         rejects(getattr, reader, "events")
+        assert (layout.record_count, layout.declared_record_count) == (0, -1)
+        assert (writer.info.record_count, writer.info.declared_record_count) == (1, 1)
+        for snapshot in (layout, header):
+            with np.testing.assert_raises(AttributeError):
+                snapshot.record_duration_ns = NS_PER_SECOND
+            with np.testing.assert_raises(AttributeError):
+                snapshot.subsecond_ns = 0
+            with np.testing.assert_raises(AttributeError):
+                snapshot.patient_code = "changed"
+        with fastbdf.Writer(path.with_stem("copy"), header) as copy:
+            assert copy.info.record_count == 0
+            assert copy.info.start_ns == header.start_ns
+            assert copy.signals[0].samples_per_record == expected_samples
+            copy.write_record(np.zeros(expected_samples + duration, dtype=np.int32))
+    # Reusing the last file's signals with a different duration must ignore its old counts.
+    changed = fastbdf.RecordingInfo(header.signals, format=file_format)
+    with fastbdf.Writer(path.with_stem("changed"), changed) as writer:
+        assert [s.samples_per_record for s in writer.signals] == [5, 2]
+        assert [s.samples_per_record for s in header.signals] == [10, 4]
+        writer.write_record(np.zeros(7, dtype=np.int32))
     for hz in (0, -1, float("nan"), float("inf")):
         rejects(fastbdf.Signal, "bad", sample_rate_hz=hz)
     rejects(fastbdf.Signal, "missing")

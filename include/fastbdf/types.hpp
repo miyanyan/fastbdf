@@ -152,7 +152,7 @@ inline constexpr std::uint32_t trigger_mask = 0x00ffffu;      ///< Bits 0-15: tr
 inline constexpr std::uint32_t system_mask = 0xff0000u;       ///< Bits 16-23: device status.
 } // namespace bdf_status
 
-/// Waveform configuration. The writer resolves the rate against the final record duration.
+/// Waveform metadata shared by readers and writers.
 struct SignalSpec
 {
     std::string label;
@@ -162,7 +162,10 @@ struct SignalSpec
     PhysicalRange physical_range{-1, 1};
     /// An omitted range is resolved against the final format by Writer::create().
     std::optional<DigitalRange> digital_range;
+    /// Required input for writing. Readers derive it from the file layout.
     double sample_rate_hz{};
+    /// Output only. Zero on a new signal. Writer::create() always recalculates this from the rate and duration.
+    std::uint32_t samples_per_record{};
 
     /// Append this signal after the other waveforms. Write signed 24-bit codes
     /// as int32_t samples and use reader.select_unique(bdf_status::label) to read them.
@@ -174,12 +177,6 @@ struct SignalSpec
                 .digital_range = range,
                 .sample_rate_hz = sample_rate_hz};
     }
-};
-
-/// Resolved waveform metadata in Writer::info() and Reader::header().
-struct SignalHeader : SignalSpec
-{
-    std::uint32_t samples_per_record{};
 };
 
 /// Choose a duration at creation. Zero remains available for annotation-only files.
@@ -220,9 +217,10 @@ inline std::string_view trim_spaces(std::string_view s)
         s.remove_suffix(1);
     return s;
 }
+} // namespace detail
 
-template<class Signal>
-struct Recording
+/// File metadata supplied to Writer::create() or returned by Writer::info() and Reader::header().
+struct RecordingInfo
 {
     Format format = Format::edf_plus;
     /// Plus formats store the fraction in the first record's timekeeping annotation.
@@ -243,7 +241,7 @@ struct Recording
     std::string equipment;
     std::string recording_additional;
 
-    std::vector<Signal> signals;
+    std::vector<SignalSpec> signals;
 
     /// Fractional part of the recording start in the range [0, 1 second).
     std::chrono::nanoseconds subsecond() const noexcept
@@ -255,20 +253,12 @@ struct Recording
 
     /// Add a waveform in file order. The duration can still change before creation.
     void add_signal(SignalSpec signal)
-        requires std::same_as<Signal, SignalSpec>
     {
         if (!(std::isfinite)(signal.sample_rate_hz) || signal.sample_rate_hz <= 0)
             throw Error("sample_rate_hz must be finite and positive");
         signals.push_back(std::move(signal));
     }
 };
-} // namespace detail
-
-/// Configuration supplied to Writer::create().
-using RecordingInfo = detail::Recording<SignalSpec>;
-
-/// File metadata after resolving the duration and per-channel sample counts.
-using RecordingHeader = detail::Recording<SignalHeader>;
 
 /// A Plus event with an onset relative to the first record, optional duration and text.
 struct Annotation

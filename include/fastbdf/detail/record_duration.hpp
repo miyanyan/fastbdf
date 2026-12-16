@@ -51,7 +51,7 @@ inline std::int64_t period_ticks(double hz, std::int64_t scale, std::int64_t lim
     return current;
 }
 
-inline std::chrono::nanoseconds choose_record_duration(std::span<const SignalHeader> signals, std::size_t budget)
+inline std::chrono::nanoseconds choose_record_duration(std::span<const SignalSpec> signals, std::size_t budget)
 {
     using namespace std::chrono;
     const auto sample_count = [&](nanoseconds duration) -> std::size_t {

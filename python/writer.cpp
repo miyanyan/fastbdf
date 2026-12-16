@@ -19,17 +19,20 @@
 
 #include <fastbdf/writer.hpp>
 
+#include "recording_info.hpp"
+
 namespace nb = nanobind;
 using namespace nb::literals;
 using namespace fastbdf;
 
 namespace
 {
-RecordingInfo recording_info(std::vector<SignalSpec> signals, Format format, std::int64_t duration_ns, nb::object start)
+PythonRecordingInfo recording_info(std::vector<SignalSpec> signals, Format format, std::int64_t duration_ns,
+                                   nb::object start)
 {
     using namespace std::chrono;
-    RecordingInfo info{.format = format, .record_duration = nanoseconds{duration_ns}};
-    info.signals = std::move(signals);
+    PythonRecordingInfo info{
+        {.format = format, .record_duration = nanoseconds{duration_ns}, .signals = std::move(signals)}};
 
     if (nb::isinstance<nb::int_>(start)) {
         info.start = sys_time<nanoseconds>{nanoseconds{nb::cast<std::int64_t>(start)}};
@@ -47,6 +50,17 @@ RecordingInfo recording_info(std::vector<SignalSpec> signals, Format format, std
                      minutes{field("minute")} + seconds{field("second")} + microseconds{field("microsecond")};
     }
     return info;
+}
+
+nb::object start_datetime(const PythonRecordingInfo& info)
+{
+    using namespace std::chrono;
+    const auto day = floor<days>(info.start);
+    const year_month_day date{day};
+    const hh_mm_ss time{floor<microseconds>(info.start) - day};
+    return nb::module_::import_("datetime")
+        .attr("datetime")(int(date.year()), unsigned(date.month()), unsigned(date.day()), time.hours().count(),
+                          time.minutes().count(), time.seconds().count(), time.subseconds().count());
 }
 
 template<class T, class... Shape>
@@ -185,7 +199,7 @@ void bind_sample_writes(nb::class_<PythonWriter>& cls)
                 if (input.ndim() == 2) {
                     const auto& channels = writer.info().signals;
                     if (input.shape(0) != channels.size() ||
-                        !std::ranges::all_of(channels, [&](const SignalHeader& signal) {
+                        !std::ranges::all_of(channels, [&](const SignalSpec& signal) {
                             return input.shape(1) == signal.samples_per_record;
                         }))
                         throw nb::value_error(
@@ -230,38 +244,58 @@ void bind_writer(nb::module_& m)
         .value("reject", NonFinitePolicy::reject)
         .value("clamp", NonFinitePolicy::clamp);
 
-    nb::class_<RecordingInfo>(m, "RecordingInfo")
+    nb::class_<PythonRecordingInfo> info_class(m, "RecordingInfo");
+    info_class
         .def(nb::new_(&recording_info), "signals"_a, nb::kw_only(), "format"_a,
              "record_duration_ns"_a = auto_record_duration.count(), "start"_a = nb::none(),
              "Omit record_duration_ns to select a common duration at writer creation, preferring one second. "
              "An explicit duration must give a whole number of samples for each signal. "
              "start defaults to the current UTC time. Pass a datetime's displayed calendar fields or integer Unix "
              "nanoseconds.")
+        .def_ro("format", &PythonRecordingInfo::format)
+        .def_ro("signals", &PythonRecordingInfo::signals)
+        .def_prop_ro("start", &start_datetime, nb::sig("def start(self) -> datetime.datetime"),
+                     "Date and time truncated to microseconds.")
+        .def_prop_ro(
+            "start_ns", [](const PythonRecordingInfo& info) { return info.start.time_since_epoch().count(); },
+            "Full timestamp in nanoseconds since 1970-01-01, with no time-zone conversion.")
+        .def_ro("record_count", &PythonRecordingInfo::record_count)
+        .def_ro("declared_record_count", &PythonRecordingInfo::declared_record_count)
+        .def_ro("ignored_tail_bytes", &PythonRecordingInfo::ignored_tail_bytes)
+        .def_ro("discontinuous", &PythonRecordingInfo::discontinuous)
         .def_prop_rw(
-            "record_duration_ns", [](const RecordingInfo& info) { return info.record_duration.count(); },
-            [](RecordingInfo& info, std::int64_t ns) { info.record_duration = std::chrono::nanoseconds{ns}; })
-        .def_rw("patient", &RecordingInfo::patient)
-        .def_rw("recording", &RecordingInfo::recording)
-        .def_rw("patient_code", &RecordingInfo::patient_code)
-        .def_rw("patient_name", &RecordingInfo::patient_name)
-        .def_rw("sex", &RecordingInfo::sex)
-        .def_rw("birthdate", &RecordingInfo::birthdate)
-        .def_rw("patient_additional", &RecordingInfo::patient_additional)
-        .def_rw("admin_code", &RecordingInfo::admin_code)
-        .def_rw("technician", &RecordingInfo::technician)
-        .def_rw("equipment", &RecordingInfo::equipment)
-        .def_rw("recording_additional", &RecordingInfo::recording_additional)
+            "record_duration_ns", [](const PythonRecordingInfo& info) { return info.record_duration.count(); },
+            [](PythonRecordingInfo& info, std::int64_t ns) {
+                info.writable().record_duration = std::chrono::nanoseconds{ns};
+            })
         .def_prop_rw(
-            "subsecond_ns", [](const RecordingInfo& info) { return info.subsecond().count(); },
-            [](RecordingInfo& info, std::int64_t ns) {
+            "subsecond_ns", [](const PythonRecordingInfo& info) { return info.subsecond().count(); },
+            [](PythonRecordingInfo& info, std::int64_t ns) {
                 using namespace std::chrono;
+                auto& config = info.writable();
                 if (ns < 0 || nanoseconds{ns} >= seconds{1}) throw nb::value_error("subsecond_ns must be in [0, 1e9)");
-                info.start = floor<seconds>(info.start) + nanoseconds{ns};
+                config.start = floor<seconds>(config.start) + nanoseconds{ns};
             });
+    const auto text_field = [&](const char* name, std::string RecordingInfo::* field) {
+        info_class.def_prop_rw(
+            name, [field](const PythonRecordingInfo& info) { return info.*field; },
+            [field](PythonRecordingInfo& info, std::string value) { info.writable().*field = std::move(value); });
+    };
+    text_field("patient", &RecordingInfo::patient);
+    text_field("recording", &RecordingInfo::recording);
+    text_field("patient_code", &RecordingInfo::patient_code);
+    text_field("patient_name", &RecordingInfo::patient_name);
+    text_field("sex", &RecordingInfo::sex);
+    text_field("birthdate", &RecordingInfo::birthdate);
+    text_field("patient_additional", &RecordingInfo::patient_additional);
+    text_field("admin_code", &RecordingInfo::admin_code);
+    text_field("technician", &RecordingInfo::technician);
+    text_field("equipment", &RecordingInfo::equipment);
+    text_field("recording_additional", &RecordingInfo::recording_additional);
 
     nb::class_<PythonWriter> cls(m, "Writer");
-    cls.def(nb::init<const std::filesystem::path&, const RecordingInfo&, std::size_t, std::size_t, AnnotationPosition,
-                     NonFinitePolicy>(),
+    cls.def(nb::init<const std::filesystem::path&, const PythonRecordingInfo&, std::size_t, std::size_t,
+                     AnnotationPosition, NonFinitePolicy>(),
             "path"_a, "info"_a, nb::kw_only(), "annotation_signals"_a = WriterOptions{}.annotation_signals,
             "annotation_bytes_per_signal"_a = WriterOptions{}.annotation_bytes_per_signal,
             "annotation_position"_a = WriterOptions{}.annotation_position, "non_finite"_a = WriterOptions{}.non_finite,
@@ -280,6 +314,15 @@ void bind_writer(nb::module_& m)
             "exc_type"_a.none(), "exc_value"_a.none(), "traceback"_a.none())
         .def("close", &PythonWriter::close, "Finalize annotations and record count, then close. Safe to repeat.")
         .def("flush", [](PythonWriter& self) { self.get().flush(); })
+        .def_prop_ro(
+            "info",
+            [](PythonWriter& self) {
+                const auto& writer = self.get();
+                const auto count = writer.records_written();
+                const auto declared = writer.is_open() ? -1 : static_cast<std::int64_t>(count);
+                return PythonRecordingInfo::snapshot(writer.info(), count, declared);
+            },
+            "Read-only snapshot with the resolved record duration and per-channel sample counts.")
         .def_prop_ro("record_duration_ns", [](PythonWriter& self) { return self.get().info().record_duration.count(); })
         .def_prop_ro("signals", [](PythonWriter& self) { return self.get().info().signals; })
         .def_prop_ro("records_written", [](PythonWriter& self) { return self.get().records_written(); })

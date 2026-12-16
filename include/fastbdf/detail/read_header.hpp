@@ -17,7 +17,7 @@ namespace fastbdf::detail
 
 struct Channel
 {
-    SignalHeader spec;
+    SignalSpec spec;
     std::uint64_t offset{};
     bool annotation{};
 };
@@ -25,7 +25,7 @@ struct Channel
 struct ReadHeader
 {
     // The recording start comes from the file header.
-    RecordingHeader info{.start = {}};
+    RecordingInfo info{.start = {}};
     std::vector<Channel> channels;
     std::vector<std::size_t> data_channels;
     std::uint64_t records{};
@@ -98,7 +98,7 @@ inline std::chrono::year_month_day parse_extended_date(std::string_view text, co
     return date;
 }
 
-inline void parse_identification(RecordingHeader& info)
+inline void parse_identification(RecordingInfo& info)
 {
     if (info.format != Format::edf_plus && info.format != Format::bdf_plus) return;
 

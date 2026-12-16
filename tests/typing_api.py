@@ -13,7 +13,9 @@ def check_reader(path: Path) -> None:
     with fastbdf.Reader(
         path, record_count_policy=fastbdf.RecordCountPolicy.infer
     ) as reader:
+        assert_type(reader.header, fastbdf.RecordingInfo)
         assert_type(reader.header.start, datetime)
+        assert_type(reader.header.signals[0], fastbdf.Signal)
         assert_type(reader.header.record_duration_ns, int)
         assert_type(reader.signals[0].samples_per_record, int)
         assert_type(reader.signals[0].sample_rate_hz, float)
@@ -64,6 +66,7 @@ def check_reader(path: Path) -> None:
 def check_writer(path: Path) -> None:
     eeg = fastbdf.Signal("EEG", sample_rate_hz=4)
     assert_type(eeg.sample_rate_hz, float)
+    assert_type(eeg.samples_per_record, int)
     status = fastbdf.Signal.bdf_status(sample_rate_hz=4)
     assert_type(status.sample_rate_hz, float)
     info = fastbdf.RecordingInfo(
@@ -75,7 +78,9 @@ def check_writer(path: Path) -> None:
     info.patient_code = "X"
     with fastbdf.Writer(path, info, non_finite=fastbdf.NonFinitePolicy.clamp) as writer:
         assert_type(writer.record_duration_ns, int)
-        assert_type(writer.signals[0], fastbdf.SignalHeader)
+        assert_type(writer.info, fastbdf.RecordingInfo)
+        assert_type(writer.info.signals[0], fastbdf.Signal)
+        assert_type(writer.signals[0], fastbdf.Signal)
         assert_type(writer.signals[0].samples_per_record, int)
         channels = [np.zeros(4, np.float32), np.ones(4, np.float32)]
         assert_type(writer.write_signals(signals=channels), None)
@@ -101,7 +106,9 @@ def check_rejections(
     fastbdf.Reader("input.edf", record_count_policy="infer")  # type: ignore[arg-type]
     fastbdf.Reader("input.edf", record_count_policy="guess")  # type: ignore[arg-type]
     fastbdf.Writer("output.edf", info, non_finite="clamp")  # type: ignore[arg-type]
-    reader.header.patient = "X"  # type: ignore[misc]
+    reader.header.record_count = 1  # type: ignore[misc]
+    writer.info = info  # type: ignore[misc]
+    writer.signals[0].samples_per_record = 4  # type: ignore[misc]
     writer.closed = True  # type: ignore[misc]
     reader.read_physical(0, dtype=np.int32)  # type: ignore[arg-type]
     reader.read_digital_window(["EEG"], 0, 100)  # type: ignore[list-item]

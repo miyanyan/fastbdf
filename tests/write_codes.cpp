@@ -22,7 +22,7 @@ using Codes = std::vector<int>;
 
 // A record contains consecutive channel blocks. Read each file through both
 // libraries and compare to explicit codes, including the returned sample count.
-void check_codes(const std::filesystem::path& path, const RecordingHeader& info, const std::vector<Codes>& records)
+void check_codes(const std::filesystem::path& path, const RecordingInfo& info, const std::vector<Codes>& records)
 {
     SCOPED_TRACE(path.string());
     Reader reader(path);

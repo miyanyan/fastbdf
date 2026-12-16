@@ -81,6 +81,8 @@ Use `enumerate(reader.signals)` to see waveform channel IDs and properties in fi
 
 Use the required keyword `sample_rate_hz` for each channel, including `Signal.bdf_status`. To migrate from a sample count, divide the old count by the record duration in seconds. For example, 128 samples every half second means 256 Hz.
 
+`writer.info` and `reader.header` return read-only `RecordingInfo` snapshots. You can reuse either snapshot as the configuration for a new `Writer`. A new `Signal` has `samples_per_record == 0`. The writer always computes this output from the rate and final duration, leaving the original configuration unchanged. Reusing metadata does not copy samples, events or record counts.
+
 Omit `record_duration_ns` or use `fastbdf.AUTO_RECORD_DURATION` for automatic selection. At creation the writer prefers one second, then the shortest compatible whole number of seconds. If that record would be too large, it prefers the longest exact subdivision of a second that fits, then other representable durations. Including annotation space, automatic records are limited to 61,440 bytes for EDF/EDF+ and 15 MiB for BDF/BDF+. Inspect `writer.record_duration_ns` and `writer.signals[i].samples_per_record` for the resolved layout.
 
 An explicit duration must work for every channel. It retains the EDFlib record size limit. Only annotation-only files can use zero. This example sets half-second records with 128 EEG samples and one temperature sample.
