@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -27,9 +28,8 @@ inline std::uint32_t samples_at(double hz, std::chrono::nanoseconds duration)
 
 inline constexpr std::int64_t max_record_seconds = max_decimal_count(fixed_header::record_duration);
 
-// Like Fraction.limit_denominator, find the closest fraction whose denominator
-// fits the eight-character duration field. Only the denominator is needed.
-inline std::int64_t rate_denominator(double hz)
+// Like Fraction.limit_denominator, find the closest fraction with a bounded denominator.
+inline std::int64_t rate_denominator(double hz, std::int64_t max_denominator)
 {
     std::int64_t previous = 0, current = 1;
     double a = 1, b = std::fmod(hz, 1.0);
@@ -38,7 +38,7 @@ inline std::int64_t rate_denominator(double hz)
         // but fmod returns the remainder for a quotient of 24.
         const auto remainder = std::fmod(a, b);
         const auto quotient = std::round((a - remainder) / b);
-        const auto limit = (max_record_seconds - previous) / current;
+        const auto limit = (max_denominator - previous) / current;
         if (quotient > limit) {
             // Compare the last convergent with the closest intermediate fraction.
             const auto other = previous + limit * current;
@@ -55,12 +55,21 @@ inline std::int64_t rate_denominator(double hz)
 
 inline std::chrono::seconds choose_record_duration(std::span<SignalSpec> signals)
 {
+    // Every denominator must fit a common record, including the fastest channel's
+    // rounded sample count. Allow half a sample so rounding at the limit is safe.
+    constexpr auto max_samples = max_decimal_count(signal_header::samples_per_record);
+    double fastest = 1;
+    for (const auto& signal : signals)
+        fastest = (std::max)(fastest, signal.sample_rate_hz);
+    const auto limit = (std::min)(max_record_seconds, static_cast<std::int64_t>((max_samples + 0.5) / fastest));
+    if (!limit) throw Error("Sample count exceeds eight digits; specify a shorter record_duration");
+
     std::int64_t seconds = 1;
     for (auto& signal : signals) {
         auto& hz = signal.sample_rate_hz;
-        const auto denominator = rate_denominator(hz);
+        const auto denominator = rate_denominator(hz, limit);
         const auto rate = std::round(hz * denominator) / denominator;
-        if (hz < 1.0 / max_record_seconds || std::abs(hz - rate) >= 1e-12)
+        if (rate <= 0 || std::abs(hz - rate) >= 1e-12)
             throw Error("Cannot represent sample_rate_hz for '" + signal.label + "' with an automatic record duration");
         hz = rate;
         // Both factors have at most eight digits, so their product fits int64_t.

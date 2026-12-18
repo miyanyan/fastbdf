@@ -576,7 +576,7 @@ TEST_F(NativeTest, CombinesReducedRateDenominatorsInWholeSeconds)
     subsecond.close();
 }
 
-TEST_F(NativeTest, RoundTripsLargeRecordsAndReadsShortWindows)
+TEST_F(NativeTest, RoundTripsLargeRecordsAndReadsShortAndFullWindows)
 {
     constexpr std::size_t rate = 2'621'441;
     for (auto format : {Format::edf_plus, Format::bdf_plus}) {
@@ -605,6 +605,14 @@ TEST_F(NativeTest, RoundTripsLargeRecordsAndReadsShortWindows)
         std::vector<std::vector<std::int32_t>> rows;
         reader.read_digital_into(reader.select_unique({"A", "B"}), {1s, 1s + 1ns}, rows);
         EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{17}, {-23}}));
+
+        reader.read_digital_into(reader.select_unique({"A", "B"}), {0s, 2s}, rows);
+        for (std::size_t channel = 0; channel < 2; ++channel) {
+            const auto expected = std::span(data).subspan(channel * rate, rate);
+            ASSERT_EQ(rows[channel].size(), 2 * rate);
+            EXPECT_TRUE(std::ranges::equal(std::span(rows[channel]).first(rate), expected));
+            EXPECT_TRUE(std::ranges::equal(std::span(rows[channel]).last(rate), expected));
+        }
     }
 }
 
@@ -622,6 +630,49 @@ TEST_F(NativeTest, WholeSecondDurationMustFitTheHeader)
     info.add_signal({.label = "B", .sample_rate_hz = 1.0 / 99999998});
     EXPECT_THROW(Writer::create(path, info), Error);
     EXPECT_EQ(Reader(path).header().record_duration, 99999999s);
+}
+
+TEST_F(NativeTest, AutomaticDurationBoundsFractionsByTheFastestSampleCount)
+{
+    const auto path = temp.path() / "bounded.edf";
+    RecordingInfo info;
+    info.add_signal({.label = "A", .sample_rate_hz = 512.0001000000009});
+    auto writer = Writer::create(path, info);
+    EXPECT_EQ(writer.info().record_duration, 10000s);
+    EXPECT_EQ(writer.info().signals[0].sample_rate_hz, 512.0001);
+    EXPECT_EQ(writer.info().signals[0].samples_per_record, 5'120'001);
+    writer.write_record(std::vector<std::int16_t>(5'120'001));
+    writer.close();
+    EXPECT_DOUBLE_EQ(Reader(path).sample_rate(0), 512.0001);
+
+    // Even the first channel's denominator must leave room for the faster channel.
+    info.signals[0].sample_rate_hz = 0.0001000000009;
+    info.add_signal({.label = "B", .sample_rate_hz = 512});
+    auto mixed = Writer::create(path, info);
+    EXPECT_EQ(mixed.info().record_duration, 10000s);
+    EXPECT_EQ(mixed.info().signals[0].samples_per_record, 1);
+    EXPECT_EQ(mixed.info().signals[1].samples_per_record, 5'120'000);
+    mixed.write_record(std::vector<std::int16_t>(5'120'001));
+    mixed.close();
+}
+
+TEST_F(NativeTest, AutomaticDurationAcceptsPositiveApproximationsAtTheDurationLimit)
+{
+    const auto path = temp.path() / "minimum-rate.edf";
+    constexpr double minimum = 1.0 / 99'999'999;
+    for (const auto hz : {minimum - 5e-13, 1.0 / 100'000'000}) {
+        RecordingInfo info;
+        info.add_signal({.label = "A", .sample_rate_hz = hz});
+        auto writer = Writer::create(path, info);
+        EXPECT_EQ(writer.info().record_duration, 99'999'999s);
+        EXPECT_EQ(writer.info().signals[0].sample_rate_hz, minimum);
+        EXPECT_EQ(writer.info().signals[0].samples_per_record, 1);
+        writer.write_record(std::array<std::int16_t, 1>{});
+        writer.close();
+        info.record_duration = 99'999'999s;
+        EXPECT_THROW(Writer::create(path, info), Error);
+        EXPECT_DOUBLE_EQ(Reader(path).sample_rate(0), minimum);
+    }
 }
 
 TEST_F(NativeTest, AutomaticDurationNormalizesNoisyFractionalRates)
@@ -716,7 +767,7 @@ TEST_F(NativeTest, RejectsInvalidAndUnrepresentableRatesBeforeOpeningTheFile)
     for (const double hz : {0., -1., std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
         EXPECT_THROW(info.add_signal({.label = "invalid", .sample_rate_hz = hz}), Error);
     EXPECT_TRUE(info.signals.empty());
-    for (const auto hz : {0., 1e-80, 1e80, 1.0 / 100000000, 2.5 + 2e-12}) {
+    for (const auto hz : {0., 1e-80, 1e80, 1.0 / 99'999'999 - 2e-12, 2.5 + 2e-12}) {
         info.signals = {{.label = "invalid", .sample_rate_hz = hz}};
         EXPECT_THROW(Writer::create(path, info), Error);
     }

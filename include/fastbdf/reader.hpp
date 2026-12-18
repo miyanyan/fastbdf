@@ -653,8 +653,7 @@ private:
     WindowRead choose_window_read(std::span<const std::size_t> signals, std::uint64_t selected_bytes,
                                   std::uint64_t record_count, const Rows& result) const
     {
-        // Keep a small window from requiring a buffer as large as an entire oversized record.
-        if (signals.size() == 1 || header_.record_bytes > target_batch_bytes) return WindowRead::per_channel;
+        if (signals.size() == 1) return WindowRead::per_channel;
         if (selected_bytes >= header_.record_bytes / sparse_read_divisor) return WindowRead::whole_records;
         if (record_count < 3 || selected_bytes > target_batch_bytes) return WindowRead::per_channel;
 
@@ -752,6 +751,7 @@ private:
         const auto offset = channel(first_id).offset;
         const auto prefix = grouped ? 0 : offset;
         const auto capacity = detail::product(batch, stride) - prefix;
+        if (capacity > std::vector<char>{}.max_size()) throw Error("Data record too large");
         auto buffer = std::make_unique_for_overwrite<char[]>(static_cast<std::size_t>(capacity));
         for (auto r = first_record; r < end_record;) {
             const auto n = (std::min)(batch, end_record - r);
