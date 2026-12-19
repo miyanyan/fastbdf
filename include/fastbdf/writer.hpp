@@ -91,6 +91,7 @@ public:
         using T = std::ranges::range_value_t<const R>;
         const std::span<const T> samples{input};
         ensure_open();
+        require_complete_chunk();
         if (next_signal_ || samples.size() != layout_.data_bytes / layout_.sample_bytes)
             throw Error("record sample count or channel order mismatch");
 
@@ -103,6 +104,47 @@ public:
             pos += signal.samples_per_record;
         }
         emit_record(record_buffer_.data());
+    }
+
+    /// Append any number of samples per channel, grouped by channel in file order.
+    /// All channels must share a rate. Keep an incomplete record until the next write_chunk().
+    template<SampleRange R>
+    void write_chunk(const R& input)
+    {
+        using T = std::ranges::range_value_t<const R>;
+        const std::span<const T> samples{input};
+        ensure_open();
+        if (next_signal_) throw Error("finish writing the current record with write_samples before write_chunk");
+        const auto channels = info_.signals.size();
+        if (!channels || samples.size() % channels)
+            throw Error("write_chunk requires an equal number of samples per waveform channel");
+        const std::size_t per_record = info_.signals.front().samples_per_record;
+        for (const auto& signal : info_.signals) {
+            if (signal.samples_per_record != per_record)
+                throw Error("write_chunk requires equal sample rates; use write_signals for mixed rates");
+        }
+
+        const auto width = samples.size() / channels;
+        if (!width) return;
+        // Validate even the last partial record before modifying the buffered samples.
+        check_record_batch_size(1 + (buffered_per_channel_ + width - 1) / per_record);
+        if (options_.non_finite == NonFinitePolicy::reject) detail::validate_finite_samples(samples);
+        record_buffer_.resize(layout_.data_bytes);
+        for (std::size_t offset = 0; offset < width;) {
+            const auto count = (std::min)(per_record - buffered_per_channel_, width - offset);
+            for (std::size_t i = 0; i < channels; ++i) {
+                auto* dest = record_buffer_.data() + (i * per_record + buffered_per_channel_) * layout_.sample_bytes;
+                detail::encode_channel(layout_.sample_bytes, samples.subspan(i * width + offset, count),
+                                       info_.signals[i], dest);
+            }
+            if (buffered_per_channel_ + count == per_record) {
+                emit_record(record_buffer_.data());
+                buffered_per_channel_ = 0;
+            }
+            else
+                buffered_per_channel_ += count;
+            offset += count;
+        }
     }
 
     /// One borrowed input channel. Integers are digital codes and floats are physical values.
@@ -127,6 +169,7 @@ public:
     void write_packed_record(std::span<const std::byte> bytes)
     {
         ensure_open();
+        require_complete_chunk();
         if (next_signal_ || bytes.size() != layout_.data_bytes)
             throw Error("packed record size or channel order mismatch");
         emit_record(reinterpret_cast<const char*>(bytes.data()));
@@ -136,6 +179,7 @@ public:
     void write_packed_records(std::span<const std::byte> bytes)
     {
         ensure_open();
+        require_complete_chunk();
         if (next_signal_) throw Error("cannot write packed records during a partially written record");
         if (bytes.empty()) return;
         if (!layout_.data_bytes || bytes.size() % layout_.data_bytes)
@@ -191,6 +235,7 @@ public:
     {
         check_io();
         if (!is_open()) return;
+        require_complete_chunk();
         if (next_signal_) throw Error("cannot close a partially written data record");
         const bool generate_records = info_.signals.empty() && records_ == 0;
         if (!records_ && !generate_records) throw Error("cannot close without at least one data record");
@@ -235,6 +280,7 @@ private:
     std::size_t channel_offset_{};
     detail::WriteLayout layout_;
     std::size_t next_signal_{};
+    std::size_t buffered_per_channel_{};
     std::uint64_t records_ = 0;
 
     void ensure_open() const
@@ -246,6 +292,14 @@ private:
     void check_io() const
     {
         if (!output_) throw Error("Recording write failed", Errc::io);
+    }
+
+    void require_complete_chunk() const
+    {
+        if (!buffered_per_channel_) return;
+        const auto missing = info_.signals.front().samples_per_record - buffered_per_channel_;
+        throw Error("incomplete record: call write_chunk with " + std::to_string(missing) +
+                    (missing == 1 ? " more sample per channel" : " more samples per channel"));
     }
 
     // Slots are filled in file order. Plan them before emitting or patching
@@ -291,6 +345,7 @@ private:
     void write_channel(std::size_t channel, std::span<const T> samples)
     {
         ensure_open();
+        require_complete_chunk();
         if (channel != next_signal_ || channel >= info_.signals.size())
             throw Error("signals must be written in header order");
         const auto& s = info_.signals[channel];
@@ -352,6 +407,7 @@ private:
     void write_signals_impl(std::span<const Channel> channels)
     {
         ensure_open();
+        require_complete_chunk();
         if (next_signal_) throw Error("cannot write signals during a partially written record");
         if (channels.size() != info_.signals.size()) throw Error("expected one sample array per waveform channel");
 

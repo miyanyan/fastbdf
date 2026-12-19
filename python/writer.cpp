@@ -133,6 +133,16 @@ auto with_sample_type(nb::dlpack::dtype dtype, F fn)
     throw nb::type_error("Signal dtype must be int16, int32, float32 or float64");
 }
 
+void write_chunk(PythonWriter& self, const nb::ndarray<nb::numpy, nb::ro, nb::c_contig, nb::device::cpu>& data)
+{
+    auto& writer = self.get();
+    const auto channels = writer.info().signals.size();
+    if (!((data.ndim() == 1 && channels == 1) || (data.ndim() == 2 && data.shape(0) == channels)))
+        throw nb::value_error("Expected a (channels, samples) matrix or a 1-D array for a single channel");
+
+    with_sample_type(data.dtype(), [&]<class T>() { writer.write_chunk(aligned_samples<T>(data)); });
+}
+
 void write_signal_matrix(PythonWriter& self, const SignalMatrix& input)
 {
     auto& writer = self.get();
@@ -318,6 +328,11 @@ void bind_writer(nb::module_& m)
         .def_prop_ro("signals", [](PythonWriter& self) { return self.get().info().signals; })
         .def_prop_ro("records_written", [](PythonWriter& self) { return self.get().records_written(); })
         .def_prop_ro("closed", &PythonWriter::closed, "True when the output file is closed.")
+        .def("write_chunk", &write_chunk, "data"_a,
+             nb::sig("def write_chunk(self, data: numpy.typing.NDArray[numpy.int16 | numpy.int32 | "
+                     "numpy.float32 | numpy.float64]) -> None"),
+             "Append equal-rate samples from a (channels, samples) matrix or a single-channel vector. "
+             "An incomplete record carries over to the next chunk and must be completed before close().")
         // A matrix is also a sequence of rows. Try the whole array first.
         .def("write_signals", &write_signal_matrix, "signals"_a.noconvert(),
              nb::sig("def write_signals(self, signals: numpy.typing.NDArray[numpy.int16 | numpy.int32 | "

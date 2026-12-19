@@ -742,6 +742,55 @@ def check_signal_matrix(path, file_format):
     assert path.read_bytes() == reference.read_bytes()
 
 
+def check_write_chunk(path, file_format):
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal("left", 4), fastbdf.Signal("right", 4)], format=file_format
+    )
+    data = np.arange(24, dtype=np.int32).reshape(2, 12)
+    data.flags.writeable = False
+    with fastbdf.Writer(path, info) as writer:
+        writer.write_chunk(data[:, :0])
+        writer.write_chunk(data=data[:, :3])
+        for invalid in (
+            data[0],
+            data.T,
+            data.reshape(2, 2, 6),
+            data.astype(np.int64),
+            np.ndarray((2, 4), dtype=np.float32, buffer=bytearray(33), offset=1),
+            np.array([[0, 1], [0, np.nan]]),
+        ):
+            rejects(writer.write_chunk, invalid)
+        assert writer.records_written == 0
+        writer.write_chunk(data[:, 3:10])
+        writer.flush()
+        assert writer.records_written == 2
+        with np.testing.assert_raises_regex(RuntimeError, "2 more samples per channel"):
+            writer.close()
+        assert not writer.closed
+        writer.write_chunk(data[:, 10:].astype(np.int16))
+        assert writer.records_written == 3
+    rejects(writer.write_chunk, data)
+    with fastbdf.Reader(path) as reader:
+        for i, row in enumerate(data):
+            np.testing.assert_array_equal(reader.read_digital(i), row)
+
+    single = fastbdf.RecordingInfo([fastbdf.Signal("one", 4)], format=file_format)
+    with fastbdf.Writer(path, single) as writer:
+        writer.write_chunk(np.array([-1, 0], dtype=np.float32))
+        writer.write_chunk(np.array([[1, 0]], dtype=np.float64))
+    with fastbdf.Reader(path) as reader:
+        np.testing.assert_allclose(
+            reader.read_physical(0), [-1, 0, 1, 0], atol=2 / 65535
+        )
+    with (
+        np.testing.assert_raises_regex(RuntimeError, "1 more sample per channel"),
+        fastbdf.Writer(path, single) as writer,
+    ):
+        writer.write_chunk(data[0, :7])
+    assert writer.closed
+    assert path.read_bytes()[236:244] == b"-1      "
+
+
 def check_non_finite_policy(path, file_format):
     # Five samples exercise a SIMD block and a scalar tail. The reversed,
     # oversized range also exercises the fallback calibration path.
@@ -1142,6 +1191,7 @@ def main():
             check_write_signals(Path(directory) / "signals", fmt)
             check_homogeneous_signals(Path(directory) / "homogeneous", fmt)
             check_signal_matrix(Path(directory) / "matrix", fmt)
+            check_write_chunk(Path(directory) / "chunks", fmt)
             check_non_finite_policy(Path(directory) / "finite-samples", fmt)
         for suffix, file_format in (
             ("edf", fastbdf.Format.edf_plus),

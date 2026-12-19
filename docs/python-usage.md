@@ -36,6 +36,20 @@ with fastbdf.Reader("python-example.bdf") as reader:
 
 When all channels share a sample rate and dtype, pass an aligned, C-contiguous NumPy matrix directly to `writer.write_signals(matrix)`. Its shape is `(channels, samples_per_channel)`, with one row per waveform channel in file order. Each row can span multiple whole records. For example, a `(64, 512)` matrix writes two records if each channel has 256 samples per record.
 
+**Streaming in chunks.** If your device returns blocks that cross record boundaries, use `write_chunk(data)`. Pass a matrix of shape `(channels, samples)` at a common sample rate or a 1-D array for a single channel. NumPy slices are accepted and may be copied. You can reuse the input as soon as the call returns.
+
+```python
+signals = [fastbdf.Signal(name, sample_rate_hz=4) for name in ("L", "R")]
+info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.edf_plus)
+data = np.arange(16, dtype=np.int16).reshape(2, 8)
+with fastbdf.Writer("stream.edf", info) as writer:
+    for offset in range(0, data.shape[1], 3):
+        writer.write_chunk(data[:, offset : offset + 3])
+    assert writer.records_written == 2
+```
+
+The writer holds at most one incomplete record. `flush()` only flushes complete records. Finish the current record before switching write methods or leaving the `with` block. An explicit `close()` reports how many samples are missing per channel and leaves the writer open so you can supply them with `write_chunk()` and retry. Exiting `with` closes the writer even on error.
+
 **Writing physical values.** For a device with a ±100 µV range, supply floating-point samples in µV and set `physical_range` explicitly. The default range is `(-1, 1)`. Values outside the range saturate at its endpoints. This example checks the round trip to within one EDF digital step.
 
 ```python
