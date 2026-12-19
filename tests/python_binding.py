@@ -799,6 +799,20 @@ def check_long_annotation(path, file_format):
     with fastbdf.Reader(path) as reader:
         assert reader.events == [(0, None, text)]
 
+    # A full first record leaves no space for the next event until more samples arrive.
+    with fastbdf.Writer(path, info) as writer:
+        writer.write_record(record)
+        writer.add_event(0, text)
+        writer.add_event(1, "later")
+        with np.testing.assert_raises_regex(
+            RuntimeError,
+            "125 queued bytes.*120 bytes reserved.*10 contiguous bytes.*0 bytes",
+        ):
+            writer.close()
+        writer.write_record(record)
+    with fastbdf.Reader(path) as reader:
+        assert reader.events == [(0, None, text), (1, None, "later")]
+
     # Even an extra record cannot help a single event that needs more than 120 bytes.
     with fastbdf.Writer(path, info) as writer:
         for extra in ("!", "中文注释"):

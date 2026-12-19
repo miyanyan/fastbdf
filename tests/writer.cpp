@@ -612,6 +612,32 @@ TEST_F(WriterTest, RecoversFromInsufficientAnnotationCapacity)
     EXPECT_NE(contents(path).find("later"), std::string::npos);
 }
 
+TEST_F(WriterTest, ReportsContiguousSpaceWhenQueuedEventsFitOnlyInAggregate)
+{
+    info.start = std::chrono::floor<std::chrono::seconds>(info.start);
+    auto w = Writer::create(path, info, {.annotation_signals = 2, .annotation_bytes_per_signal = 32});
+    std::int32_t data[6]{};
+    w.write_record(data);
+    // Timekeeping and the first event leave 11 bytes. The second channel has 12 left.
+    w.add_annotation({{}, {}, std::string(11, 'a') + '\0' + "ignored"});
+    w.add_annotation({{}, {}, std::string(15, 'b')});
+    w.add_annotation({{}, {}, std::string(8, 'c')});
+    try {
+        w.close();
+        FAIL() << "an event cannot span two channels";
+    }
+    catch (const Error& error) {
+        const std::string message = error.what();
+        EXPECT_NE(message.find("49 queued bytes"), std::string::npos) << message;
+        EXPECT_NE(message.find("64 bytes reserved"), std::string::npos) << message;
+        EXPECT_NE(message.find("13 contiguous bytes"), std::string::npos) << message;
+        EXPECT_NE(message.find("12 bytes"), std::string::npos) << message;
+    }
+    w.write_record(data);
+    w.close();
+    EXPECT_NE(contents(path).find(std::string(8, 'c')), std::string::npos);
+}
+
 TEST_F(WriterTest, RejectsImpossibleEventsBeforeQueueingAndCanStillClose)
 {
     WriterOptions opts;

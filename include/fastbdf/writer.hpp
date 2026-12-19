@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <limits>
 #include <ranges>
@@ -269,17 +270,27 @@ private:
     {
         std::vector<std::string> blocks;
         const auto block_bytes = options_.annotation_bytes_per_signal;
-        const auto capacity_error = [&](std::string reason) {
-            return Error(std::move(reason) + "; increase annotation_bytes_per_signal when creating the writer " +
-                         "(currently " + std::to_string(block_bytes) + " bytes)");
+        const auto capacity_error = [&](std::size_t needed, std::size_t largest_gap) {
+            // Count the encoded, normalized events only when reporting a packing failure.
+            std::uint64_t queued = 0;
+            for (const auto& tal : annotation_tals_)
+                queued += tal.size();
+            return Error(std::format(
+                "annotation capacity exhausted ({} queued bytes, {} bytes reserved, record count {}, "
+                "channels per record {}). The next event needs {} contiguous bytes. The largest gap left in "
+                "write order after timekeeping and earlier events is {} bytes. Increase annotation_bytes_per_signal "
+                "when creating the writer (currently {} bytes).",
+                queued, records_ * options_.annotation_signals * block_bytes, records_, options_.annotation_signals,
+                needed, largest_gap, block_bytes));
         };
 
         for (const auto& tal : annotation_tals_) {
+            std::size_t largest_gap = 0;
             while (blocks.empty() || blocks.back().size() + tal.size() > block_bytes) {
+                if (!blocks.empty()) largest_gap = (std::max)(largest_gap, block_bytes - blocks.back().size());
                 const auto slot = blocks.size();
                 const auto record = slot / options_.annotation_signals;
-                if (!generate_records && record >= records_)
-                    throw capacity_error("annotation capacity exhausted across available records and channels");
+                if (!generate_records && record >= records_) throw capacity_error(tal.size(), largest_gap);
                 if (record >= detail::max_decimal_count(detail::fixed_header::record_count))
                     throw Error("EDF record count exceeds eight digits");
 
@@ -288,7 +299,10 @@ private:
                     block = detail::timekeeping(info_, record);
                     if (generate_records && options_.annotation_signals == 1 && record > 0 &&
                         block.size() + tal.size() > block_bytes)
-                        throw capacity_error("annotation exceeds timekeeping channel capacity");
+                        throw Error(
+                            std::format("annotation and record timekeeping require {} bytes together. "
+                                        "Increase annotation_bytes_per_signal (currently {} bytes).",
+                                        block.size() + tal.size(), block_bytes));
                 }
             }
             blocks.back() += tal;

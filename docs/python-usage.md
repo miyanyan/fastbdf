@@ -120,6 +120,8 @@ EDF+ and BDF+ reserve 120 bytes per annotation channel in each record by default
 
 If one event exceeds the channel capacity, `add_event()` or `add_annotation()` reports the minimum space it needs. You can retry with shorter text. Events may arrive before the samples, so `close()` or normal exit from `with` checks whether all events fit in the final set of records.
 
+Each event must fit in one annotation channel of one record. The reserved space includes record timestamps, and gaps in separate channels or records cannot be combined. If packing fails, the error reports the queued and reserved byte counts, the size of the next event and the largest contiguous space left in write order.
+
 ## BDF Status channel
 
 For sample-aligned triggers, append a `Status` signal to the waveform channels in a BDF or BDF+ recording. Write one signed 24-bit word per sample using an `int32` array. Under the BioSemi convention, the low 16 bits hold trigger codes and the high 8 bits hold system status.

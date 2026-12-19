@@ -148,6 +148,8 @@ EDF+ 和 BDF+ 默认每条记录预留一个 120 字节的注释通道。将 `Wr
 
 `add_annotation()` 会在事件入队前检查时间和编码后的长度。单条事件超过通道容量时，异常会给出至少需要的字节数，可以改短正文后重试。事件可以先于样本写入，`close()` 根据最终记录数和各条记录的计时长度检查所有事件能否放下。
 
+单条事件不能拆分到多个通道或多条记录。即使排队的事件总字节数小于预留总量，扣除计时和先前事件后，剩余空间也可能不连续。此时错误信息会列出下一条事件所需的字节数和按写入顺序可用的最大连续空间。如果还有样本待写，可以追加完整记录后重试 `close()`。
+
 ## 格式与兼容行为
 
 在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_samples` 或 `write_signals` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select_unique(fastbdf::bdf_status::label)` 和整数版 `read_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
