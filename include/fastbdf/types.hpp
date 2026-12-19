@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -151,8 +152,7 @@ inline constexpr std::uint32_t trigger_mask = 0x00ffffu;      ///< Bits 0-15: tr
 inline constexpr std::uint32_t system_mask = 0xff0000u;       ///< Bits 16-23: device status.
 } // namespace bdf_status
 
-/// Waveform metadata and calibration. The sampling rate is samples_per_record divided by the record duration in
-/// seconds.
+/// Waveform metadata shared by readers and writers.
 struct SignalSpec
 {
     std::string label;
@@ -162,19 +162,25 @@ struct SignalSpec
     PhysicalRange physical_range{-1, 1};
     /// An omitted range is resolved against the final format by Writer::create().
     std::optional<DigitalRange> digital_range;
-    std::uint32_t samples_per_record = 1;
+    /// Required input for writing. Readers derive it from the file layout.
+    double sample_rate_hz{};
+    /// Output only. Zero on a new signal. Writer::create() always recalculates this from the rate and duration.
+    std::uint32_t samples_per_record{};
 
     /// Append this signal after the other waveforms. Write signed 24-bit codes
     /// as int32_t samples and use reader.select_unique(bdf_status::label) to read them.
-    static SignalSpec bdf_status(std::uint32_t samples_per_record)
+    static SignalSpec bdf_status(double sample_rate_hz)
     {
         constexpr auto range = detail::bdf_spec.digital_range;
         return {.label = fastbdf::bdf_status::label,
                 .physical_range = {range.min, range.max},
                 .digital_range = range,
-                .samples_per_record = samples_per_record};
+                .sample_rate_hz = sample_rate_hz};
     }
 };
+
+/// Choose a duration at creation. Zero remains available for annotation-only files.
+inline constexpr auto auto_record_duration = std::chrono::nanoseconds{-1};
 
 /// Error categories reported by Error::code().
 enum class Errc
@@ -213,13 +219,14 @@ inline std::string_view trim_spaces(std::string_view s)
 }
 } // namespace detail
 
-/// File metadata supplied to Writer::create() or returned by Reader::header().
+/// File metadata supplied to Writer::create() or returned by Writer::info() and Reader::header().
 struct RecordingInfo
 {
     Format format = Format::edf_plus;
     /// Plus formats store the fraction in the first record's timekeeping annotation.
     std::chrono::sys_time<std::chrono::nanoseconds> start = std::chrono::system_clock::now();
-    std::chrono::nanoseconds record_duration = std::chrono::seconds{1};
+    /// Automatic durations use the smallest compatible whole number of seconds.
+    std::chrono::nanoseconds record_duration = auto_record_duration;
     std::string patient;
     std::string recording;
 
@@ -244,10 +251,11 @@ struct RecordingInfo
         return remainder < nanoseconds::zero() ? remainder + seconds{1} : remainder;
     }
 
-    /// Append a waveform channel with a positive number of samples per record.
+    /// Add a waveform in file order. The duration can still change before creation.
     void add_signal(SignalSpec signal)
     {
-        if (!signal.samples_per_record) throw Error("A signal needs at least one sample per record");
+        if (!(std::isfinite)(signal.sample_rate_hz) || signal.sample_rate_hz <= 0)
+            throw Error("sample_rate_hz must be finite and positive");
         signals.push_back(std::move(signal));
     }
 };

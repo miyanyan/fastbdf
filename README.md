@@ -119,6 +119,8 @@ The keyword-only `mapped` option selects file access for the lifetime of the rea
 <details>
 <summary>C++ · Write and read back a BDF+ file</summary>
 
+Specify each channel's rate in Hz. The writer chooses the shortest compatible whole number of seconds. Set `info.record_duration` explicitly for shorter records. Inspect `writer.info().record_duration` and `writer.info().signals[i].samples_per_record` for the resulting layout.
+
 ```cpp
 #include <array>
 #include <chrono>
@@ -132,9 +134,8 @@ int main()
 {
     using namespace std::chrono_literals;
     fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
-    info.record_duration = 1s;
-    info.add_signal({.label = "Fp1", .unit = "uV", .samples_per_record = 4});
-    info.add_signal({.label = "Temp", .unit = "C", .samples_per_record = 1});
+    info.add_signal({.label = "Fp1", .unit = "uV", .sample_rate_hz = 4});
+    info.add_signal({.label = "Temp", .unit = "C", .sample_rate_hz = 1});
 
     auto writer = fastbdf::Writer::create("example.bdf", info);
     writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});

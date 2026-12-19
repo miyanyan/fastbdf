@@ -99,14 +99,15 @@ struct Fixture
 
 void write_fast(const char* path, bool bdf, const Fixture& input, bool by_record, bool clamp)
 {
-    fastbdf::RecordingInfo info{.format = bdf ? fastbdf::Format::bdf : fastbdf::Format::edf};
+    fastbdf::RecordingInfo info{.format = bdf ? fastbdf::Format::bdf : fastbdf::Format::edf,
+                                .record_duration = std::chrono::seconds{1}};
     for (int ch = 0; ch < input.channels; ++ch) {
         char label[16];
         std::snprintf(label, sizeof(label), "EEG %02d", ch);
         info.add_signal({.label = label,
                          .unit = "uV",
                          .physical_range = {-100, 100},
-                         .samples_per_record = static_cast<unsigned>(input.rate)});
+                         .sample_rate_hz = static_cast<double>(input.rate)});
     }
     auto policy = clamp ? fastbdf::NonFinitePolicy::clamp : fastbdf::NonFinitePolicy::reject;
     auto writer = fastbdf::Writer::create(path, info, {.non_finite = policy});

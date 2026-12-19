@@ -365,12 +365,12 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
 {
     RecordingInfo info{.format = Format::bdf_plus};
     info.record_duration = 1s;
-    info.add_signal({.label = "prefix", .samples_per_record = 32});
-    info.add_signal({.label = "A", .samples_per_record = 4});
-    info.add_signal({.label = "B", .samples_per_record = 2});
-    info.add_signal({.label = "C", .samples_per_record = 3});
-    info.add_signal({.label = "D", .samples_per_record = 1});
-    info.add_signal({.label = "suffix", .samples_per_record = 64});
+    info.add_signal({.label = "prefix", .sample_rate_hz = 32});
+    info.add_signal({.label = "A", .sample_rate_hz = 4});
+    info.add_signal({.label = "B", .sample_rate_hz = 2});
+    info.add_signal({.label = "C", .sample_rate_hz = 3});
+    info.add_signal({.label = "D", .sample_rate_hz = 1});
+    info.add_signal({.label = "suffix", .sample_rate_hz = 64});
 
     // The annotation channel separates B and C, which have consecutive waveform IDs.
     auto writer = Writer::create(path, info, {.annotation_position = AnnotationPosition::middle});
@@ -415,8 +415,8 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
 TEST_F(ReaderTest, ReadsPartialAndFullRecordsOfOneSparseBdfChannel)
 {
     RecordingInfo info{.format = Format::bdf};
-    info.add_signal({.label = "data", .samples_per_record = 1024});
-    info.add_signal({.label = "other", .samples_per_record = 22000});
+    info.add_signal({.label = "data", .sample_rate_hz = 1024});
+    info.add_signal({.label = "other", .sample_rate_hz = 22000});
     auto writer = Writer::create(path, info);
     std::vector<std::int32_t> record(1024 + 22000);
     for (int r = 0; r < 3; ++r) {
@@ -504,7 +504,7 @@ TEST_F(ReaderTest, DenseWindowsKeepRowOrderAndCheckRecordEnd)
 {
     RecordingInfo info{.format = Format::edf};
     for (const auto* label : {"prefix", "A", "B", "suffix"})
-        info.add_signal({.label = label, .samples_per_record = 4});
+        info.add_signal({.label = label, .sample_rate_hz = 4});
     auto writer = Writer::create(path, info);
     const std::array<std::int32_t, 16> samples{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     writer.write_record(samples);
@@ -569,7 +569,7 @@ TEST_F(ReaderTest, RoundTripsPlusIdentificationFields)
     info.technician = "Test Operator";
     info.equipment = "Device A";
     info.recording_additional = "setup_B  revision 3";
-    info.add_signal({.label = "EEG"});
+    info.add_signal({.label = "EEG", .sample_rate_hz = 1});
     auto writer = Writer::create(path, info);
     writer.write_record(std::array<std::int16_t, 1>{42});
     writer.close();

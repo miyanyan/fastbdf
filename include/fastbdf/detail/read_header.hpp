@@ -7,7 +7,6 @@
 #include <format>
 #include <limits>
 
-#include <fastbdf/detail/edflib_limits.hpp>
 #include <fastbdf/detail/file_source.hpp>
 #include <fastbdf/detail/header_layout.hpp>
 #include <fastbdf/detail/time.hpp>
@@ -185,7 +184,7 @@ inline ReadHeader read_header(const FileSource& file, RecordCountPolicy count_po
     header.info.start = parse_start_time(fixed_header::start_date.read(f), fixed_header::start_time.read(f));
 
     auto ns = integer(fixed_header::signal_count.read(f), "signal count");
-    if (ns <= 0 || ns > 4096) throw Error("Invalid signal count");
+    if (ns <= 0) throw Error("Invalid signal count");
     auto hb = integer(fixed_header::header_bytes.read(f), "header length");
     if (hb < 0 || static_cast<std::uint64_t>(hb) != header_size(static_cast<std::size_t>(ns)))
         throw Error("Invalid header length");
@@ -229,16 +228,14 @@ inline ReadHeader read_header(const FileSource& file, RecordCountPolicy count_po
         header.record_bytes += product(static_cast<std::uint64_t>(samples), header.width);
         c.annotation = plus && s.label == format.annotation_label;
         if (!c.annotation) {
+            if (header.info.record_duration.count() == 0) throw Error("Zero duration requires annotation-only EDF+");
+            s.sample_rate_hz =
+                static_cast<double>(samples) * nanoseconds_per_second / header.info.record_duration.count();
             header.data_channels.push_back(header.channels.size());
             header.info.signals.push_back(s);
         }
         header.channels.push_back(std::move(c));
     }
-
-    if (header.info.record_duration.count() == 0 && (!plus || !header.data_channels.empty()))
-        throw Error("Zero duration requires annotation-only EDF+");
-    if (header.record_bytes > header.width * edflib_limits::samples_per_record_limit)
-        throw Error("Data record exceeds the EDFlib size limit");
 
     const auto size = file.size();
     if (size < header.header_bytes) throw Error("Incomplete header");

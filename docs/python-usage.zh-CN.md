@@ -16,7 +16,7 @@
 import fastbdf
 import numpy as np
 
-signals = [fastbdf.Signal("Fp1", 4, unit="uV"), fastbdf.Signal("Temp", 1, unit="C")]
+signals = [fastbdf.Signal("Fp1", sample_rate_hz=4, unit="uV"), fastbdf.Signal("Temp", sample_rate_hz=1, unit="C")]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
 fp1_codes = np.array([-200, 0, 200, 400, 300, 100, 0, -100], dtype=np.int32)
 temp_codes = np.array([20, 21], dtype=np.int16)
@@ -43,7 +43,7 @@ import fastbdf
 import numpy as np
 
 samples_uv = np.array([-50.0, -12.5, 0.0, 37.5], dtype=np.float64)
-signal = fastbdf.Signal("EEG", 4, unit="uV", physical_range=(-100, 100))
+signal = fastbdf.Signal("EEG", sample_rate_hz=4, unit="uV", physical_range=(-100, 100))
 info = fastbdf.RecordingInfo([signal], format=fastbdf.Format.edf_plus)
 with fastbdf.Writer("physical.edf", info) as writer:
     writer.write_record(samples_uv)
@@ -61,7 +61,7 @@ with fastbdf.Reader("physical.edf") as reader:
 
 `read_physical_window` 和 `read_physical_window_into` 均可按索引（`channels=[0]`）或唯一名称（`labels=["EEG"]`）选择通道。两种选择都接受 `start_s`、`stop_s`（秒，四舍五入到纳秒）或 `start_ns`、`stop_ns`（整数纳秒），起点包含、终点排除。原有的索引位置参数仍以纳秒计。
 
-`header = reader.header` 返回只读文件头快照，关闭 Reader 后仍可使用。`RecordingInfo` 默认采用当前 UTC 时间，`start` 接受 `datetime` 显示的日期时间，也接受从 1970-01-01 起算的整数纳秒。读取 `header.start_ns` 可取得同一尺度下的完整时间戳。`header.start` 返回文件中的日期和时间，为无时区的 `datetime`，精确到微秒。`header.subsecond_ns` 返回同一时间点的秒内纳秒数。EDF+/BDF+ 保留该小数部分，普通 EDF/BDF 保存整秒。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
+`header = reader.header` 保存一份独立的元数据副本，关闭 Reader 后仍可使用。`RecordingInfo` 默认采用当前 UTC 时间，`start` 接受 `datetime` 显示的日期时间，也接受从 1970-01-01 起算的整数纳秒。读取 `header.start_ns` 可取得同一尺度下的完整时间戳。`header.start` 返回文件中的日期和时间，为无时区的 `datetime`，精确到微秒。`header.subsecond_ns` 返回同一时间点的秒内纳秒数。EDF+/BDF+ 保留该小数部分，普通 EDF/BDF 保存整秒。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
 
 `Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `close()` 写回记录数和事件。若代码块抛出异常，Writer 仍会尝试写回记录数和事件，并保留原始异常。若最后一条记录只写了部分通道，收尾会失败。在 `with` 之外，请显式调用 `close()` 以捕获错误。关闭成功后可以重复调用。只读属性 `writer.closed` 表示文件是否已关闭，写入中断后也可能为 `True`。
 
@@ -79,7 +79,19 @@ with fastbdf.Reader("physical.edf") as reader:
 
 ## 按 Hz 建通道，用秒和字符串读写事件
 
-当采样率已知时，可用关键字 `sample_rate_hz` 替代每记录样本数。这里每条记录长 0.5 秒，EEG 每条有 128 个样本，温度每条有 1 个。
+每个通道都使用必填关键字 `sample_rate_hz`，包括 `Signal.bdf_status`。从旧接口迁移时，用每记录样本数除以记录时长（秒）。例如每半秒 128 点对应 256 Hz。
+
+每次访问 `reader.header` 或 `writer.info` 都会返回一份新的 `RecordingInfo` 副本。要复用配置，先用 `info = reader.header` 保存副本，修改 `info.patient_code` 或 `info.record_duration_ns`，再将 `info` 传给新的 `Writer`。修改只对这份副本生效，源文件和已打开的读写器都不受影响。
+
+`record_count` 和 `Signal.samples_per_record` 是只读结果。修改时长后，副本仍保留原来的样本数。创建新 Writer 时，会根据采样率和最终时长重新计算每条记录的样本数。复用配置不会复制波形、事件或记录数。
+
+省略 `record_duration_ns` 或传入 `fastbdf.AUTO_RECORD_DURATION` 时，Writer 选择所有通道都能写入整数个样本的最短整数秒时长。通过 `writer.record_duration_ns` 和 `writer.signals[i].samples_per_record` 查看实际布局。
+
+自动模式将各采样率表示为分数，以分母的最小公倍数作为记录的秒数。允许的采样率误差小于 `1e-12 Hz`。例如，`2.5000000000002 Hz` 会按 `2.5 Hz` 写入。`writer.signals[i].sample_rate_hz` 显示实际使用的值，传入的 `RecordingInfo` 保持不变。
+
+文件头最多容纳 9,999 个通道（含注释），每通道每条记录最多 99,999,999 个样本。Writer 按完整记录分配缓冲区，大记录可能需要更多内存。EDFlib 等读取器可能拒绝过大的记录或过多的通道。若需符合 [EDF+ 的 61,440 字节上限](https://www.edfplus.info/specs/guidelines.html)，请将注释空间计入记录大小。例如 64 个 1000 Hz 通道默认使用 1 秒，显式指定 250 ms 后每条波形数据占 32,000 字节。
+
+显式指定时长时，Writer 直接校验原始采样率，每个通道都必须能写入整数个样本。只有纯注释文件可指定零时长。以下示例将记录时长设为 0.5 秒，EEG 每条有 128 个样本，温度每条有 1 个。
 
 ```python
 import fastbdf
@@ -100,7 +112,9 @@ with fastbdf.Reader("events.edf") as reader:
     assert (event.onset_s, event.duration_s, event.text) == (0.125, 0.25, "刺激开始")
 ```
 
-`RecordingInfo` 用实际记录时长换算样本数，各通道结果须为正整数。比如 2.5 Hz 可以配 2 秒记录，每条恰好 5 点。`add_event()` 接受相对录制起点的秒数，写入时取最近的纳秒；省略 `duration_s` 表示时长未知，`duration_s=0` 表示零时长。`reader.events` 严格按 UTF-8 解码，遇到无效字节会抛出 `UnicodeDecodeError`。需要原始字节或精确整数纳秒时，使用原有的 `reader.annotations` 和 `writer.add_annotation()`。
+例如 2.5 Hz 的通道自动选择 2 秒记录，每条恰好 5 点。若显式要求 1 秒，Writer 会在打开目标文件前报错。
+
+`add_event()` 接受相对录制起点的秒数，写入时取最近的纳秒；省略 `duration_s` 表示时长未知，`duration_s=0` 表示零时长。`reader.events` 严格按 UTF-8 解码，遇到无效字节会抛出 `UnicodeDecodeError`。需要原始字节或精确整数纳秒时，使用原有的 `reader.annotations` 和 `writer.add_annotation()`。
 
 EDF+ 和 BDF+ 默认在每条记录中为每个注释通道预留 120 字节，包含事件正文、时间信息和分隔符。写长注释时可以调大容量，例如 `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`。事件放不下时，`close()` 或正常退出 `with` 会报错。
 

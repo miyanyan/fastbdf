@@ -60,7 +60,7 @@ public:
         }
     }
 
-    /// Metadata with the signal ranges resolved for the selected file format.
+    /// Final record duration, per-channel sample counts and calibration ranges.
     const RecordingInfo& info() const noexcept { return info_; }
 
     /// Count of complete records written so far.
@@ -315,6 +315,10 @@ private:
     {
         if (additional > detail::max_decimal_count(detail::fixed_header::record_count) - records_)
             throw Error("EDF record count exceeds eight digits");
+        constexpr auto max_offset = (std::numeric_limits<std::streamoff>::max)();
+        if (records_ + additional >
+            (static_cast<std::uint64_t>(max_offset) - layout_.header_bytes) / layout_.record_bytes)
+            throw Error("Recording exceeds the file offset range");
     }
 
     void check_record_batch_size(std::size_t count) const

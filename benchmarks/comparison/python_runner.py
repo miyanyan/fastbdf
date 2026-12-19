@@ -93,11 +93,15 @@ def write(name, path, data, *, rate=RATE, labels=LABELS, work="write", volts=Non
     bdf = path.suffix == ".bdf"
     if name == "fastbdf Python":
         signals = [
-            fastbdf.Signal(label, rate, unit="uV", physical_range=(-100, 100))
+            fastbdf.Signal(
+                label, sample_rate_hz=rate, unit="uV", physical_range=(-100, 100)
+            )
             for label in labels
         ]
         info = fastbdf.RecordingInfo(
-            signals, format=fastbdf.Format.bdf if bdf else fastbdf.Format.edf
+            signals,
+            format=fastbdf.Format.bdf if bdf else fastbdf.Format.edf,
+            record_duration_ns=1_000_000_000,
         )
         policy = (
             fastbdf.NonFinitePolicy.clamp

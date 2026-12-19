@@ -16,21 +16,6 @@
         duration_s: float | None
         text: str
 
-# Signal returns a subclass when given a sampling rate instead of a sample count.
-^fastbdf\.Signal\.__init__$:
-    @overload
-    def __new__(cls, label: str, samples_per_record: int, *, sample_rate_hz: None = None,
-                unit: str = ..., physical_range: tuple[float, float] = ...,
-                digital_range: tuple[int, int] | None = ..., transducer: str = ..., prefilter: str = ...) -> Signal: ...
-    @overload
-    def __new__(cls, label: str, samples_per_record: None = None, *, sample_rate_hz: float,
-                unit: str = ..., physical_range: tuple[float, float] = ...,
-                digital_range: tuple[int, int] | None = ..., transducer: str = ..., prefilter: str = ...) -> _RateSignal: ...
-
-^fastbdf\.Signal\.samples_per_record$:
-    @property
-    def samples_per_record(self) -> int | None: ...
-
 ^fastbdf\.RecordingInfo\.__init__$:
     def __init__(self, signals: Sequence[Signal], *, format: Format,
                  record_duration_ns: int = ..., start: datetime.datetime | int | None = None) -> None:

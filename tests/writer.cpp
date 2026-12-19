@@ -39,7 +39,7 @@ protected:
     {
         SignalSpec signal;
         signal.label = "x";
-        signal.samples_per_record = 3;
+        signal.sample_rate_hz = 3;
         signal.digital_range = DigitalRange{-100, 100};
         info.signals = {signal, signal};
     }
@@ -157,7 +157,7 @@ TEST_F(WriterTest, PacksEdfDigitalBlocksAndTailInChannelRange)
     const std::array<std::int32_t, 17> codes{
         (Limits::min)(), -32769, -32768,          -101, -100, -99, -1, 0, 1, 98, 99, 100, 101,
         32767,           32768,  (Limits::max)(), -102};
-    info.signals.front().samples_per_record = codes.size();
+    info.signals.front().sample_rate_hz = static_cast<double>(codes.size());
     for (auto range : {DigitalRange{-32768, 32767}, DigitalRange{-100, 100}, DigitalRange{5, 123}}) {
         info.signals.front().digital_range = range;
         auto writer = Writer::create(path, info);
@@ -265,11 +265,12 @@ TEST_F(WriterTest, FinalizesCompleteRecordsAndEventsDuringStackUnwinding)
 TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
 {
     info.signals.resize(1);
+    info.record_duration = std::chrono::seconds{1};
     WriterOptions options;
     options.annotation_position = AnnotationPosition::start;
     for (const unsigned samples : {32767u, 32768u, 32769u}) {
         SCOPED_TRACE(samples);
-        info.signals.front().samples_per_record = samples;
+        info.signals.front().sample_rate_hz = samples;
         auto writer = Writer::create(path, info, options);
         const std::size_t waveform_bytes = 2 * samples;
         std::vector<std::byte> packed(2 * waveform_bytes, std::byte{0x11});
@@ -296,7 +297,7 @@ TEST_P(WriterFormats, SignalBatchesMatchIndividualWritesAcrossChunksAndCalls)
 {
     info.format = GetParam();
     constexpr std::size_t fast_rate = 257, slow_rate = 3, records = 173;
-    info.signals[0].samples_per_record = fast_rate;
+    info.signals[0].sample_rate_hz = fast_rate;
     std::vector<std::int16_t> fast(records * fast_rate);
     std::vector<double> slow(records * slow_rate);
     for (std::size_t i = 0; i < fast.size(); ++i)
@@ -344,7 +345,7 @@ TEST_P(WriterFormats, SignalBatchesMatchIndividualWritesAcrossChunksAndCalls)
 TEST_P(WriterFormats, PackedBatchMatchesIndividualRecords)
 {
     info.format = GetParam();
-    info.signals.front().samples_per_record = 2;
+    info.signals.front().sample_rate_hz = 2;
     const bool bdf = info.format == Format::bdf || info.format == Format::bdf_plus;
     const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
     if (plus) info.start = std::chrono::floor<std::chrono::seconds>(info.start) + std::chrono::milliseconds(125);
@@ -406,7 +407,7 @@ TEST_F(WriterTest, RejectsInvalidPackedBatchBeforeWriting)
 TEST_P(WriterFormats, HomogeneousBatchesMatchVariantInputsAtDifferentRates)
 {
     info.format = GetParam();
-    info.signals[1].samples_per_record = 1;
+    info.signals[1].sample_rate_hz = 1;
     const std::vector<std::vector<std::int32_t>> channels{{1, 2, 3, 4, 5, 6}, {-10, -20}};
     const std::array views{std::span{channels[0]}, std::span{channels[1]}};
     auto writer = Writer::create(path, info);
@@ -431,8 +432,9 @@ TEST_F(WriterTest, ValidatesSignalBatchBeforeWritingOversizedRecords)
 {
     info.format = Format::edf;
     info.signals.resize(1);
+    info.record_duration = std::chrono::seconds{1};
     constexpr std::size_t samples = 40000;
-    info.signals[0].samples_per_record = samples;
+    info.signals[0].sample_rate_hz = samples;
     std::vector<double> data(2 * samples, 0.25);
     const std::array channels{std::span{data}};
     auto writer = Writer::create(path, info);
@@ -454,6 +456,8 @@ TEST_F(WriterTest, ValidatesSignalBatchBeforeWritingOversizedRecords)
 TEST_F(WriterTest, RejectsBatchWithUnrepresentableFinalOnset)
 {
     info.record_duration = std::chrono::seconds(99999999);
+    for (auto& s : info.signals)
+        s.sample_rate_hz = 3.0 / 99999999;
     auto writer = Writer::create(path, info);
     const std::array<std::byte, 100 * 12> bytes{};
     EXPECT_THROW(writer.write_packed_records(bytes), Error);

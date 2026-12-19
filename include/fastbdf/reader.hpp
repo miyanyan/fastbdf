@@ -250,11 +250,7 @@ public:
     }
 
     /// Native sampling frequency in Hz.
-    double sample_rate(std::size_t id) const
-    {
-        return static_cast<double>(channel(id).spec.samples_per_record) * detail::nanoseconds_per_second /
-               header_.info.record_duration.count();
-    }
+    double sample_rate(std::size_t id) const { return channel(id).spec.sample_rate_hz; }
 
     /// Resolve a waveform label to its channel ID. Missing or ambiguous labels throw Error.
     std::size_t select_unique(std::string_view label) const
@@ -464,7 +460,7 @@ private:
         const bool nearby_records =
             small_read && !file_.mapped() &&
             last_record - first_record <= min_record_bytes_for_split_read / header_.record_bytes;
-        if (first_record == last_record ||
+        if (first_record == last_record || header_.record_bytes > target_batch_bytes ||
             (!nearby_records && channel_bytes * sparse_read_divisor < header_.record_bytes) || short_boundary_read) {
             // At most the first fragment and the following record determine the largest read.
             const auto first_part = (std::min<std::size_t>)(count, spr - offset);
@@ -755,6 +751,7 @@ private:
         const auto offset = channel(first_id).offset;
         const auto prefix = grouped ? 0 : offset;
         const auto capacity = detail::product(batch, stride) - prefix;
+        if (capacity > std::vector<char>{}.max_size()) throw Error("Data record too large");
         auto buffer = std::make_unique_for_overwrite<char[]>(static_cast<std::size_t>(capacity));
         for (auto r = first_record; r < end_record;) {
             const auto n = (std::min)(batch, end_record - r);

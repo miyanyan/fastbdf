@@ -23,7 +23,7 @@
 
 | EDFlib 入口 | fastbdf 字段或选项 | 已有证据或差异 |
 |---|---|---|
-| `edf_set_samplefrequency` | `SignalSpec::samples_per_record` | **互验**。值是每条数据记录的采样点数。测试使用 0.5 秒记录、每通道分别 7 和 3 点；实际 Hz 由 `sample_rate(id)` 返回。 |
+| `edf_set_samplefrequency` | `SignalSpec::sample_rate_hz` → `SignalSpec::samples_per_record` | **互验**。EDFlib 传入每条记录的样本数。fastbdf 传入 Hz，创建 Writer 时换算。测试中 14 Hz、6 Hz 在 0.5 秒内分别是 7 点、3 点。 |
 | `edf_set_physical_minimum`、`edf_set_physical_maximum`、`edf_set_digital_minimum`、`edf_set_digital_maximum` | `SignalSpec::physical_range`、`SignalSpec::digital_range` | **互验**。既对照头部四个端点，也对照样本标定结果。负增益用例另核对整数码阈值两侧的相邻浮点数和非对称标定端点。 |
 | `edf_set_label`、`edf_set_physical_dimension` | `SignalSpec::label/unit` | **互验**已有 ASCII 标签和单位样例。**待验**：字段宽度边界及不同输入编码。 |
 | `edf_set_prefilter`、`edf_set_transducer` | `SignalSpec::prefilter/transducer` | **原生**有读回传感器文字的断言；**待验**两字段的非空值经两个写入方向逐字段比较。 |
