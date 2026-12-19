@@ -55,6 +55,8 @@ inline std::int64_t rate_denominator(double hz, std::int64_t max_denominator)
 
 inline std::chrono::seconds choose_record_duration(std::span<SignalSpec> signals)
 {
+    if (signals.empty()) return std::chrono::seconds::zero();
+
     // Every denominator must fit a common record, including the fastest channel's
     // rounded sample count. Allow half a sample so rounding at the limit is safe.
     constexpr auto max_samples = max_decimal_count(signal_header::samples_per_record);

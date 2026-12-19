@@ -83,13 +83,13 @@ TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
     EXPECT_NE(bytes.find("late \xc3\xa9"), std::string::npos);
 }
 
-TEST_F(WriterTest, RejectsNegativeDurationAndEmptyClose)
+TEST_F(WriterTest, RejectsNegativeAnnotationDuration)
 {
     auto w = Writer::create(path, info);
     EXPECT_THROW(w.add_annotation({std::chrono::nanoseconds{}, std::chrono::nanoseconds{-1}, "negative duration"}),
                  Error);
-    EXPECT_THROW(w.close(), Error);
-    EXPECT_TRUE(w.is_open());
+    w.close();
+    EXPECT_EQ(w.records_written(), 0);
 }
 
 template<PhysicalSample T>
@@ -480,14 +480,38 @@ TEST_F(WriterTest, EmptyPackedBatchAddsNoAnnotationOnlyRecords)
     writer.close();
 }
 
-TEST_P(WriterFormats, AcceptsDataAfterEmptyClose)
+TEST_P(WriterFormats, FinalizesEmptyRecordingsWithZeroRecords)
 {
     info.format = GetParam();
+    for (bool explicit_close : {true, false}) {
+        {
+            auto writer = Writer::create(path, info);
+            if (explicit_close) {
+                writer.close();
+                EXPECT_FALSE(writer.is_open());
+                EXPECT_EQ(writer.records_written(), 0);
+                writer.close();
+                EXPECT_THROW(writer.write_record(std::array<std::int16_t, 6>{}), Error);
+            }
+        }
+        const auto bytes = contents(path);
+        const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
+        EXPECT_EQ(bytes.size(), plus ? 1024 : 768);
+        EXPECT_EQ(bytes.substr(236, 8), "0       ");
+        EXPECT_EQ(bytes.substr(244, 8), "1       ");
+    }
+}
+
+TEST_F(WriterTest, PreservesPendingAnnotationsUntilAWaveformRecordIsAvailable)
+{
     auto w = Writer::create(path, info);
+    w.add_annotation({{}, {}, "pending event"});
     EXPECT_THROW(w.close(), Error);
+    EXPECT_TRUE(w.is_open());
     std::int32_t data[6]{};
     w.write_record(data);
     w.close();
+    EXPECT_NE(contents(path).find("pending event"), std::string::npos);
 }
 
 TEST_F(WriterTest, RejectsReservedAnnotationLabels)
@@ -565,10 +589,13 @@ TEST_F(WriterTest, WritesAnnotationOnlyRecording)
 {
     RecordingInfo only;
     auto w = Writer::create(path, only);
+    EXPECT_EQ(w.info().record_duration, std::chrono::nanoseconds::zero());
+    EXPECT_EQ(only.record_duration, auto_record_duration);
     for (int i = 0; i < 20; ++i)
         w.add_annotation({std::chrono::nanoseconds{i}, {}, "latin\xe9"});
     w.close();
-    EXPECT_GT(w.records_written(), 0);
+    EXPECT_GT(w.records_written(), 1);
+    EXPECT_EQ(contents(path).substr(244, 8), "0       ");
     EXPECT_NE(contents(path).find("latin\xe9"), std::string::npos);
 }
 

@@ -246,7 +246,8 @@ void bind_writer(nb::module_& m)
     nb::class_<PythonRecordingInfo>(m, "RecordingInfo")
         .def(nb::new_(&recording_info), "signals"_a, nb::kw_only(), "format"_a,
              "record_duration_ns"_a = auto_record_duration.count(), "start"_a = nb::none(),
-             "Omit record_duration_ns to use the smallest compatible whole number of seconds. "
+             "Omit record_duration_ns for the smallest compatible whole number of seconds, "
+             "or zero for annotation-only files. "
              "Automatic selection allows a rate approximation error below 1e-12 Hz. "
              "An explicit duration must give a whole number of samples for each signal. "
              "start defaults to the current UTC time. Pass a datetime's displayed calendar fields or integer Unix "
@@ -303,7 +304,9 @@ void bind_writer(nb::module_& m)
         .def(
             "__exit__", [](PythonWriter& self, nb::handle type, nb::handle, nb::handle) { self.exit(type); },
             "exc_type"_a.none(), "exc_value"_a.none(), "traceback"_a.none())
-        .def("close", &PythonWriter::close, "Finalize annotations and record count, then close. Safe to repeat.")
+        .def("close", &PythonWriter::close,
+             "Finalize annotations and record count, then close. Safe to repeat. "
+             "A waveform recording with no samples or events closes with zero records.")
         .def("flush", [](PythonWriter& self) { self.get().flush(); })
         .def_prop_ro(
             "info",

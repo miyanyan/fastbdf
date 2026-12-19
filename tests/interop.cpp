@@ -626,11 +626,12 @@ static void verify_writer_formats(const std::filesystem::path& dir, bool bdf)
 
     h = info(bdf);
     h.signals.clear();
-    h.record_duration = 0ns;
+    h.record_duration = auto_record_duration;
     auto events = dir / (bdf ? "events.bdf" : "events.edf");
     WriterOptions options;
     options.annotation_bytes_per_signal = 600;
     auto w = Writer::create(events, h, options);
+    EXPECT_EQ(w.info().record_duration, 0ns);
     w.add_annotation({0ns, std::nullopt, ""});
     const auto long_text = std::string(EDFLIB_MAX_ANNOTATION_LEN, 'x') + "extra";
     w.add_annotation({100ns, 0ns, long_text});

@@ -587,6 +587,40 @@ def check_writer(path):
     path.unlink()
 
 
+def check_empty_recording(path, file_format):
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal("EEG", sample_rate_hz=4)], format=file_format
+    )
+    with fastbdf.Writer(path, info) as writer:
+        assert writer.info.declared_record_count == -1
+        writer.write_signals([np.empty(0, dtype=np.int16)])
+    assert writer.closed and writer.records_written == 0
+    assert writer.info.declared_record_count == 0
+    writer.close()
+    with fastbdf.Reader(path) as reader:
+        assert reader.header.record_count == reader.header.declared_record_count == 0
+        assert reader.header.record_duration_ns == NS_PER_SECOND
+        assert reader.read_digital(0).size == 0
+        assert reader.annotations == []
+
+
+def check_annotation_only(path, file_format):
+    info = fastbdf.RecordingInfo([], format=file_format)
+    with fastbdf.Writer(path, info) as writer:
+        assert writer.record_duration_ns == 0
+        writer.add_annotation(NS_PER_SECOND, b"mark")
+    assert info.record_duration_ns == fastbdf.AUTO_RECORD_DURATION
+    with fastbdf.Reader(path) as reader:
+        assert reader.header.record_duration_ns == 0
+        assert reader.header.record_count == 1
+        assert reader.annotations == [(NS_PER_SECOND, None, b"mark")]
+
+    info.record_duration_ns = NS_PER_SECOND
+    with fastbdf.Writer(path, info) as writer:
+        assert writer.record_duration_ns == NS_PER_SECOND
+    assert writer.records_written == 1
+
+
 def check_gap(path):
     info = fastbdf.RecordingInfo(
         [fastbdf.Signal("EEG", sample_rate_hz=2)],
@@ -1139,6 +1173,7 @@ def main():
             fastbdf.Format.edf_plus,
             fastbdf.Format.bdf_plus,
         ):
+            check_empty_recording(Path(directory) / "empty", fmt)
             check_write_signals(Path(directory) / "signals", fmt)
             check_homogeneous_signals(Path(directory) / "homogeneous", fmt)
             check_signal_matrix(Path(directory) / "matrix", fmt)
@@ -1147,6 +1182,7 @@ def main():
             ("edf", fastbdf.Format.edf_plus),
             ("bdf", fastbdf.Format.bdf_plus),
         ):
+            check_annotation_only(Path(directory) / f"events.{suffix}", file_format)
             check_long_annotation(Path(directory) / f"long.{suffix}", file_format)
             check_rates_and_events(Path(directory) / f"rates.{suffix}", file_format)
         subprocess.run([str(executable), "generate", directory], check=True)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- C++ and Python writers can close a waveform recording with no samples or
+  events. Its header declares zero records. Annotation-only EDF+ and BDF+
+  files now default to a record duration of zero seconds.
+
 - Replace `Writer::finish()` with `close()` in C++ and `writer.finish()` with
   `writer.close()` in Python. Use `is_open()` in C++ or `writer.closed` in Python
   to check the file state. These replace `finished()` and `writer.finished`.
