@@ -106,11 +106,15 @@ inline WriteLayout prepare_layout(RecordingInfo& info, WriterOptions& options)
     if (int(year) < 1985 || int(year) > 2084) throw Error("EDF start year must be 1985 through 2084");
     if (!layout.plus) info.start = std::chrono::floor<std::chrono::seconds>(info.start);
 
-    if (layout.plus && (!options.annotation_signals || options.annotation_bytes_per_signal < 32 ||
-                        options.annotation_bytes_per_signal / layout.sample_bytes >
-                            max_decimal_count(signal_header::samples_per_record) ||
-                        options.annotation_bytes_per_signal % layout.sample_bytes))
-        throw Error("invalid annotation channel allocation");
+    if (layout.plus) {
+        if (!options.annotation_signals) throw Error("annotation_signals must be positive");
+        auto& bytes = options.annotation_bytes_per_signal;
+        // Bound the request before rounding to a whole number of samples.
+        if (!bytes || bytes > max_decimal_count(signal_header::samples_per_record) * layout.sample_bytes)
+            throw Error("annotation_bytes_per_signal must be positive and fit the eight-digit sample count");
+        bytes = (std::max)(bytes, std::size_t{32});
+        bytes = (bytes + layout.sample_bytes - 1) / layout.sample_bytes * layout.sample_bytes;
+    }
 
     for (const auto& s : info.signals) {
         if (!(std::isfinite)(s.sample_rate_hz) || s.sample_rate_hz <= 0)

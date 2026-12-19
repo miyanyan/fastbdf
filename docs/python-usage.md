@@ -116,7 +116,11 @@ For 2.5 Hz, automatic selection gives five samples in two seconds. Explicitly re
 
 `add_event()` takes seconds relative to the recording start and rounds to the nearest nanosecond. Omit `duration_s` for an unknown duration or pass zero for an explicit zero duration. `reader.events` decodes UTF-8 strictly and raises `UnicodeDecodeError` on invalid bytes. Use the existing `reader.annotations` and `writer.add_annotation()` for raw bytes or exact integer nanoseconds.
 
-EDF+ and BDF+ reserve 120 bytes per annotation channel in each record by default, including event text, timing and separators. For longer annotations, increase the capacity when creating the file, for example with `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`. If events do not fit, `close()` or normal exit from `with` raises an error.
+EDF+ and BDF+ reserve 120 bytes per annotation channel in each record by default, including text, timing and separators. Pass the number of bytes you need to `fastbdf.Writer(path, info, annotation_bytes_per_signal=121)`. The writer rounds positive requests up to at least 32 bytes and a whole number of samples. In this example it reserves 122 bytes for EDF+ or 123 bytes for BDF+.
+
+If one event exceeds the channel capacity, `add_event()` or `add_annotation()` reports the minimum space it needs. You can retry with shorter text. Events may arrive before the samples, so `close()` or normal exit from `with` checks whether all events fit in the final set of records.
+
+Each event must fit in one annotation channel of one record. The reserved space includes record timestamps, and gaps in separate channels or records cannot be combined. If packing fails, the error reports the queued and reserved byte counts, the size of the next event and the largest contiguous space left in write order.
 
 ## BDF Status channel
 

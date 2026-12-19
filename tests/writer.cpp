@@ -612,19 +612,98 @@ TEST_F(WriterTest, RecoversFromInsufficientAnnotationCapacity)
     EXPECT_NE(contents(path).find("later"), std::string::npos);
 }
 
-TEST_F(WriterTest, RejectsOversizedAnnotation)
+TEST_F(WriterTest, ReportsContiguousSpaceWhenQueuedEventsFitOnlyInAggregate)
+{
+    info.start = std::chrono::floor<std::chrono::seconds>(info.start);
+    auto w = Writer::create(path, info, {.annotation_signals = 2, .annotation_bytes_per_signal = 32});
+    std::int32_t data[6]{};
+    w.write_record(data);
+    // Timekeeping and the first event leave 11 bytes. The second channel has 12 left.
+    w.add_annotation({{}, {}, std::string(11, 'a') + '\0' + "ignored"});
+    w.add_annotation({{}, {}, std::string(15, 'b')});
+    w.add_annotation({{}, {}, std::string(8, 'c')});
+    try {
+        w.close();
+        FAIL() << "an event cannot span two channels";
+    }
+    catch (const Error& error) {
+        const std::string message = error.what();
+        EXPECT_NE(message.find("49 queued bytes"), std::string::npos) << message;
+        EXPECT_NE(message.find("64 bytes reserved"), std::string::npos) << message;
+        EXPECT_NE(message.find("13 contiguous bytes"), std::string::npos) << message;
+        EXPECT_NE(message.find("12 bytes"), std::string::npos) << message;
+    }
+    w.write_record(data);
+    w.close();
+    EXPECT_NE(contents(path).find(std::string(8, 'c')), std::string::npos);
+}
+
+TEST_F(WriterTest, RejectsImpossibleEventsBeforeQueueingAndCanStillClose)
 {
     WriterOptions opts;
     opts.annotation_bytes_per_signal = 32;
-    auto w = Writer::create(path, RecordingInfo{}, opts);
-    w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(23, 'a')});
-    EXPECT_THROW(w.close(), Error);
+    RecordingInfo only;
+    only.start = std::chrono::floor<std::chrono::seconds>(only.start);
+    auto w = Writer::create(path, only, opts);
+    EXPECT_THROW(w.add_annotation({{}, {}, std::string(23, 'a')}), Error);
+    EXPECT_THROW(w.add_annotation({{}, std::chrono::seconds{1}, std::string(22, 'b')}), Error);
     EXPECT_EQ(w.records_written(), 0);
+    w.add_annotation({{}, {}, std::string(22, 'x') + '\0' + "ignored"});
+    w.close();
+    EXPECT_EQ(w.records_written(), 1);
+    EXPECT_NE(contents(path).find(std::string(22, 'x')), std::string::npos);
+}
+
+TEST_F(WriterTest, ChecksAnnotationOnsetAndFractionalStartBeforeQueueing)
+{
+    info.start = std::chrono::floor<std::chrono::seconds>(info.start) + std::chrono::milliseconds{500};
+    auto w = Writer::create(path, info, {.annotation_bytes_per_signal = 32});
+    EXPECT_THROW(w.add_annotation({(std::chrono::nanoseconds::max)(), {}, "overflow"}), Error);
+    // The event onset is +0, but timekeeping starts at +0.5 in every record.
+    EXPECT_THROW(w.add_annotation({std::chrono::milliseconds{-500}, {}, std::string(21, 'x')}), Error);
+    w.add_annotation({std::chrono::milliseconds{-500}, {}, std::string(20, 'a')});
+    w.write_record(std::array<std::int32_t, 6>{});
+    w.close();
+    EXPECT_NE(contents(path).find(std::string(20, 'a')), std::string::npos);
+}
+
+TEST_F(WriterTest, AllowsLaterRecordWithShorterTimekeeping)
+{
+    info.start = std::chrono::floor<std::chrono::seconds>(info.start) + std::chrono::milliseconds{500};
+    info.record_duration = std::chrono::milliseconds{500};
+    for (auto& signal : info.signals)
+        signal.sample_rate_hz = 6;
+    auto w = Writer::create(path, info, {.annotation_bytes_per_signal = 32});
+    w.add_annotation({std::chrono::milliseconds{-500}, {}, std::string(22, 'x')});
+    w.write_record(std::array<std::int32_t, 6>{});
+    EXPECT_THROW(w.close(), Error);
+    w.write_record(std::array<std::int32_t, 6>{});
+    w.close();
+    EXPECT_NE(contents(path).find(std::string(22, 'x')), std::string::npos);
+}
+
+TEST_F(WriterTest, RoundsRequestedAnnotationBytesUpToWholeSamples)
+{
+    info.start = std::chrono::floor<std::chrono::seconds>(info.start);
+    for (const auto format : {Format::edf_plus, Format::bdf_plus}) {
+        info.format = format;
+        const bool bdf = format == Format::bdf_plus;
+        for (const auto [requested, edf_bytes, bdf_bytes] :
+             {std::array<std::size_t, 3>{1, 32, 33}, {32, 32, 33}, {33, 34, 33}, {121, 122, 123}}) {
+            auto w = Writer::create(path, info, {.annotation_bytes_per_signal = requested});
+            w.write_record(std::array<std::int32_t, 6>{});
+            w.add_annotation({{}, {}, "event"});
+            w.close();
+            EXPECT_EQ(contents(path).size(), 1024 + (bdf ? 18 + bdf_bytes : 12 + edf_bytes));
+        }
+    }
 }
 
 TEST_F(WriterTest, RejectsAnnotationCapacityOverflow)
 {
     WriterOptions opts;
+    opts.annotation_bytes_per_signal = 0;
+    EXPECT_THROW({ auto w = Writer::create(path, info, opts); }, Error);
     opts.annotation_bytes_per_signal = std::numeric_limits<std::size_t>::max() - 1;
     EXPECT_THROW({ auto w = Writer::create(path, info, opts); }, Error);
 }
