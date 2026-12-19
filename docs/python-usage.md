@@ -65,6 +65,10 @@ Both `read_physical_window` and `read_physical_window_into` accept channel indic
 
 `Writer` creates or overwrites the given path. A successful `with` block calls `close()` to write the record count and events. If the block raises an exception, the writer still attempts to finalize the file and preserves the original exception. A partial record can prevent finalization. Outside a `with` block, call `close()` explicitly to catch errors. You can repeat a successful `close()`. The read-only `writer.closed` property reports whether the file is closed, even after an interrupted write.
 
+If you configure waveform channels and write no samples or events, closing leaves just the header with zero records and a whole-second start time. fastbdf can read these files, but some other readers reject them. If you queue events, write at least one complete waveform record to store them.
+
+For annotation-only EDF+ and BDF+ files, the writer automatically selects zero for `record_duration_ns`. Closing generates enough records for the events, including one timekeeping record even when there are no events.
+
 Pass `write_record` a flat array in channel order or, when every channel has the same sample count per record, a `(channels, samples_per_channel)` matrix. Inputs must be aligned and C-contiguous. Use `int16` or `int32` for digital codes and `float32` or `float64` for physical values in the file’s units. To write channel by channel, call `write_samples(samples)` in file order with one channel’s full record of samples each time.
 
 By default, `fastbdf.NonFinitePolicy.reject` checks floating-point samples before encoding. If any sample is NaN or infinite, the writer raises an exception without writing any samples from that call.
