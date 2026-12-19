@@ -16,7 +16,7 @@ Run `python -m pip install .` from the source directory with Python 3.10+ and a 
 import fastbdf
 import numpy as np
 
-signals = [fastbdf.Signal("Fp1", 4, unit="uV"), fastbdf.Signal("Temp", 1, unit="C")]
+signals = [fastbdf.Signal("Fp1", sample_rate_hz=4, unit="uV"), fastbdf.Signal("Temp", sample_rate_hz=1, unit="C")]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
 fp1_codes = np.array([-200, 0, 200, 400, 300, 100, 0, -100], dtype=np.int32)
 temp_codes = np.array([20, 21], dtype=np.int16)
@@ -43,7 +43,7 @@ import fastbdf
 import numpy as np
 
 samples_uv = np.array([-50.0, -12.5, 0.0, 37.5], dtype=np.float64)
-signal = fastbdf.Signal("EEG", 4, unit="uV", physical_range=(-100, 100))
+signal = fastbdf.Signal("EEG", sample_rate_hz=4, unit="uV", physical_range=(-100, 100))
 info = fastbdf.RecordingInfo([signal], format=fastbdf.Format.edf_plus)
 with fastbdf.Writer("physical.edf", info) as writer:
     writer.write_record(samples_uv)
@@ -61,7 +61,7 @@ For a digital time window, use `reader.read_digital_window(["Fp1", "Temp"], star
 
 Both `read_physical_window` and `read_physical_window_into` accept channel indices (`channels=[0]`) or unique names (`labels=["EEG"]`). With either selection, use `start_s` and `stop_s` for seconds rounded to the nearest nanosecond, or `start_ns` and `stop_ns` for integer nanoseconds. The start is inclusive and the stop is exclusive. Positional time bounds with channel indices still use nanoseconds.
 
-`header = reader.header` takes a read-only snapshot that remains available after closing the reader. `RecordingInfo` defaults to the current UTC time. Pass a `datetime` for its displayed date and time, or pass integer nanoseconds since 1970-01-01 as `start` for full precision. `header.start_ns` returns the full timestamp on that same scale. `header.start` returns the calendar fields in the file as a naive `datetime` truncated to microseconds. `header.subsecond_ns` gives the fractional part of the same timestamp in nanoseconds. EDF+/BDF+ preserve this fraction. Classic EDF/BDF store whole seconds. Inspect `format`, `record_duration_ns`, `record_count` and `discontinuous` for the recording layout. `patient` and `recording` contain the original identification text. Plus files also expose structured fields such as `patient_name` and `technician`.
+`header = reader.header` saves an independent copy of the metadata that remains available after closing the reader. `RecordingInfo` defaults to the current UTC time. Pass a `datetime` for its displayed date and time, or pass integer nanoseconds since 1970-01-01 as `start` for full precision. `header.start_ns` returns the full timestamp on that same scale. `header.start` returns the calendar fields in the file as a naive `datetime` truncated to microseconds. `header.subsecond_ns` gives the fractional part of the same timestamp in nanoseconds. EDF+/BDF+ preserve this fraction. Classic EDF/BDF store whole seconds. Inspect `format`, `record_duration_ns`, `record_count` and `discontinuous` for the recording layout. `patient` and `recording` contain the original identification text. Plus files also expose structured fields such as `patient_name` and `technician`.
 
 `Writer` creates or overwrites the given path. A successful `with` block calls `close()` to write the record count and events. If the block raises an exception, the writer still attempts to finalize the file and preserves the original exception. A partial record can prevent finalization. Outside a `with` block, call `close()` explicitly to catch errors. You can repeat a successful `close()`. The read-only `writer.closed` property reports whether the file is closed, even after an interrupted write.
 
@@ -79,7 +79,19 @@ Use `enumerate(reader.signals)` to see waveform channel IDs and properties in fi
 
 ## Specify rates in Hz and events in seconds
 
-Use the keyword `sample_rate_hz` when you know the sampling frequency. Each half-second record here contains 128 EEG samples and one temperature sample.
+Use the required keyword `sample_rate_hz` for each channel, including `Signal.bdf_status`. To migrate from a sample count, divide the old count by the record duration in seconds. For example, 128 samples every half second means 256 Hz.
+
+Each access to `reader.header` or `writer.info` returns a new `RecordingInfo` copy. Save it to a variable before editing it. For example, set `info = reader.header`, change `info.patient_code` or `info.record_duration_ns`, then pass `info` to a new `Writer`. Changes affect only that copy. The source file and any open readers or writers stay unchanged.
+
+`record_count` and `Signal.samples_per_record` are read-only results. Editing the duration leaves the previous sample counts on the copy. A new writer recalculates them from the rates and final duration. Reusing metadata does not copy samples, events or record counts.
+
+Omit `record_duration_ns` or use `fastbdf.AUTO_RECORD_DURATION` for the shortest whole number of seconds that gives each channel an integer sample count. Inspect `writer.record_duration_ns` and `writer.signals[i].samples_per_record` for the resolved layout.
+
+The writer approximates each rate as a fraction with an error below `1e-12 Hz` and takes the least common multiple of the denominators. For example, `2.5000000000002 Hz` becomes `2.5 Hz` in `writer.signals[i].sample_rate_hz`. The input `RecordingInfo` stays unchanged.
+
+The header allows up to 9,999 channels including annotations and 99,999,999 samples per channel per record. The writer can buffer a whole record, so larger records may require more memory. Readers such as EDFlib may reject large records or high channel counts. To meet the [EDF+ limit of 61,440 bytes](https://www.edfplus.info/specs/guidelines.html), check the size including annotations. For example, 64 channels at 1000 Hz default to one second. Setting 250 ms reduces the waveform data to 32,000 bytes per record.
+
+An explicit duration must give each original rate a whole sample count. Only annotation-only files can use zero. This example sets half-second records with 128 EEG samples and one temperature sample.
 
 ```python
 import fastbdf
@@ -100,7 +112,9 @@ with fastbdf.Reader("events.edf") as reader:
     assert (event.onset_s, event.duration_s, event.text) == (0.125, 0.25, "刺激开始")
 ```
 
-`RecordingInfo` resolves Hz against its record duration. Each channel must yield a positive whole sample count. For example, 2.5 Hz works with two-second records of five samples. `add_event()` takes seconds relative to the recording start and rounds to the nearest nanosecond. Omit `duration_s` for an unknown duration or pass zero for an explicit zero duration. `reader.events` decodes UTF-8 strictly and raises `UnicodeDecodeError` on invalid bytes. Use the existing `reader.annotations` and `writer.add_annotation()` for raw bytes or exact integer nanoseconds.
+For 2.5 Hz, automatic selection gives five samples in two seconds. Explicitly requesting one second fails before the destination is opened because each channel needs a positive whole number of samples per record.
+
+`add_event()` takes seconds relative to the recording start and rounds to the nearest nanosecond. Omit `duration_s` for an unknown duration or pass zero for an explicit zero duration. `reader.events` decodes UTF-8 strictly and raises `UnicodeDecodeError` on invalid bytes. Use the existing `reader.annotations` and `writer.add_annotation()` for raw bytes or exact integer nanoseconds.
 
 EDF+ and BDF+ reserve 120 bytes per annotation channel in each record by default, including text, timing and separators. Pass the number of bytes you need to `fastbdf.Writer(path, info, annotation_bytes_per_signal=121)`. The writer rounds positive requests up to at least 32 bytes and a whole number of samples. In this example it reserves 122 bytes for EDF+ or 123 bytes for BDF+.
 

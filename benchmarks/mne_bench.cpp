@@ -32,7 +32,7 @@ int main(int argc, char** argv)
             info.add_signal({.label = "EEG " + std::to_string(c),
                              .unit = "uV",
                              .physical_range = {-200, 300},
-                             .samples_per_record = rate});
+                             .sample_rate_hz = rate});
         }
         {
             auto writer = fastbdf::Writer::create(argv[2], info);

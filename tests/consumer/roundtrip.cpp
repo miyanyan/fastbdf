@@ -9,7 +9,7 @@
 int main()
 {
     fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
-    info.add_signal({.label = "EEG", .unit = "uV", .samples_per_record = 3});
+    info.add_signal({.label = "EEG", .unit = "uV", .sample_rate_hz = 3});
     auto writer = fastbdf::Writer::create("consumer.bdf", info);
     const std::array<std::int32_t, 3> samples{-8388608, 0, 8388607};
     writer.write_record(samples);

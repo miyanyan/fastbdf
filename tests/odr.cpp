@@ -1,6 +1,8 @@
+#include <chrono>
+
 #include <fastbdf/fastbdf.hpp>
 
-std::int64_t nanoseconds_in_one_second()
+std::chrono::nanoseconds default_record_duration()
 {
-    return fastbdf::RecordingInfo{}.record_duration.count();
+    return fastbdf::RecordingInfo{}.record_duration;
 }
