@@ -324,8 +324,7 @@ TEST_F(ReaderTest, WritesOnlyContiguousSamplesOfPaddedMatrixRows)
     const auto ids = reader.select_unique({"A", "A"});
     std::array<double, 8> storage;
     storage.fill(42);
-    const auto view =
-        MatrixView<double>::strided(std::span(storage).subspan(1), 2, 2, MatrixStrides{.channel = 4, .sample = 1});
+    const auto view = MatrixView<double>::strided(std::span(storage).subspan(1), 2, 2, 4, 1);
     reader.read_physical_into(ids, {0s, 1s}, view);
     EXPECT_EQ(storage, (std::array<double, 8>{42, -1, 1, 42, 42, -1, 1, 42}));
 }

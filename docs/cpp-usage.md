@@ -72,9 +72,16 @@ file.read_physical_into(ids, {0s, 1s}, view);
 | --- | --- |
 | `row_major(buffer, channels, samples)` | `buffer[c * samples + s]` |
 | `column_major(buffer, channels, samples)` | `buffer[s * channels + c]` |
-| `strided(buffer, channels, samples, channel_stride, sample_stride)` | `buffer[c * channel_stride + s * sample_stride]` |
+| `strided(buffer, channels, samples, strides)` | `buffer[c * strides.channel + s * strides.sample]` |
 
-要写入子矩阵，传入从其首元素开始的 `std::span`，并保留原矩阵的步长。例如，`strided(std::span(buffer).subspan(4), 2, 100, 512, 1)` 写入两行各 100 点，两个行首相距 512 个元素。步长以元素为单位，支持非负值。所有实际元素必须在存储范围内且彼此互不重叠。视图可以复用，底层存储须在读取期间有效。
+要写入子矩阵，传入从其首元素开始的 `std::span`，并保留原矩阵的步长。下面从下标 4 开始写入两行，每行 100 点，两个行首相距 512 个元素。
+
+```cpp
+auto padded = fastbdf::MatrixView<double>::strided(
+    std::span(buffer).subspan(4), 2, 100, fastbdf::MatrixStrides{.channel = 512, .sample = 1});
+```
+
+`channel` 和 `sample` 分别表示相邻通道和相邻采样点之间的元素数，省略的字段默认为 1。也可按顺序传入两个步长，例如 `strided(std::span(buffer).subspan(4), 2, 100, 512, 1)`。步长须为非负值，所有实际元素必须在存储范围内且彼此互不重叠。视图可以复用，底层存储须在读取期间有效。
 
 已有按「通道 × 样本」排列的 Eigen 矩阵时，把整块存储 `std::span(matrix.data(), matrix.size())` 传入相应工厂即可。默认的 `Eigen::MatrixXd` 使用 `column_major`，显式指定 `Eigen::RowMajor` 时使用 `row_major`。
 

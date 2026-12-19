@@ -39,12 +39,11 @@ public:
         return MatrixView(storage, channels, samples, strides.channel, strides.sample);
     }
 
-    /// Two adjacent element counts are easy to transpose; name them through MatrixStrides instead.
-    [[deprecated("pass MatrixStrides so the channel and sample strides cannot be swapped")]] static constexpr MatrixView
-    strided(std::span<T> storage, std::size_t channels, std::size_t samples, std::size_t channel_stride,
-            std::size_t sample_stride)
+    /// Equivalent to passing MatrixStrides with the channel stride first.
+    static constexpr MatrixView strided(std::span<T> storage, std::size_t channels, std::size_t samples,
+                                        std::size_t channel_stride, std::size_t sample_stride)
     {
-        return MatrixView(storage, channels, samples, channel_stride, sample_stride);
+        return strided(storage, channels, samples, MatrixStrides{.channel = channel_stride, .sample = sample_stride});
     }
 
     constexpr std::span<T> storage() const noexcept { return storage_; }
