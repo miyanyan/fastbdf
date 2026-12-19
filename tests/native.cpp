@@ -168,7 +168,8 @@ TEST_P(ClassicFormats, FillsMatrixWindowsInRequestedChannelOrder)
     reader.read_digital_into(ids, range, MatrixView<std::int32_t>::row_major(rows, ids.size(), samples));
     reader.read_physical_into(ids, range, MatrixView<double>::column_major(columns, ids.size(), samples));
     reader.read_physical_into(ids, range,
-                              MatrixView<float>::strided(std::span(padded).subspan(1), ids.size(), samples, 2, 8));
+                              MatrixView<float>::strided(std::span(padded).subspan(1), ids.size(), samples,
+                                                         MatrixStrides{.channel = 2, .sample = 8}));
     for (std::size_t c = 0; c < ids.size(); ++c) {
         ASSERT_EQ(reference[c].size(), samples);
         for (std::size_t s = 0; s < samples; ++s) {
