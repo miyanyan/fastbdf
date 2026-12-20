@@ -96,12 +96,13 @@ long long native_write(const char* path, int use_edflib, int bdf, double* input,
         return edfclose_file(h) == 0 && ok ? elapsed(begin) : -1;
     }
     try {
-        fastbdf::RecordingInfo info{.format = bdf ? fastbdf::Format::bdf_plus : fastbdf::Format::edf_plus};
+        fastbdf::RecordingInfo info{.format = bdf ? fastbdf::Format::bdf_plus : fastbdf::Format::edf_plus,
+                                    .record_duration = std::chrono::seconds{1}};
         for (int ch = 0; ch < channels; ++ch)
             info.add_signal({.label = "EEG " + std::to_string(ch),
                              .unit = "uV",
                              .physical_range = {-100, 100},
-                             .samples_per_record = rate});
+                             .sample_rate_hz = rate});
         auto writer = fastbdf::Writer::create(path, info);
         for (std::size_t i = 0; i < size; i += count)
             writer.write_record(std::span<const double>{input + i, count});

@@ -129,6 +129,8 @@ The keyword-only `mapped` option selects file access for the lifetime of the rea
 <details>
 <summary>C++ · Write and read back a BDF+ file</summary>
 
+Specify each channel's rate in Hz. The writer chooses the shortest compatible whole number of seconds. Set `info.record_duration` explicitly for shorter records. Inspect `writer.info().record_duration` and `writer.info().signals[i].samples_per_record` for the resulting layout.
+
 ```cpp
 #include <array>
 #include <chrono>
@@ -142,9 +144,8 @@ int main()
 {
     using namespace std::chrono_literals;
     fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
-    info.record_duration = 1s;
-    info.add_signal({.label = "Fp1", .unit = "uV", .samples_per_record = 4});
-    info.add_signal({.label = "Temp", .unit = "C", .samples_per_record = 1});
+    info.add_signal({.label = "Fp1", .unit = "uV", .sample_rate_hz = 4});
+    info.add_signal({.label = "Temp", .unit = "C", .sample_rate_hz = 1});
 
     auto writer = fastbdf::Writer::create("example.bdf", info);
     writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
@@ -161,7 +162,7 @@ int main()
 
 C++ window reads require an output buffer. Use `read_physical_into` with `float` or `double` rows and `read_digital_into` with `std::int32_t` rows. The reader sizes an empty vector to one row per requested channel. Reuse it for successive windows of the same shape to avoid allocating or zeroing the samples again. For existing storage, pass a `std::span` of writable spans, each sized to its channel's sample count in the window.
 
-When every selected channel has the same number of samples, pass `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)` directly to `read_physical_into`. Use `column_major` for sample-interleaved storage or `strided(buffer, channels, samples, channel_stride, sample_stride)` for a padded matrix or subview. Both strides are in elements. For unequal sample counts, keep one output row per channel.
+When every selected channel has the same number of samples, pass `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)` directly to `read_physical_into`. Use `column_major` for sample-interleaved storage or `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})` for a padded matrix or subview. Both strides are in elements. For unequal sample counts, keep one output row per channel.
 
 In C++, the third constructor argument defaults to `fastbdf::FileAccess::positional`. To map a finished recording, use `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`. A writer attempts to finalize the record count and events on destruction, even during stack unwinding. Call `close()` explicitly to catch any errors.
 

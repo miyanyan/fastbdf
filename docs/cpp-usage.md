@@ -72,9 +72,16 @@ file.read_physical_into(ids, {0s, 1s}, view);
 | --- | --- |
 | `row_major(buffer, channels, samples)` | `buffer[c * samples + s]` |
 | `column_major(buffer, channels, samples)` | `buffer[s * channels + c]` |
-| `strided(buffer, channels, samples, channel_stride, sample_stride)` | `buffer[c * channel_stride + s * sample_stride]` |
+| `strided(buffer, channels, samples, strides)` | `buffer[c * strides.channel + s * strides.sample]` |
 
-要写入子矩阵，传入从其首元素开始的 `std::span`，并保留原矩阵的步长。例如，`strided(std::span(buffer).subspan(4), 2, 100, 512, 1)` 写入两行各 100 点，两个行首相距 512 个元素。步长以元素为单位，支持非负值。所有实际元素必须在存储范围内且彼此互不重叠。视图可以复用，底层存储须在读取期间有效。
+要写入子矩阵，传入从其首元素开始的 `std::span`，并保留原矩阵的步长。下面从下标 4 开始写入两行，每行 100 点，两个行首相距 512 个元素。
+
+```cpp
+auto padded = fastbdf::MatrixView<double>::strided(
+    std::span(buffer).subspan(4), 2, 100, fastbdf::MatrixStrides{.channel = 512, .sample = 1});
+```
+
+`channel` 和 `sample` 分别表示相邻通道和相邻采样点之间的元素数，省略的字段默认为 1。也可按顺序传入两个步长，例如 `strided(std::span(buffer).subspan(4), 2, 100, 512, 1)`。步长须为非负值，所有实际元素必须在存储范围内且彼此互不重叠。视图可以复用，底层存储须在读取期间有效。
 
 已有按「通道 × 样本」排列的 Eigen 矩阵时，把整块存储 `std::span(matrix.data(), matrix.size())` 传入相应工厂即可。默认的 `Eigen::MatrixXd` 使用 `column_major`，显式指定 `Eigen::RowMajor` 时使用 `row_major`。
 
@@ -91,15 +98,28 @@ file.read_physical_into(ids, {0s, 1s}, view);
 using namespace std::chrono_literals;
 
 fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
-info.record_duration = 1s;
-info.add_signal({.label = "Fp1", .unit = "uV", .physical_range = {-100, 100}, .samples_per_record = 4});
-info.add_signal({.label = "Temp", .unit = "C", .samples_per_record = 1});
+info.add_signal({.label = "Fp1", .unit = "uV", .physical_range = {-100, 100}, .sample_rate_hz = 4});
+info.add_signal({.label = "Temp", .unit = "C", .sample_rate_hz = 1});
 
 auto writer = fastbdf::Writer::create("new.bdf", info);
 writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
 writer.add_annotation({250ms, std::nullopt, "stimulus"});
 writer.close();
 ```
+
+写入时只需用 `sample_rate_hz` 指定每个通道的采样率。原先以每记录样本数配置的通道，按「每记录样本数 ÷ 记录时长（秒）」换算。例如原来每 500 ms 写 128 点，现在填写 256 Hz。
+
+`RecordingInfo::record_duration` 是 `std::chrono::nanoseconds`，默认值为 `fastbdf::auto_record_duration`。Writer 在创建时选择所有通道都能写入整数个样本的最短整数秒时长。
+
+自动模式将各采样率表示为分数，以分母的最小公倍数作为记录的秒数。允许的采样率误差小于 `1e-12 Hz`。例如，`2.5000000000002 Hz` 会按 `2.5 Hz` 写入。`writer.info().signals[i].sample_rate_hz` 显示实际使用的值，传入的 `RecordingInfo` 保持不变。
+
+文件头最多容纳 9,999 个通道（含注释），每通道每条记录最多 99,999,999 个样本。Writer 按完整记录分配缓冲区，大记录可能需要更多内存。EDFlib 等读取器可能拒绝过大的记录或过多的通道。若需符合 [EDF+ 的 61,440 字节上限](https://www.edfplus.info/specs/guidelines.html)，请将注释空间计入记录大小。例如 64 个 1000 Hz 通道默认使用 1 秒，显式指定 250 ms 后每条波形数据占 32,000 字节。
+
+显式指定时长时，Writer 直接校验原始采样率。例如 2.5 Hz 和 1 Hz 的通道会自动选择 2 秒，每条分别写入 5 点和 2 点。显式设置 `info.record_duration = 1s` 时，2.5 Hz 无法得到整数个样本，`Writer::create` 会在打开目标文件前抛出 `fastbdf::Error`。只有纯注释文件可指定 `0ns`。
+
+`writer.info()` 和 `reader.header()` 都返回 `const fastbdf::RecordingInfo&`，通道类型统一为 `SignalSpec`。新建通道的 `samples_per_record` 默认为 0，仅用于查看结果。通过 `writer.info().record_duration` 和 `writer.info().signals[i].samples_per_record` 获取实际布局，原始配置保持不变。
+
+可以直接将 `reader.header()` 传给 `Writer::create` 复用文件配置。要调整时长，先用 `auto info = reader.header();` 复制配置，再修改 `info.record_duration`。创建 Writer 时始终根据采样率和最终时长重新计算样本数，忽略传入的 `samples_per_record`。
 
 `create` 会覆盖目标路径。`info.start` 是一个纳秒精度的时间点，默认取 `system_clock::now()`。EDF+/BDF+ 将整秒写入文件头，将小数秒写入第一条记录的计时标注。普通 EDF/BDF 只保存整秒。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
 
@@ -129,13 +149,17 @@ writer.write_signals(channels);
 
 `close()` 检查最后一条记录是否完整，写回事件和记录数，刷新缓冲区并关闭文件。成功后可以重复调用。需要提前刷出完整记录时可调用 `flush()`，此时事件和记录数仍待写回。
 
+已配置波形通道但没有写入样本或事件时，`close()` 只保留文件头，记录数为 0。没有首条记录存放秒内时间，起始时间只能保留到整秒。若已有待写入的事件，需要先写入至少一条完整的波形记录。
+
+纯注释 EDF+ 和 BDF+ 文件的记录时长默认为 `0ns`。关闭时 Writer 会按需生成记录，即使没有事件也会生成一条计时记录。
+
 Writer 析构时会尝试调用 `close()`，即使正在因异常展开栈也会尝试收尾。析构函数不会抛出异常。若最后一条记录只写了部分通道，收尾仍会失败。要确认收尾成功，请显式调用 `close()` 并处理异常。`is_open()` 仅表示文件是否仍打开。
 
 写入期间内存保存尚待写回的事件。EDF+ 和 BDF+ 默认每条记录预留一个 120 字节的注释通道。需要更多空间时，在创建 Writer 前调大 `WriterOptions::annotation_bytes_per_signal`，例如设为 240；EDF+ 取 2 的倍数，BDF+ 取 3 的倍数。
 
 ## 格式与兼容行为
 
-在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加每条记录 1000 个样本的 `Status` 通道。使用 `write_samples` 或 `write_signals` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select_unique(fastbdf::bdf_status::label)` 和整数版 `read_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
+在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_samples` 或 `write_signals` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select_unique(fastbdf::bdf_status::label)` 和整数版 `read_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
 
 | 能力 | 行为 |
 |---|---|
@@ -162,4 +186,4 @@ EDFlib 的 `*_hr` 注释写函数接收微秒，旧函数接收 100 微秒单位
 - 调用方提供 UTF-8 事件正文，fastbdf 保留全文及 TAB、LF、CR。每条带时间戳的注释列表（TAL）须完整放入一条记录的一个注释通道，容量包含时间戳、分隔符和结束字节。首个注释通道还要给记录计时 TAL 留出空间。容量不足时 `close()` 报错。写入遇到 NUL 提前结束，其余禁止的 ASCII 控制字符替换为句点。读取不校验 UTF-8 编码，但会拒绝正文中禁止的 ASCII 控制字符。
 - 交给 EDFlib 1.27 读取时，调用方须将每条正文控制在 512 个 UTF-8 字节以内才能完整读回；若还需用 EDFlib 1.27 的写入接口重新导出，上限为 40 字节。多字节字符按编码后的字节数计算。
 - 结构化患者和记录字段中的附加说明保留原有下划线及内部空格。
-- 有波形通道的文件必须写完至少一条记录才能成功 `close()`。可在补齐后重试。
+- fastbdf 可以读取零记录文件，EDFlib 1.27 会拒绝打开这类文件。

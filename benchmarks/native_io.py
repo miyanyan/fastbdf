@@ -118,12 +118,18 @@ def writes(exe, directory, fmt):
             else:
                 start = time.perf_counter_ns()
                 signals = [
-                    fastbdf.Signal(label, RATE, unit="uV", physical_range=(-100, 100))
+                    fastbdf.Signal(
+                        label,
+                        sample_rate_hz=RATE,
+                        unit="uV",
+                        physical_range=(-100, 100),
+                    )
                     for label in labels
                 ]
                 info = fastbdf.RecordingInfo(
                     signals,
                     format=fastbdf.Format.bdf_plus if bdf else fastbdf.Format.edf_plus,
+                    record_duration_ns=1_000_000_000,
                 )
                 policy = (
                     fastbdf.NonFinitePolicy.clamp

@@ -129,6 +129,8 @@ with fastbdf.Reader("example.bdf") as reader:
 <details>
 <summary>C++ · 创建并读回 BDF+ 文件</summary>
 
+各通道只需指定采样率（Hz）。写入器自动选择兼容的最短整数秒时长。如需更短的记录，可显式设置 `info.record_duration`。创建后可通过 `writer.info().record_duration` 和 `writer.info().signals[i].samples_per_record` 查看实际时长与每通道样本数。
+
 ```cpp
 #include <array>
 #include <chrono>
@@ -142,9 +144,8 @@ int main()
 {
     using namespace std::chrono_literals;
     fastbdf::RecordingInfo info{.format = fastbdf::Format::bdf_plus};
-    info.record_duration = 1s;
-    info.add_signal({.label = "Fp1", .unit = "uV", .samples_per_record = 4});
-    info.add_signal({.label = "Temp", .unit = "C", .samples_per_record = 1});
+    info.add_signal({.label = "Fp1", .unit = "uV", .sample_rate_hz = 4});
+    info.add_signal({.label = "Temp", .unit = "C", .sample_rate_hz = 1});
 
     auto writer = fastbdf::Writer::create("example.bdf", info);
     writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
@@ -161,7 +162,7 @@ int main()
 
 C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_into` 的每行元素为 `float` 或 `double`，`read_digital_into` 的每行元素为 `std::int32_t`。传入空 vector 时，Reader 会按请求顺序为每个通道调整行长。连续读取各行长度相同的窗口时，复用同一个 vector 就能省去样本缓冲区的重复分配和清零。已有存储也可以按通道组织为可写 span，再以 `std::span` 传入，每行长度须等于该通道在窗口内的样本数。
 
-当各通道在窗口内的样本数相同，可向 `read_physical_into` 直接传入 `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)`。按采样点交错存储时用 `column_major`，有填充或需要写入子矩阵时用 `strided(buffer, channels, samples, channel_stride, sample_stride)`。两个步长均以元素为单位。各通道样本数不同时使用逐通道输出。
+当各通道在窗口内的样本数相同，可向 `read_physical_into` 直接传入 `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)`。按采样点交错存储时用 `column_major`，有填充或需要写入子矩阵时用 `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})`。两个步长均以元素为单位。各通道样本数不同时使用逐通道输出。
 
 在 C++ 中，第三个构造参数默认为 `fastbdf::FileAccess::positional`。要映射已录完的文件，使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。Writer 析构时会尝试回填记录数和事件，包括因异常退出作用域时。显式调用 `close()` 可以捕获收尾错误。
 

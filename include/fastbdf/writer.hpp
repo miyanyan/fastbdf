@@ -60,7 +60,7 @@ public:
         }
     }
 
-    /// Metadata with the signal ranges resolved for the selected file format.
+    /// Final record duration, per-channel sample counts and calibration ranges.
     const RecordingInfo& info() const noexcept { return info_; }
 
     /// Count of complete records written so far.
@@ -186,6 +186,7 @@ public:
     }
 
     /// Write queued annotations, update the header and close the file. Safe to repeat after success.
+    /// A waveform recording with no samples or annotations closes with zero records.
     /// Throws Error for a partial record, insufficient annotation space or a failed write.
     void close()
     {
@@ -193,7 +194,8 @@ public:
         if (!is_open()) return;
         if (next_signal_) throw Error("cannot close a partially written data record");
         const bool generate_records = info_.signals.empty() && records_ == 0;
-        if (!records_ && !generate_records) throw Error("cannot close without at least one data record");
+        if (!records_ && !generate_records && !annotations_.empty())
+            throw Error("pending annotations require at least one complete waveform record");
 
         auto blocks = plan_annotation_blocks(generate_records);
         if (generate_records) {
@@ -315,6 +317,10 @@ private:
     {
         if (additional > detail::max_decimal_count(detail::fixed_header::record_count) - records_)
             throw Error("EDF record count exceeds eight digits");
+        constexpr auto max_offset = (std::numeric_limits<std::streamoff>::max)();
+        if (records_ + additional >
+            (static_cast<std::uint64_t>(max_offset) - layout_.header_bytes) / layout_.record_bytes)
+            throw Error("Recording exceeds the file offset range");
     }
 
     void check_record_batch_size(std::size_t count) const

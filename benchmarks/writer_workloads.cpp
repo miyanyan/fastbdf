@@ -74,13 +74,13 @@ void run(const Workload& w, const std::filesystem::path& directory)
     const bool bdf = w.format == Format::bdf || w.format == Format::bdf_plus;
     const unsigned width = bdf ? 3 : 2;
     const auto path = directory / (bdf ? "recording.bdf" : "recording.edf");
-    fastbdf::RecordingInfo info{.format = w.format};
+    fastbdf::RecordingInfo info{.format = w.format, .record_duration = std::chrono::seconds{1}};
     info.start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1};
     for (unsigned c = 0; c < w.channels; ++c)
         info.add_signal({.label = "ch" + std::to_string(c),
                          .unit = "uV",
                          .physical_range = {-250, 250},
-                         .samples_per_record = w.samples});
+                         .sample_rate_hz = static_cast<double>(w.samples)});
 
     const int limit = 1 << (8 * width - 1);
     const unsigned count = w.channels * w.samples;

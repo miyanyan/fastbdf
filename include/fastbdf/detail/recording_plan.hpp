@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include <fastbdf/detail/record_duration.hpp>
 #include <fastbdf/detail/tal.hpp>
 #include <fastbdf/detail/write_header.hpp>
 
@@ -40,29 +41,27 @@ inline double physical_bound(double value, bool upper)
     throw Error("Cannot represent physical sample range in the EDF/BDF header");
 }
 
-// Each event must fit entirely in one record. Leave room for the longest
-// possible timestamp. Return zero if the waveform leaves too little space.
-inline std::size_t annotation_bytes(const RecordingInfo& info, std::span<const std::size_t> sizes, std::size_t records,
-                                    std::size_t available_samples)
+// Match Writer's file-order packing. A fractional record duration does not
+// imply a fractional first timestamp, and later timestamps may change width.
+inline std::size_t annotation_bytes(const RecordingInfo& info, std::span<const std::size_t> sizes, std::size_t records)
 {
-    const auto last = record_onset(info, records - 1);
-    const auto width = format_spec(info.format).sample_bytes;
-    const auto default_bytes = (std::min)(WriterOptions{}.annotation_bytes_per_signal, available_samples * width);
-    if (default_bytes < 32) return 0;
+    record_onset(info, records - 1); // Check the last timestamp before opening the file.
+    constexpr auto default_bytes = WriterOptions{}.annotation_bytes_per_signal;
     if (sizes.empty()) return default_bytes;
-    // Fractional steps may need all nine decimal places before the final record.
-    const auto timing =
-        info.record_duration % std::chrono::seconds{1} == std::chrono::nanoseconds::zero()
-            ? timekeeping(info, records - 1).size()
-            : std::to_string(last.count() / nanoseconds_per_second).size() + sizeof("+.123456789\x14\x14");
+    const auto width = format_spec(info.format).sample_bytes;
     const auto fits = [&](std::size_t samples) {
-        const auto payload = samples * width - timing;
+        const auto capacity = samples * width;
         std::size_t available = 0;
-        std::size_t used = 0;
+        std::size_t record = 0;
         for (auto bytes : sizes) {
-            if (bytes > available) {
-                if (bytes > payload || ++used > records) return false;
-                available = payload;
+            if (bytes > capacity) return false;
+            while (bytes > available) {
+                if (record == records) return false;
+                available = capacity - timekeeping(info, record++).size();
+                // With a whole-second step, timestamps can only grow.
+                if (bytes > available &&
+                    info.record_duration % std::chrono::seconds{1} == std::chrono::nanoseconds::zero())
+                    return false;
             }
             available -= bytes;
         }
@@ -71,7 +70,7 @@ inline std::size_t annotation_bytes(const RecordingInfo& info, std::span<const s
 
     std::size_t low = default_bytes / width;
     if (fits(low)) return default_bytes;
-    std::size_t high = available_samples;
+    std::size_t high = max_decimal_count(signal_header::samples_per_record);
     if (!fits(high)) return 0;
     while (low < high) {
         const auto mid = low + (high - low) / 2;
@@ -85,7 +84,6 @@ inline std::size_t annotation_bytes(const RecordingInfo& info, std::span<const s
 
 struct RecordGrid
 {
-    std::uint32_t samples_per_record{};
     std::chrono::nanoseconds duration{};
     std::size_t annotation_bytes{};
 };
@@ -98,7 +96,9 @@ inline RecordGrid record_grid(RecordingInfo info, std::size_t channels, std::siz
     if (!channels || !samples) throw Error("Expected at least one channel and one sample");
     if (!(std::isfinite)(hz) || hz <= 0) throw Error("sample_rate_hz must be finite and positive");
     const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
-    const auto max_samples = edflib_limits::samples_per_record_limit / channels;
+    if (channels > max_decimal_count(fixed_header::signal_count) - plus)
+        throw Error("signal count including annotations exceeds four digits");
+    constexpr auto max_samples = max_decimal_count(signal_header::samples_per_record);
     std::vector<std::size_t> sizes;
     sizes.reserve(events.size());
     for (const auto& event : events)
@@ -110,21 +110,17 @@ inline RecordGrid record_grid(RecordingInfo info, std::size_t channels, std::siz
         if (count > max_samples || samples / count > max_decimal_count(fixed_header::record_count)) return;
         const double seconds = static_cast<double>(count) / hz;
         const double score = (std::max)(seconds, 1 / seconds);
-        if (score >= best || seconds > max_decimal_count(fixed_header::record_duration)) return;
+        if (score >= best || seconds > max_record_seconds) return;
 
         // The eight-byte duration field has room for at most six decimal places.
         const auto us = std::chrono::microseconds{std::llround(seconds * 1e6)};
-        const double resolved = hz * std::chrono::duration<double>(us).count();
-        if (std::abs(resolved - count) > 4 * std::numeric_limits<double>::epsilon() * count ||
-            format_seconds(us, false).size() > fixed_header::record_duration.width)
+        if (samples_at(hz, us) != count || format_seconds(us, false).size() > fixed_header::record_duration.width)
             return;
 
-        // Shorter records may make room for events even when one second does not fit.
         info.record_duration = us;
-        const auto available = edflib_limits::samples_per_record_limit - channels * count;
-        const auto bytes = plus ? annotation_bytes(info, sizes, samples / count, available) : 0;
+        const auto bytes = plus ? annotation_bytes(info, sizes, samples / count) : 0;
         if (plus && !bytes) return;
-        grid = {static_cast<std::uint32_t>(count), us, bytes};
+        grid = {us, bytes};
         best = score;
     };
     if (hz <= max_samples && std::trunc(hz) == hz && samples % static_cast<std::size_t>(hz) == 0)
@@ -134,7 +130,7 @@ inline RecordGrid record_grid(RecordingInfo info, std::size_t channels, std::siz
         consider(samples / n);
         consider(n);
     }
-    if (!grid.samples_per_record)
+    if (grid.duration == std::chrono::nanoseconds::zero())
         throw Error("Cannot fit the samples and events at sample_rate_hz in whole EDF/BDF records without padding");
     return grid;
 }

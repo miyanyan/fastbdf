@@ -8,6 +8,13 @@
 
 namespace fastbdf
 {
+/// Element strides of a strided MatrixView, measured in elements.
+struct MatrixStrides
+{
+    std::size_t channel = 1; ///< Distance between consecutive channels.
+    std::size_t sample = 1;  ///< Distance between consecutive samples.
+};
+
 /// A borrowed writable matrix indexed by (requested channel, sample). Strides are measured in elements.
 template<class T>
 class MatrixView
@@ -16,20 +23,27 @@ public:
     /// Samples of each channel occupy one contiguous row.
     static constexpr MatrixView row_major(std::span<T> storage, std::size_t channels, std::size_t samples)
     {
-        return strided(storage, channels, samples, samples, 1);
+        return strided(storage, channels, samples, MatrixStrides{.channel = samples, .sample = 1});
     }
 
     /// Channels are interleaved at each sample index.
     static constexpr MatrixView column_major(std::span<T> storage, std::size_t channels, std::size_t samples)
     {
-        return strided(storage, channels, samples, 1, channels);
+        return strided(storage, channels, samples, MatrixStrides{.channel = 1, .sample = channels});
     }
 
-    /// Element (c, s) is storage[c * channel_stride + s * sample_stride]. Elements must not overlap.
+    /// Element (c, s) is storage[c * strides.channel + s * strides.sample]. Elements must not overlap.
+    static constexpr MatrixView strided(std::span<T> storage, std::size_t channels, std::size_t samples,
+                                        MatrixStrides strides)
+    {
+        return MatrixView(storage, channels, samples, strides.channel, strides.sample);
+    }
+
+    /// Equivalent to passing MatrixStrides with the channel stride first.
     static constexpr MatrixView strided(std::span<T> storage, std::size_t channels, std::size_t samples,
                                         std::size_t channel_stride, std::size_t sample_stride)
     {
-        return MatrixView(storage, channels, samples, channel_stride, sample_stride);
+        return strided(storage, channels, samples, MatrixStrides{.channel = channel_stride, .sample = sample_stride});
     }
 
     constexpr std::span<T> storage() const noexcept { return storage_; }

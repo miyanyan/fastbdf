@@ -38,7 +38,7 @@ static RecordingInfo info(bool bdf)
         SignalSpec s;
         s.label = "channel" + std::to_string(h.signals.size());
         s.unit = "uV";
-        s.samples_per_record = n;
+        s.sample_rate_hz = 2 * n;
         s.physical_range = {-100, 100};
         s.digital_range = DigitalRange{bdf ? -8388608 : -32768, bdf ? 8388607 : 32767};
         h.signals.push_back(s);
@@ -46,9 +46,15 @@ static RecordingInfo info(bool bdf)
     return h;
 }
 
+// The reference fixture uses half-second records with 14 Hz and 6 Hz channels.
+static unsigned fixture_samples(const SignalSpec& s)
+{
+    return static_cast<unsigned>(s.sample_rate_hz / 2);
+}
+
 static std::vector<std::int32_t> values(const SignalSpec& s, unsigned r)
 {
-    std::vector<std::int32_t> v(s.samples_per_record);
+    std::vector<std::int32_t> v(fixture_samples(s));
     for (unsigned i = 0; i < v.size(); ++i)
         v[i] = i % 3 == 0 ? s.digital_range->min : i % 3 == 1 ? s.digital_range->max : int(r * 31 + i) - 100;
     return v;
@@ -92,7 +98,7 @@ static void create_upstream(const std::filesystem::path& p, const RecordingInfo&
 
     for (int i = 0; i < 2; ++i) {
         auto& s = h.signals[i];
-        ASSERT_EQ(edf_set_samplefrequency(f, i, s.samples_per_record), 0);
+        ASSERT_EQ(edf_set_samplefrequency(f, i, fixture_samples(s)), 0);
         ASSERT_EQ(edf_set_label(f, i, s.label.c_str()), 0);
         ASSERT_EQ(edf_set_physical_dimension(f, i, s.unit.c_str()), 0);
         ASSERT_EQ(edf_set_physical_minimum(f, i, s.physical_range.min), 0);
@@ -185,8 +191,8 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
         }
 
         std::array<std::int32_t, 5> slice{};
-        reader.read_at(id, s.samples_per_record - 1, slice);
-        ASSERT_TRUE(std::equal(slice.begin(), slice.end(), expected.begin() + s.samples_per_record - 1))
+        reader.read_at(id, fixture_samples(s) - 1, slice);
+        ASSERT_TRUE(std::equal(slice.begin(), slice.end(), expected.begin() + fixture_samples(s) - 1))
             << "cross-record partial read";
     }
 
@@ -196,8 +202,8 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
     for (unsigned i = 0; i < ids.size(); ++i) {
         auto& s = h.signals[ids[i]];
         const auto expected = expected_samples(s);
-        auto lo = static_cast<std::size_t>(std::ceil(0.25 * s.samples_per_record));
-        auto hi = static_cast<std::size_t>(std::ceil(1.75 * s.samples_per_record));
+        auto lo = static_cast<std::size_t>(std::ceil(0.25 * fixture_samples(s)));
+        auto hi = static_cast<std::size_t>(std::ceil(1.75 * fixture_samples(s)));
         ASSERT_EQ(window[i], std::vector<std::int32_t>(expected.begin() + lo, expected.begin() + hi))
             << "mixed-rate half-open time window";
     }
@@ -223,6 +229,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
     h.start = std::chrono::floor<std::chrono::seconds>(h.start);
     h.record_duration = 1s;
     for (auto& s : h.signals) {
+        s.sample_rate_hz /= 2;  // Preserve the sample counts with one-second records.
         s.digital_range = DigitalRange{-100, 200};
     }
 
@@ -239,7 +246,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
     fastbdf_test::EdflibFile reference_writer(handle);
     for (unsigned c = 0; c < 2; ++c) {
         auto& s = h.signals[c];
-        ASSERT_EQ(edf_set_samplefrequency(handle, c, s.samples_per_record), 0);
+        ASSERT_EQ(edf_set_samplefrequency(handle, c, static_cast<int>(s.sample_rate_hz)), 0);
         ASSERT_EQ(edf_set_physical_minimum(handle, c, s.physical_range.min), 0);
         ASSERT_EQ(edf_set_physical_maximum(handle, c, s.physical_range.max), 0);
         ASSERT_EQ(edf_set_digital_minimum(handle, c, s.digital_range->min), 0);
@@ -253,7 +260,7 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
     Reader a(f);
     Reader b(u);
     for (unsigned c = 0; c < 2; ++c) {
-        std::vector<std::int32_t> x(h.signals[c].samples_per_record);
+        std::vector<std::int32_t> x(a.signals()[c].samples_per_record);
         std::vector<std::int32_t> y(x.size());
         a.read_at(c, 0, x);
         b.read_at(c, 0, y);
@@ -619,11 +626,12 @@ static void verify_writer_formats(const std::filesystem::path& dir, bool bdf)
 
     h = info(bdf);
     h.signals.clear();
-    h.record_duration = 0ns;
+    h.record_duration = auto_record_duration;
     auto events = dir / (bdf ? "events.bdf" : "events.edf");
     WriterOptions options;
     options.annotation_bytes_per_signal = 600;
     auto w = Writer::create(events, h, options);
+    EXPECT_EQ(w.info().record_duration, 0ns);
     w.add_annotation({0ns, std::nullopt, ""});
     const auto long_text = std::string(EDFLIB_MAX_ANNOTATION_LEN, 'x') + "extra";
     w.add_annotation({100ns, 0ns, long_text});

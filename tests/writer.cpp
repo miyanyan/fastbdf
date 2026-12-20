@@ -39,7 +39,7 @@ protected:
     {
         SignalSpec signal;
         signal.label = "x";
-        signal.samples_per_record = 3;
+        signal.sample_rate_hz = 3;
         signal.digital_range = DigitalRange{-100, 100};
         info.signals = {signal, signal};
     }
@@ -83,13 +83,13 @@ TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
     EXPECT_NE(bytes.find("late \xc3\xa9"), std::string::npos);
 }
 
-TEST_F(WriterTest, RejectsNegativeDurationAndEmptyClose)
+TEST_F(WriterTest, RejectsNegativeAnnotationDuration)
 {
     auto w = Writer::create(path, info);
     EXPECT_THROW(w.add_annotation({std::chrono::nanoseconds{}, std::chrono::nanoseconds{-1}, "negative duration"}),
                  Error);
-    EXPECT_THROW(w.close(), Error);
-    EXPECT_TRUE(w.is_open());
+    w.close();
+    EXPECT_EQ(w.records_written(), 0);
 }
 
 template<PhysicalSample T>
@@ -157,7 +157,7 @@ TEST_F(WriterTest, PacksEdfDigitalBlocksAndTailInChannelRange)
     const std::array<std::int32_t, 17> codes{
         (Limits::min)(), -32769, -32768,          -101, -100, -99, -1, 0, 1, 98, 99, 100, 101,
         32767,           32768,  (Limits::max)(), -102};
-    info.signals.front().samples_per_record = codes.size();
+    info.signals.front().sample_rate_hz = static_cast<double>(codes.size());
     for (auto range : {DigitalRange{-32768, 32767}, DigitalRange{-100, 100}, DigitalRange{5, 123}}) {
         info.signals.front().digital_range = range;
         auto writer = Writer::create(path, info);
@@ -265,11 +265,12 @@ TEST_F(WriterTest, FinalizesCompleteRecordsAndEventsDuringStackUnwinding)
 TEST_F(WriterTest, PreservesRecordOrderAcrossTheBatchBoundary)
 {
     info.signals.resize(1);
+    info.record_duration = std::chrono::seconds{1};
     WriterOptions options;
     options.annotation_position = AnnotationPosition::start;
     for (const unsigned samples : {32767u, 32768u, 32769u}) {
         SCOPED_TRACE(samples);
-        info.signals.front().samples_per_record = samples;
+        info.signals.front().sample_rate_hz = samples;
         auto writer = Writer::create(path, info, options);
         const std::size_t waveform_bytes = 2 * samples;
         std::vector<std::byte> packed(2 * waveform_bytes, std::byte{0x11});
@@ -296,7 +297,7 @@ TEST_P(WriterFormats, SignalBatchesMatchIndividualWritesAcrossChunksAndCalls)
 {
     info.format = GetParam();
     constexpr std::size_t fast_rate = 257, slow_rate = 3, records = 173;
-    info.signals[0].samples_per_record = fast_rate;
+    info.signals[0].sample_rate_hz = fast_rate;
     std::vector<std::int16_t> fast(records * fast_rate);
     std::vector<double> slow(records * slow_rate);
     for (std::size_t i = 0; i < fast.size(); ++i)
@@ -344,7 +345,7 @@ TEST_P(WriterFormats, SignalBatchesMatchIndividualWritesAcrossChunksAndCalls)
 TEST_P(WriterFormats, PackedBatchMatchesIndividualRecords)
 {
     info.format = GetParam();
-    info.signals.front().samples_per_record = 2;
+    info.signals.front().sample_rate_hz = 2;
     const bool bdf = info.format == Format::bdf || info.format == Format::bdf_plus;
     const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
     if (plus) info.start = std::chrono::floor<std::chrono::seconds>(info.start) + std::chrono::milliseconds(125);
@@ -406,7 +407,7 @@ TEST_F(WriterTest, RejectsInvalidPackedBatchBeforeWriting)
 TEST_P(WriterFormats, HomogeneousBatchesMatchVariantInputsAtDifferentRates)
 {
     info.format = GetParam();
-    info.signals[1].samples_per_record = 1;
+    info.signals[1].sample_rate_hz = 1;
     const std::vector<std::vector<std::int32_t>> channels{{1, 2, 3, 4, 5, 6}, {-10, -20}};
     const std::array views{std::span{channels[0]}, std::span{channels[1]}};
     auto writer = Writer::create(path, info);
@@ -431,8 +432,9 @@ TEST_F(WriterTest, ValidatesSignalBatchBeforeWritingOversizedRecords)
 {
     info.format = Format::edf;
     info.signals.resize(1);
+    info.record_duration = std::chrono::seconds{1};
     constexpr std::size_t samples = 40000;
-    info.signals[0].samples_per_record = samples;
+    info.signals[0].sample_rate_hz = samples;
     std::vector<double> data(2 * samples, 0.25);
     const std::array channels{std::span{data}};
     auto writer = Writer::create(path, info);
@@ -454,6 +456,8 @@ TEST_F(WriterTest, ValidatesSignalBatchBeforeWritingOversizedRecords)
 TEST_F(WriterTest, RejectsBatchWithUnrepresentableFinalOnset)
 {
     info.record_duration = std::chrono::seconds(99999999);
+    for (auto& s : info.signals)
+        s.sample_rate_hz = 3.0 / 99999999;
     auto writer = Writer::create(path, info);
     const std::array<std::byte, 100 * 12> bytes{};
     EXPECT_THROW(writer.write_packed_records(bytes), Error);
@@ -476,14 +480,38 @@ TEST_F(WriterTest, EmptyPackedBatchAddsNoAnnotationOnlyRecords)
     writer.close();
 }
 
-TEST_P(WriterFormats, AcceptsDataAfterEmptyClose)
+TEST_P(WriterFormats, FinalizesEmptyRecordingsWithZeroRecords)
 {
     info.format = GetParam();
+    for (bool explicit_close : {true, false}) {
+        {
+            auto writer = Writer::create(path, info);
+            if (explicit_close) {
+                writer.close();
+                EXPECT_FALSE(writer.is_open());
+                EXPECT_EQ(writer.records_written(), 0);
+                writer.close();
+                EXPECT_THROW(writer.write_record(std::array<std::int16_t, 6>{}), Error);
+            }
+        }
+        const auto bytes = contents(path);
+        const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
+        EXPECT_EQ(bytes.size(), plus ? 1024 : 768);
+        EXPECT_EQ(bytes.substr(236, 8), "0       ");
+        EXPECT_EQ(bytes.substr(244, 8), "1       ");
+    }
+}
+
+TEST_F(WriterTest, PreservesPendingAnnotationsUntilAWaveformRecordIsAvailable)
+{
     auto w = Writer::create(path, info);
+    w.add_annotation({{}, {}, "pending event"});
     EXPECT_THROW(w.close(), Error);
+    EXPECT_TRUE(w.is_open());
     std::int32_t data[6]{};
     w.write_record(data);
     w.close();
+    EXPECT_NE(contents(path).find("pending event"), std::string::npos);
 }
 
 TEST_F(WriterTest, RejectsReservedAnnotationLabels)
@@ -561,10 +589,13 @@ TEST_F(WriterTest, WritesAnnotationOnlyRecording)
 {
     RecordingInfo only;
     auto w = Writer::create(path, only);
+    EXPECT_EQ(w.info().record_duration, std::chrono::nanoseconds::zero());
+    EXPECT_EQ(only.record_duration, auto_record_duration);
     for (int i = 0; i < 20; ++i)
         w.add_annotation({std::chrono::nanoseconds{i}, {}, "latin\xe9"});
     w.close();
-    EXPECT_GT(w.records_written(), 0);
+    EXPECT_GT(w.records_written(), 1);
+    EXPECT_EQ(contents(path).substr(244, 8), "0       ");
     EXPECT_NE(contents(path).find("latin\xe9"), std::string::npos);
 }
 

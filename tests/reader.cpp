@@ -312,7 +312,8 @@ TEST_F(ReaderTest, ChecksMatrixShapeBeforeWritingAndAcceptsEmptyWindows)
     reader.read_digital_into({}, {0s, 1s}, View::column_major({}, 0, 3));
     EXPECT_EQ(out, untouched);
 
-    reader.read_digital_into(std::span(ids).first(1), {0s, 1s}, View::strided(out, 1, 2, 0, 3));
+    reader.read_digital_into(std::span(ids).first(1), {0s, 1s},
+                             View::strided(out, 1, 2, MatrixStrides{.channel = 0, .sample = 3}));
     EXPECT_EQ(out, (std::array<std::int32_t, 4>{-10, 42, 42, 10}));
 }
 
@@ -328,19 +329,33 @@ TEST_F(ReaderTest, WritesOnlyContiguousSamplesOfPaddedMatrixRows)
     EXPECT_EQ(storage, (std::array<double, 8>{42, -1, 1, 42, 42, -1, 1, 42}));
 }
 
+TEST(MatrixViewTest, NamedStridesMatchTheConvenienceLayouts)
+{
+    std::array<double, 8> data{};
+    const auto named_rows = MatrixView<double>::strided(data, 2, 2, MatrixStrides{.channel = 2, .sample = 1});
+    const auto rows = MatrixView<double>::row_major(data, 2, 2);
+    EXPECT_EQ(named_rows.channel_stride(), rows.channel_stride());
+    EXPECT_EQ(named_rows.sample_stride(), rows.sample_stride());
+
+    const auto named_columns = MatrixView<double>::strided(data, 2, 2, MatrixStrides{.channel = 1, .sample = 2});
+    const auto columns = MatrixView<double>::column_major(data, 2, 2);
+    EXPECT_EQ(named_columns.channel_stride(), columns.channel_stride());
+    EXPECT_EQ(named_columns.sample_stride(), columns.sample_stride());
+}
+
 TEST(MatrixViewTest, RejectsOverlappingAndOutOfBoundsLayouts)
 {
     using View = MatrixView<double>;
     std::array<double, 32> data;
-    EXPECT_THROW(View::strided(data, 2, 2, 0, 1), Error);
-    EXPECT_THROW(View::strided(data, 2, 2, 1, 0), Error);
+    EXPECT_THROW(View::strided(data, 2, 2, MatrixStrides{.channel = 0, .sample = 1}), Error);
+    EXPECT_THROW(View::strided(data, 2, 2, MatrixStrides{.channel = 1, .sample = 0}), Error);
     // Two channel steps of 3 collide with three sample steps of 2.
-    EXPECT_THROW(View::strided(data, 3, 4, 3, 2), Error);
-    EXPECT_NO_THROW(View::strided(data, 3, 3, 3, 2));
+    EXPECT_THROW(View::strided(data, 3, 4, MatrixStrides{.channel = 3, .sample = 2}), Error);
+    EXPECT_NO_THROW(View::strided(data, 3, 3, MatrixStrides{.channel = 3, .sample = 2}));
     EXPECT_THROW(View::column_major(data, 3, 11), Error);
     const auto huge = (std::numeric_limits<std::size_t>::max)();
-    EXPECT_THROW(View::strided(data, 3, 2, huge, 1), Error);
-    EXPECT_THROW(View::strided(data, 2, 3, 1, huge), Error);
+    EXPECT_THROW(View::strided(data, 3, 2, MatrixStrides{.channel = huge, .sample = 1}), Error);
+    EXPECT_THROW(View::strided(data, 2, 3, MatrixStrides{.channel = 1, .sample = huge}), Error);
     EXPECT_THROW(View::row_major({}, 1, 1), Error);
 }
 
@@ -365,12 +380,12 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
 {
     RecordingInfo info{.format = Format::bdf_plus};
     info.record_duration = 1s;
-    info.add_signal({.label = "prefix", .samples_per_record = 32});
-    info.add_signal({.label = "A", .samples_per_record = 4});
-    info.add_signal({.label = "B", .samples_per_record = 2});
-    info.add_signal({.label = "C", .samples_per_record = 3});
-    info.add_signal({.label = "D", .samples_per_record = 1});
-    info.add_signal({.label = "suffix", .samples_per_record = 64});
+    info.add_signal({.label = "prefix", .sample_rate_hz = 32});
+    info.add_signal({.label = "A", .sample_rate_hz = 4});
+    info.add_signal({.label = "B", .sample_rate_hz = 2});
+    info.add_signal({.label = "C", .sample_rate_hz = 3});
+    info.add_signal({.label = "D", .sample_rate_hz = 1});
+    info.add_signal({.label = "suffix", .sample_rate_hz = 64});
 
     // The annotation channel separates B and C, which have consecutive waveform IDs.
     auto writer = Writer::create(path, info, {.annotation_position = AnnotationPosition::middle});
@@ -415,8 +430,8 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
 TEST_F(ReaderTest, ReadsPartialAndFullRecordsOfOneSparseBdfChannel)
 {
     RecordingInfo info{.format = Format::bdf};
-    info.add_signal({.label = "data", .samples_per_record = 1024});
-    info.add_signal({.label = "other", .samples_per_record = 22000});
+    info.add_signal({.label = "data", .sample_rate_hz = 1024});
+    info.add_signal({.label = "other", .sample_rate_hz = 22000});
     auto writer = Writer::create(path, info);
     std::vector<std::int32_t> record(1024 + 22000);
     for (int r = 0; r < 3; ++r) {
@@ -504,7 +519,7 @@ TEST_F(ReaderTest, DenseWindowsKeepRowOrderAndCheckRecordEnd)
 {
     RecordingInfo info{.format = Format::edf};
     for (const auto* label : {"prefix", "A", "B", "suffix"})
-        info.add_signal({.label = label, .samples_per_record = 4});
+        info.add_signal({.label = label, .sample_rate_hz = 4});
     auto writer = Writer::create(path, info);
     const std::array<std::int32_t, 16> samples{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     writer.write_record(samples);
@@ -569,7 +584,7 @@ TEST_F(ReaderTest, RoundTripsPlusIdentificationFields)
     info.technician = "Test Operator";
     info.equipment = "Device A";
     info.recording_additional = "setup_B  revision 3";
-    info.add_signal({.label = "EEG"});
+    info.add_signal({.label = "EEG", .sample_rate_hz = 1});
     auto writer = Writer::create(path, info);
     writer.write_record(std::array<std::int16_t, 1>{42});
     writer.close();
