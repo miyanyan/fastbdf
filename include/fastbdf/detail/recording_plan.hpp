@@ -2,19 +2,22 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
+#include <numeric>
 #include <span>
 #include <string>
 #include <vector>
 
 #include <fastbdf/detail/record_duration.hpp>
+#include <fastbdf/detail/sample_codec.hpp>
 #include <fastbdf/detail/tal.hpp>
-#include <fastbdf/detail/write_header.hpp>
 
 namespace fastbdf::detail
 {
@@ -41,6 +44,36 @@ inline double physical_bound(double value, bool upper)
     throw Error("Cannot represent physical sample range in the EDF/BDF header");
 }
 
+inline Format format_from_path(const std::filesystem::path& path)
+{
+    auto extension = path.extension().string();
+    for (auto& c : extension)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (extension == ".edf") return Format::edf_plus;
+    if (extension == ".bdf") return Format::bdf_plus;
+    throw Error("Use an .edf or .bdf filename or specify format explicitly");
+}
+
+template<class T>
+PhysicalRange sample_range(std::span<const T> channel, Format format)
+{
+    validate_finite_samples(channel);
+    const auto [low, high] = std::ranges::minmax(channel);
+    if constexpr (DigitalSample<T>) {
+        const auto range = format_spec(format).digital_range;
+        if (low < range.min || high > range.max) throw Error("Digital sample outside the selected file format's range");
+        return {static_cast<double>(range.min), static_cast<double>(range.max)};
+    }
+    else {
+        if (low == high) {
+            if (low == 0) return {0, 1};
+            return low > 0 ? PhysicalRange{0, physical_bound(high, true)}
+                           : PhysicalRange{physical_bound(low, false), 0};
+        }
+        return {physical_bound(low, false), physical_bound(high, true)};
+    }
+}
+
 // Match Writer's file-order packing. A fractional record duration does not
 // imply a fractional first timestamp, and later timestamps may change width.
 inline std::size_t annotation_bytes(const RecordingInfo& info, std::span<const std::size_t> sizes, std::size_t records)
@@ -49,19 +82,19 @@ inline std::size_t annotation_bytes(const RecordingInfo& info, std::span<const s
     constexpr auto default_bytes = WriterOptions{}.annotation_bytes_per_signal;
     if (sizes.empty()) return default_bytes;
     const auto width = format_spec(info.format).sample_bytes;
+    // Once the fractional timestamp repeats, the whole seconds can only
+    // take more space. No need to scan a long file for a shorter timestamp.
+    const std::size_t period = nanoseconds_per_second / std::gcd(info.record_duration.count(), nanoseconds_per_second);
     const auto fits = [&](std::size_t samples) {
         const auto capacity = samples * width;
         std::size_t available = 0;
         std::size_t record = 0;
         for (auto bytes : sizes) {
             if (bytes > capacity) return false;
+            const auto first = record;
             while (bytes > available) {
-                if (record == records) return false;
+                if (record == records || record - first == period) return false;
                 available = capacity - timekeeping(info, record++).size();
-                // With a whole-second step, timestamps can only grow.
-                if (bytes > available &&
-                    info.record_duration % std::chrono::seconds{1} == std::chrono::nanoseconds::zero())
-                    return false;
             }
             available -= bytes;
         }
@@ -98,11 +131,17 @@ inline RecordGrid record_grid(RecordingInfo info, std::size_t channels, std::siz
     const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
     if (channels > max_decimal_count(fixed_header::signal_count) - plus)
         throw Error("signal count including annotations exceeds four digits");
+    if (!plus && !events.empty()) throw Error("Events require EDF+ or BDF+");
+
     constexpr auto max_samples = max_decimal_count(signal_header::samples_per_record);
     std::vector<std::size_t> sizes;
     sizes.reserve(events.size());
-    for (const auto& event : events)
+    for (const auto& event : events) {
+        if (event.duration && event.duration->count() < 0) throw Error("negative annotation duration");
+        if (!std::ranges::all_of(event.text, valid_annotation_byte))
+            throw Error("Event text contains a control character forbidden in EDF+ annotations");
         sizes.push_back(annotation_tal(info, event).size());
+    }
 
     RecordGrid grid;
     double best = std::numeric_limits<double>::infinity();

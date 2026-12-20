@@ -575,6 +575,8 @@ def check_write_validation(path):
         data[:0],
         data.reshape(1, 1, 4),
         np.empty((0, 4)),
+        np.empty((4, 0)),
+        np.zeros((9999, 1), dtype=np.int16),
         data.astype(np.uint32),
         np.array([0, 0, 0, np.nan]),
         np.array([0, np.inf]),

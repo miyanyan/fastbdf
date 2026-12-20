@@ -85,6 +85,25 @@ data = np.array([[0.5, 1.0, -0.5, 0.0], [1.0, 2.0, 3.0, 4.0]])
 fastbdf.write("pair.edf", data, sample_rate_hz=4, labels=["Fp1", "Fp2"], unit="uV", events=[(0.25, "start")])
 ```
 
+<details>
+<summary>C++ · Write the same recording with fastbdf::write()</summary>
+
+```cpp
+#include <chrono>
+
+#include <fastbdf/write.hpp>
+
+int main()
+{
+    using namespace std::chrono_literals;
+    const double data[][4] = {{0.5, 1.0, -0.5, 0.0}, {1.0, 2.0, 3.0, 4.0}};
+    fastbdf::write("pair.edf", data, 4,
+                   {.labels = {"Fp1", "Fp2"}, .unit = "uV", .events = {{250ms, {}, "start"}}});
+}
+```
+
+</details>
+
 For mixed rates or streaming data, use `Writer`. Both examples below create or overwrite `example.bdf` with two sampling rates and a text event.
 
 <details>

@@ -867,6 +867,79 @@ TEST(NativeLinkage, HeaderOnlyCrossTranslationUnit)
     EXPECT_EQ(default_record_duration(), fastbdf::auto_record_duration);
 }
 
+TEST_F(NativeTest, WritesCompleteDigitalChannelsAndEvents)
+{
+    const auto path = temp.path() / "pair.BDF";
+    const auto start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1} + 125ms;
+    const std::vector<std::vector<std::int32_t>> codes{{-8388608, 0, 8388607}, {12, 34, 56}};
+    fastbdf::write(path, codes, 2,
+                   {.labels = {"A", "B"}, .unit = "uV", .events = {{250ms, 125ms, "start"}}, .start = start});
+
+    const Reader reader(path);
+    EXPECT_EQ(reader.header().format, Format::bdf_plus);
+    EXPECT_EQ(reader.header().start, start);
+    EXPECT_EQ(reader.header().record_duration * reader.record_count(), 1500ms);
+    EXPECT_EQ(reader.sample_rate(0), 2);
+    EXPECT_EQ(reader.signals().at(1).unit, "uV");
+    std::array<double, 3> values{};
+    ASSERT_EQ(reader.read_at(reader.select_unique("A"), 0, values), 3);
+    EXPECT_EQ(values, (std::array<double, 3>{-8388608, 0, 8388607}));
+    std::vector<std::int32_t> result(3);
+    ASSERT_EQ(reader.read_at(reader.select_unique("B"), 0, result), 3);
+    EXPECT_EQ(result, codes[1]);
+    ASSERT_EQ(reader.annotations().size(), 1);
+    EXPECT_EQ(reader.annotations()[0].onset, 250ms);
+    EXPECT_EQ(reader.annotations()[0].duration, 125ms);
+    EXPECT_EQ(reader.annotations()[0].text, "start");
+}
+
+TEST_F(NativeTest, WritesSingleChannelAndCalibratesRowsIndependently)
+{
+    const auto path = temp.path() / "data.edf";
+    const double samples[]{-0.123456789, 0, 1.25};
+    fastbdf::write(path, samples, 3, {.format = Format::bdf});
+    {
+        const Reader reader(path);
+        EXPECT_EQ(reader.header().format, Format::bdf);
+        EXPECT_EQ(reader.header().record_duration, 1s);
+        EXPECT_EQ(reader.sample_count(0), 3);
+    }
+
+    const std::array<double, 3> constant{3.5, 3.5, 3.5};
+    const std::span<const double> channels[]{samples, constant};
+    fastbdf::write(path, channels, 3);
+    const Reader reader(path);
+    EXPECT_EQ(reader.header().format, Format::edf_plus);
+    const auto range = reader.signals().at(0).physical_range;
+    EXPECT_LE(range.min, samples[0]);
+    EXPECT_GE(range.max, samples[2]);
+    std::array<double, 3> out{};
+    ASSERT_EQ(reader.read_at(reader.select_unique("Ch1"), 0, out), 3);
+    for (std::size_t i = 0; i < out.size(); ++i)
+        EXPECT_NEAR(out[i], samples[i], (range.max - range.min) / 65535);
+    ASSERT_EQ(reader.read_at(reader.select_unique("Ch2"), 0, out), 3);
+    EXPECT_EQ(out, constant);
+}
+
+TEST_F(NativeTest, InvalidCompleteRecordingPreservesDestination)
+{
+    const auto path = temp.path() / "existing.edf";
+    const std::array<std::int16_t, 2> codes{1, 2};
+    fastbdf::write(path, codes, 2);
+    const std::vector<std::vector<float>> unequal{{1, 2}, {3}};
+    EXPECT_THROW(fastbdf::write(path, unequal, 2), Error);
+    EXPECT_THROW(fastbdf::write(path, std::vector<float>{}, 2), Error);
+    EXPECT_THROW(fastbdf::write(path, std::vector<std::int32_t>{32768}, 1), Error);
+    EXPECT_THROW(fastbdf::write(path, codes, 2, {.labels = {"A", "B"}}), Error);
+    EXPECT_THROW(fastbdf::write(path, codes, 2, {.events = {{0s, -1ns, "negative"}}}), Error);
+    EXPECT_THROW(fastbdf::write(path, codes, 2, {.events = {{0s, {}, "bad\x14"}}}), Error);
+    EXPECT_THROW(fastbdf::write(path, codes, 2, {.events = {{0s, {}, "event"}}, .format = Format::edf}), Error);
+    const Reader reader(path);
+    std::array<std::int32_t, 2> out{};
+    ASSERT_EQ(reader.read_at(0, 0, out), 2);
+    EXPECT_EQ(out, (std::array<std::int32_t, 2>{1, 2}));
+}
+
 TEST(RecordingPlan, UsesActualTimestampsAndPerSignalLimits)
 {
     const auto start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1};
@@ -876,10 +949,16 @@ TEST(RecordingPlan, UsesActualTimestampsAndPerSignalLimits)
     EXPECT_EQ(grid.duration, 500ms);
     EXPECT_EQ(grid.annotation_bytes, 448); // 5 bytes for +0, 443 for the event.
     EXPECT_EQ(detail::record_grid(info, 96, 54612, 54612, events).duration, 1s);
+    EXPECT_EQ(detail::record_grid(info, 9998, 1, 1, {}).duration, 1s);
+    EXPECT_THROW(detail::record_grid(info, 9999, 1, 1, {}), Error);
 
     // The second record starts at +0.5 and needs two more bytes than the first.
     const std::size_t sizes[]{443, 443};
     EXPECT_EQ(detail::annotation_bytes({.start = start, .record_duration = 500ms}, sizes, 2), 450);
+
+    // A shorter, whole-second timestamp in the second record can fit the event alone.
+    const std::size_t single[]{115};
+    EXPECT_EQ(detail::annotation_bytes({.start = start + 500ms, .record_duration = 500ms}, single, 2), 120);
 }
 
 TEST(SampleCodec, DecodesUnpaddedRowsAcrossBlockBoundaries)

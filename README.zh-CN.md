@@ -85,6 +85,25 @@ data = np.array([[0.5, 1.0, -0.5, 0.0], [1.0, 2.0, 3.0, 4.0]])
 fastbdf.write("pair.edf", data, sample_rate_hz=4, labels=["Fp1", "Fp2"], unit="uV", events=[(0.25, "start")])
 ```
 
+<details>
+<summary>C++ · 用 fastbdf::write() 写入相同的数据</summary>
+
+```cpp
+#include <chrono>
+
+#include <fastbdf/write.hpp>
+
+int main()
+{
+    using namespace std::chrono_literals;
+    const double data[][4] = {{0.5, 1.0, -0.5, 0.0}, {1.0, 2.0, 3.0, 4.0}};
+    fastbdf::write("pair.edf", data, 4,
+                   {.labels = {"Fp1", "Fp2"}, .unit = "uV", .events = {{250ms, {}, "start"}}});
+}
+```
+
+</details>
+
 混合采样率或流式写入使用 `Writer`。下面两个示例都会在当前目录创建或覆盖 `example.bdf`，写入两种采样率的波形和一条文本事件。
 
 <details>
