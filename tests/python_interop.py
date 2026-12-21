@@ -194,7 +194,7 @@ def write_fastbdf(path, kind, headers, codes, events):
 
 
 def check_one_shot(path):
-    data = np.arange(24, dtype=np.int32).reshape(2, 12)
+    data = np.arange(32, dtype=np.int32).reshape(2, 16)
     fastbdf.write(
         path,
         data,

@@ -197,7 +197,7 @@ public:
         if (!records_ && !generate_records && !annotations_.empty())
             throw Error("pending annotations require at least one complete waveform record");
 
-        auto blocks = plan_annotation_blocks(generate_records);
+        auto blocks = detail::plan_annotation_blocks(info_, options_, annotations_, records_);
         if (generate_records) {
             const auto count = blocks.empty() ? 1 : (blocks.size() - 1) / options_.annotation_signals + 1;
             while (records_ < count)
@@ -248,45 +248,6 @@ private:
     void check_io() const
     {
         if (!output_) throw Error("Recording write failed", Errc::io);
-    }
-
-    // Slots are filled in file order. Plan them before emitting or patching
-    // records.
-    std::vector<std::string> plan_annotation_blocks(bool generate_records) const
-    {
-        std::vector<std::string> blocks;
-        const auto block_bytes = options_.annotation_bytes_per_signal;
-        const auto capacity_error = [&](std::string reason) {
-            return Error(std::move(reason) + "; increase annotation_bytes_per_signal when creating the writer " +
-                         "(currently " + std::to_string(block_bytes) + " bytes, use a multiple of " +
-                         std::to_string(layout_.sample_bytes) + ")");
-        };
-
-        for (const auto& annotation : annotations_) {
-            auto tal = detail::annotation_tal(info_, annotation);
-            if (tal.size() > block_bytes)
-                throw capacity_error("annotation requires " + std::to_string(tal.size()) +
-                                     " bytes and exceeds channel capacity");
-
-            while (blocks.empty() || blocks.back().size() + tal.size() > block_bytes) {
-                const auto slot = blocks.size();
-                const auto record = slot / options_.annotation_signals;
-                if (!generate_records && record >= records_)
-                    throw capacity_error("annotation capacity exhausted across available records and channels");
-                if (record >= detail::max_decimal_count(detail::fixed_header::record_count))
-                    throw Error("EDF record count exceeds eight digits");
-
-                auto& block = blocks.emplace_back();
-                if (slot % options_.annotation_signals == 0) {
-                    block = detail::timekeeping(info_, record);
-                    if (generate_records && options_.annotation_signals == 1 && record > 0 &&
-                        block.size() + tal.size() > block_bytes)
-                        throw capacity_error("annotation exceeds timekeeping channel capacity");
-                }
-            }
-            blocks.back() += tal;
-        }
-        return blocks;
     }
 
     template<class T>
@@ -462,6 +423,8 @@ private:
         , options_(options)
         , layout_(detail::prepare_layout(info_, options_))
     {
+        if (path.native().find(std::filesystem::path::value_type{}) != std::filesystem::path::string_type::npos)
+            throw Error("Recording path contains a null character");
         const auto header = detail::encode_header(info_, options_, layout_);
         output_.open(path, std::ios::binary | std::ios::trunc);
         if (!output_) throw Error("Cannot create recording file", Errc::io);

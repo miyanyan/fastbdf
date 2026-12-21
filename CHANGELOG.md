@@ -2,10 +2,9 @@
 
 ## Unreleased
 
-- Write a complete recording with `fastbdf::write()` in C++ or
-  `fastbdf.write()` in Python. Equal-rate channels share a record duration
-  chosen to preserve all samples. The writer fits each floating-point
-  channel's calibration and reserves space for Plus events.
+- Write equal-rate channels in one call with `fastbdf::write()` in C++ or
+  `fastbdf.write()` in Python. The helper uses the default record duration
+  and annotation capacity of `Writer` and requires whole records.
 
 - C++ and Python writers can close a waveform recording with no samples or
   events. Its header declares zero records. Annotation-only EDF+ and BDF+

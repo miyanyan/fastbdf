@@ -15,8 +15,9 @@ compiler and a standard library with chrono formatting support.
 
 ## Write a NumPy array
 
-Pass one channel or a matrix with one row per channel. The extension selects
-EDF+ or BDF+. This example creates or overwrites `samples.edf`.
+Pass one channel or a matrix with one row per channel. Supply whole records
+using the default duration and annotation capacity of `Writer`. The extension
+selects EDF+ or BDF+. This example creates or overwrites `samples.edf`.
 
 ```python
 import fastbdf

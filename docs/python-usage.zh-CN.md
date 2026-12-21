@@ -8,7 +8,7 @@
 import fastbdf
 import numpy as np
 
-data = np.arange(24, dtype=np.int32).reshape(2, 12)
+data = np.arange(32, dtype=np.int32).reshape(2, 16)
 fastbdf.write("pair.bdf", data, sample_rate_hz=8, labels=["A", "B"],
               events=[(0.25, "start"), (1.0, 0.125, "stimulus")])
 with fastbdf.Reader("pair.bdf") as reader:
@@ -19,10 +19,10 @@ with fastbdf.Reader("pair.bdf") as reader:
 
 - `.edf` 和 `.bdf` 分别选择 EDF+ 和 BDF+。显式传入的 `format` 优先。经典 EDF 和 BDF 不支持事件。
 - `int16` 和 `int32` 按数字码写入，每个码对应一个单位，超出格式范围时报错。`float32` 和 `float64` 须为有限值，写入时逐通道选择物理量程，并按格式的数字分辨率量化。
-- 事件使用秒为单位，接受 `(起点, 文本)` 和 `(起点, 时长, 文本)`，也可以直接传入 `reader.events`。写入前会为编码后的正文和时间信息预留空间。
-- 优先选择一秒一条的记录，必要时调整记录时长，保留所有样本。上例每通道有 12 个样本，总时长 1.5 秒。如果格式无法精确表示给定的采样率和样本数，调用会在打开文件前报错，不会补零或丢弃样本。
+- 事件使用秒为单位，接受 `(起点, 文本)` 和 `(起点, 时长, 文本)`，也可以直接传入 `reader.events`。Plus 格式每条记录有一个默认的 120 字节注释通道，包含计时信息。
+- 输入须按 `Writer` 的默认记录时长组成完整记录。整数采样率使用一秒记录，2.5 Hz 使用两秒记录，每条五个样本。样本不足整条记录或事件放不下时，调用会在打开文件前报错。
 
-流式写入、混合采样率、通道单位不同或需要指定标定范围时，使用 `Writer`。
+需要自定义记录时长、增加注释容量、流式写入、混合采样率、不同通道单位或固定量程时，使用 `Writer`。例如要以 8 Hz 写入 12 个样本，可以在 `RecordingInfo` 上设置 `record_duration_ns=500_000_000`，写成三条记录，每条四个样本。
 
 ## 读取文件与写入混合采样率
 

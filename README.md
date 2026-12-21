@@ -75,7 +75,7 @@ with fastbdf.Reader("recording.bdf") as reader:
     )
 ```
 
-For a single channel or a NumPy matrix with one row per channel, write the whole recording in one call. This creates or overwrites `pair.edf` as EDF+.
+Write one channel or equal-rate rows in a single call. Supply whole records using the default settings of `Writer`. This example creates or overwrites `pair.edf` as EDF+.
 
 ```python
 import fastbdf
@@ -104,7 +104,7 @@ int main()
 
 </details>
 
-For mixed rates or streaming data, use `Writer`. Both examples below create or overwrite `example.bdf` with two sampling rates and a text event.
+Use `Writer` for custom record durations, more annotation space, mixed rates or streaming data. Both examples below create or overwrite `example.bdf` with two sampling rates and a text event.
 
 <details>
 <summary>Python · Write and read back a BDF+ file</summary>

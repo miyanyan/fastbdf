@@ -17,7 +17,6 @@
 
 #include <gtest/gtest.h>
 
-#include <fastbdf/detail/recording_plan.hpp>
 #include <fastbdf/detail/sample_codec.hpp>
 #include <fastbdf/fastbdf.hpp>
 #include <fastbdf_dev/temp_directory.hpp>
@@ -872,14 +871,15 @@ TEST_F(NativeTest, WritesCompleteDigitalChannelsAndEvents)
     const auto path = temp.path() / "pair.BDF";
     const auto start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1} + 125ms;
     const std::vector<std::vector<std::int32_t>> codes{{-8388608, 0, 8388607}, {12, 34, 56}};
-    fastbdf::write(path, codes, 2,
+    fastbdf::write(path, codes, 3,
                    {.labels = {"A", "B"}, .unit = "uV", .events = {{250ms, 125ms, "start"}}, .start = start});
 
     const Reader reader(path);
     EXPECT_EQ(reader.header().format, Format::bdf_plus);
     EXPECT_EQ(reader.header().start, start);
-    EXPECT_EQ(reader.header().record_duration * reader.record_count(), 1500ms);
-    EXPECT_EQ(reader.sample_rate(0), 2);
+    EXPECT_EQ(reader.header().record_duration, 1s);
+    EXPECT_EQ(reader.record_count(), 1);
+    EXPECT_EQ(reader.sample_rate(0), 3);
     EXPECT_EQ(reader.signals().at(1).unit, "uV");
     std::array<double, 3> values{};
     ASSERT_EQ(reader.read_at(reader.select_unique("A"), 0, values), 3);
@@ -928,6 +928,11 @@ TEST_F(NativeTest, InvalidCompleteRecordingPreservesDestination)
     fastbdf::write(path, codes, 2);
     const std::vector<std::vector<float>> unequal{{1, 2}, {3}};
     EXPECT_THROW(fastbdf::write(path, unequal, 2), Error);
+    EXPECT_THROW(fastbdf::write(path, codes, 4), Error);
+    EXPECT_THROW(fastbdf::write(path, codes, 2, {.events = {{0s, {}, std::string(120, 'x')}}}), Error);
+    auto invalid_path = path;
+    invalid_path += std::string{"\0.edf", 5};
+    EXPECT_THROW(fastbdf::write(invalid_path, codes, 2), Error);
     EXPECT_THROW(fastbdf::write(path, std::vector<float>{}, 2), Error);
     EXPECT_THROW(fastbdf::write(path, std::vector<std::int32_t>{32768}, 1), Error);
     EXPECT_THROW(fastbdf::write(path, codes, 2, {.labels = {"A", "B"}}), Error);
@@ -940,25 +945,18 @@ TEST_F(NativeTest, InvalidCompleteRecordingPreservesDestination)
     EXPECT_EQ(out, (std::array<std::int32_t, 2>{1, 2}));
 }
 
-TEST(RecordingPlan, UsesActualTimestampsAndPerSignalLimits)
+TEST_F(NativeTest, CompleteRecordingUsesWriterDefaults)
 {
+    const auto path = temp.path() / "defaults.edf";
     const auto start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1};
-    const RecordingInfo info{.format = Format::edf_plus, .start = start};
-    const Annotation events[]{{0s, {}, std::string(438, 'x')}};
-    const auto grid = detail::record_grid(info, 96, 54611, 109222, events);
-    EXPECT_EQ(grid.duration, 500ms);
-    EXPECT_EQ(grid.annotation_bytes, 448); // 5 bytes for +0, 443 for the event.
-    EXPECT_EQ(detail::record_grid(info, 96, 54612, 54612, events).duration, 1s);
-    EXPECT_EQ(detail::record_grid(info, 9998, 1, 1, {}).duration, 1s);
-    EXPECT_THROW(detail::record_grid(info, 9999, 1, 1, {}), Error);
-
-    // The second record starts at +0.5 and needs two more bytes than the first.
-    const std::size_t sizes[]{443, 443};
-    EXPECT_EQ(detail::annotation_bytes({.start = start, .record_duration = 500ms}, sizes, 2), 450);
-
-    // A shorter, whole-second timestamp in the second record can fit the event alone.
-    const std::size_t single[]{115};
-    EXPECT_EQ(detail::annotation_bytes({.start = start + 500ms, .record_duration = 500ms}, single, 2), 120);
+    const std::array<std::int16_t, 10> samples{};
+    const std::string text(110, 'x'); // A 115-byte event and 5 bytes of timekeeping fill one record.
+    fastbdf::write(path, samples, 2.5, {.events = {{0s, {}, text}, {2s, {}, text}}, .start = start});
+    const Reader reader(path);
+    EXPECT_EQ(reader.header().record_duration, 2s);
+    EXPECT_EQ(reader.record_count(), 2);
+    EXPECT_EQ(reader.annotations().size(), 2);
+    EXPECT_EQ(fs::file_size(path), 768 + sizeof(samples) + 2 * WriterOptions{}.annotation_bytes_per_signal);
 }
 
 TEST(SampleCodec, DecodesUnpaddedRowsAcrossBlockBoundaries)

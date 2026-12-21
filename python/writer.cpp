@@ -440,5 +440,6 @@ void bind_writer(nb::module_& m)
                   "format: fastbdf.Format | None = None, start: datetime.datetime | int | None = None) -> None"),
           "Create or overwrite a recording from one channel or a (channels, samples) NumPy matrix. "
           "Use digital integers or physical floats. The .edf and .bdf extensions select EDF+ and BDF+. "
+          "Supply whole records using Writer's default duration and annotation capacity. "
           "Events are (onset_s, text) or (onset_s, duration_s, text).");
 }

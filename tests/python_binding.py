@@ -475,9 +475,9 @@ def check_file(path, **reader_options):
 
 def check_write(root):
     start = datetime(2024, 1, 2, 3, 4, 5, 125000)
-    codes = np.arange(24, dtype=np.int32).reshape(12, 2).T
+    codes = np.arange(32, dtype=np.int32).reshape(16, 2).T
     codes.flags.writeable = False
-    events = [(0.125, "开始" * 30), fastbdf.Event(0.5, 0.25, "middle"), (1, 0, "end")]
+    events = [(0.125, "开始" * 5), fastbdf.Event(0.5, 0.25, "middle"), (1, 0, "end")]
     for ext, fmt in [
         ("EDF", fastbdf.Format.edf_plus),
         ("bdf", fastbdf.Format.bdf_plus),
@@ -486,22 +486,18 @@ def check_write(root):
         fastbdf.write(path, codes, sample_rate_hz=8, events=events, start=start)
         with fastbdf.Reader(path) as reader:
             assert reader.header.format == fmt and reader.header.start == start
-            assert (
-                reader.header.record_duration_ns * reader.header.record_count
-                == 1_500_000_000
-            )
+            assert reader.header.record_duration_ns == NS_PER_SECOND
+            assert reader.header.record_count == 2
             assert reader.sample_rate(0) == 8
-            assert reader.events == [(0.125, None, "开始" * 30), *events[1:]]
+            assert reader.events == [(0.125, None, "开始" * 5), *events[1:]]
             for i, name in enumerate(["Ch1", "Ch2"]):
                 np.testing.assert_array_equal(reader.read_digital(name), codes[i])
 
-        dense = [(i / 200, f"sample {i}") for i in range(200)]
-        fastbdf.write(
-            path, np.arange(10, dtype=np.int16), sample_rate_hz=2.5, events=dense
-        )
+        fastbdf.write(path, np.arange(10, dtype=np.int16), sample_rate_hz=2.5)
         with fastbdf.Reader(path) as reader:
-            assert reader.sample_count(0) == 10 and reader.sample_rate(0) == 2.5
-            assert reader.events == [(time, None, text) for time, text in dense]
+            assert reader.header.record_duration_ns == 2 * NS_PER_SECOND
+            assert reader.header.record_count == 2
+            assert reader.sample_rate(0) == 2.5
 
         for dtype in (np.float32, np.float64):
             values = np.array(
@@ -535,22 +531,6 @@ def check_write(root):
                         reader.read_physical(label), row, rtol=0, atol=step * 1.001
                     )
 
-    # The 500 ms record starts on a whole second, so its timekeeping TAL is just 5 bytes.
-    path = root / "fractional.edf"
-    samples = np.zeros((96, 54611), dtype=np.int16)
-    fastbdf.write(
-        path,
-        samples,
-        sample_rate_hz=109222,
-        start=datetime(2024, 1, 1),
-        events=[(0, "x" * 438)],
-    )
-    with fastbdf.Reader(path) as reader:
-        assert reader.header.record_duration_ns == 500_000_000
-        assert reader.events == [(0, None, "x" * 438)]
-        np.testing.assert_array_equal(reader.read_digital(95), samples[95])
-    assert path.stat().st_size == 98 * 256 + samples.nbytes + 448
-
     for fmt in (fastbdf.Format.edf, fastbdf.Format.bdf):
         path = root / "explicit.dat"
         fastbdf.write(path, codes[0], sample_rate_hz=4, format=fmt)
@@ -569,8 +549,11 @@ def check_write_validation(path):
 
     for hz in (0, -1, 1e80, float("nan"), float("inf")):
         invalid(hz=hz)
-    # One 256 Hz sample would need more than eight characters for its duration.
-    invalid(data[:1], hz=256)
+    # The helper follows Writer's defaults even when a shorter record would fit.
+    invalid(data, hz=8)
+    invalid(data, hz=2.5)
+    invalid(events=[(0, "x" * 120)])
+    invalid(events=[(0, "x" * 60), (0.5, "y" * 60)])
     for values in (
         data[:0],
         data.reshape(1, 1, 4),

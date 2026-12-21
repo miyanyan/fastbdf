@@ -8,7 +8,7 @@
 import fastbdf
 import numpy as np
 
-data = np.arange(24, dtype=np.int32).reshape(2, 12)
+data = np.arange(32, dtype=np.int32).reshape(2, 16)
 fastbdf.write("pair.bdf", data, sample_rate_hz=8, labels=["A", "B"],
               events=[(0.25, "start"), (1.0, 0.125, "stimulus")])
 with fastbdf.Reader("pair.bdf") as reader:
@@ -19,10 +19,10 @@ with fastbdf.Reader("pair.bdf") as reader:
 
 - `.edf` and `.bdf` select EDF+ and BDF+. An explicit `format` takes precedence. Classic EDF and BDF cannot store events.
 - `int16` and `int32` are digital codes with one unit per code. Out-of-range codes raise an error. For finite `float32` and `float64` values, the writer chooses a physical range for each row. Physical samples are quantized to the format's digital resolution.
-- Supply events in seconds as `(onset, text)` or `(onset, duration, text)`. You can also pass `reader.events`. The writer reserves space for the encoded text and timing before opening the file.
-- The writer prefers one-second records and adjusts the duration to preserve every sample. The example stores 12 samples per channel in 1.5 seconds. If the count and rate cannot be represented exactly, the call fails before opening the file. No samples are padded or dropped.
+- Supply events in seconds as `(onset, text)` or `(onset, duration, text)`. You can also pass `reader.events`. Plus files use the default 120-byte annotation channel per record, including timekeeping.
+- Supply whole records using the default duration of `Writer`. Integer rates use one-second records. At 2.5 Hz each record holds five samples over two seconds. Incomplete records or insufficient event space raise an error before the file is opened.
 
-Use `Writer` for streaming, different rates, per-channel units or a fixed calibration.
+Use `Writer` for custom record durations, more annotation space, streaming, different rates, per-channel units or a fixed calibration. For example, to write 12 samples at 8 Hz, set `record_duration_ns=500_000_000` on `RecordingInfo` for three records of four samples each.
 
 ## Read recordings and write mixed rates
 
