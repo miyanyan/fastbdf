@@ -94,7 +94,7 @@ auto padded = fastbdf::MatrixView<double>::strided(
 ```cpp
 #include <chrono>
 
-#include <fastbdf/write.hpp>
+#include <fastbdf/writer.hpp>
 
 int main()
 {

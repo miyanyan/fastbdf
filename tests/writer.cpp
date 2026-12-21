@@ -49,6 +49,20 @@ class AnnotationPositions : public WriterTest, public ::testing::WithParamInterf
 {
 };
 
+TEST_F(WriterTest, WriteHelperMatchesDirectWriter)
+{
+    const std::array<double, 3> samples{-1, 0, 1};
+    const auto direct = temp.path() / "direct.edf";
+    RecordingInfo recording;
+    recording.add_signal({.label = "Ch1", .sample_rate_hz = 3});
+    auto writer = Writer::create(direct, recording);
+    writer.write_record(samples);
+    writer.close();
+
+    fastbdf::write(path, samples, 3, {.start = recording.start});
+    EXPECT_EQ(contents(path), contents(direct));
+}
+
 TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
 {
     const auto position = GetParam();

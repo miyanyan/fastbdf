@@ -23,7 +23,6 @@
 #include <nanobind/stl/vector.h>
 
 #include <fastbdf/python/recording_info.hpp>
-#include <fastbdf/write.hpp>
 #include <fastbdf/writer.hpp>
 
 namespace nb = nanobind;

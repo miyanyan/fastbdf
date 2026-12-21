@@ -91,7 +91,7 @@ fastbdf.write("pair.edf", data, sample_rate_hz=4, labels=["Fp1", "Fp2"], unit="u
 ```cpp
 #include <chrono>
 
-#include <fastbdf/write.hpp>
+#include <fastbdf/writer.hpp>
 
 int main()
 {
