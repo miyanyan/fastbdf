@@ -2,6 +2,30 @@
 
 [English](python-usage.md) · [项目首页](../README.zh-CN.md)
 
+## 一次写入完整数组
+
+```python
+import fastbdf
+import numpy as np
+
+data = np.arange(32, dtype=np.int32).reshape(2, 16)
+fastbdf.write("pair.bdf", data, sample_rate_hz=8, labels=["A", "B"],
+              events=[(0.25, "start"), (1.0, 0.125, "stimulus")])
+with fastbdf.Reader("pair.bdf") as reader:
+    np.testing.assert_array_equal(reader.read_digital("B"), data[1])
+```
+
+`fastbdf.write(path, data, sample_rate_hz=...)` 创建或覆盖文件，返回前完成收尾。输入为单通道一维数组或形状为 `(通道数, 样本数)` 的矩阵。所有通道共用采样率和可选的 `unit`。省略 `labels` 时依次命名为 `Ch1`、`Ch2` 等。`start` 接受 datetime 或 Unix 纳秒，默认使用当前 UTC 时间。
+
+- `.edf` 和 `.bdf` 分别选择 EDF+ 和 BDF+。显式传入的 `format` 优先。经典 EDF 和 BDF 不支持事件。
+- `int16` 和 `int32` 按数字码写入，每个码对应一个单位，超出格式范围时报错。`float32` 和 `float64` 须为有限值，写入时逐通道选择物理量程，并按格式的数字分辨率量化。
+- 事件使用秒为单位，接受 `(起点, 文本)` 和 `(起点, 时长, 文本)`，也可以直接传入 `reader.events`。Plus 格式每条记录有一个默认的 120 字节注释通道，包含计时信息。
+- 输入须按 `Writer` 的默认记录时长组成完整记录。整数采样率使用一秒记录，2.5 Hz 使用两秒记录，每条五个样本。样本不足整条记录或事件放不下时，调用会在打开文件前报错。
+
+需要自定义记录时长、增加注释容量、流式写入、混合采样率、不同通道单位或固定量程时，使用 `Writer`。例如要以 8 Hz 写入 12 个样本，可以在 `RecordingInfo` 上设置 `record_duration_ns=500_000_000`，写成三条记录，每条四个样本。
+
+## 读取文件与写入混合采样率
+
 `Reader(path)` 和 `Reader(path, mapped=False)` 始终按文件偏移读取。要启用只读内存映射，使用 `with fastbdf.Reader(path, mapped=True) as reader:`。Reader 在打开文件时建立映射，由操作系统按需载入页面，适合反复读取已录完文件中的短片段。请在 Reader 关闭前保持文件内容和长度不变。若无法建立映射，打开文件时会抛出异常。
 
 如果旧代码传入了 `mapped=None` 来自动选择读取方式，请省略该参数或改传 `mapped=False`。

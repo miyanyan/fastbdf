@@ -7,14 +7,19 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/filesystem.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
+#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
 #include <fastbdf/python/recording_info.hpp>
@@ -26,29 +31,33 @@ using namespace fastbdf;
 
 namespace
 {
+std::chrono::sys_time<std::chrono::nanoseconds> recording_start(nb::handle start)
+{
+    using namespace std::chrono;
+    if (start.is_none()) return system_clock::now();
+    if (nb::isinstance<nb::int_>(start)) {
+        const auto time = sys_time<nanoseconds>{nanoseconds{nb::cast<std::int64_t>(start)}};
+        const auto y = int(year_month_day{floor<days>(time)}.year());
+        if (y < 1985 || y > 2084) throw nb::value_error("EDF start year must be 1985 through 2084");
+        return time;
+    }
+    if (!nb::isinstance(start, nb::module_::import_("datetime").attr("datetime")))
+        throw nb::type_error("start must be a datetime.datetime or integer Unix nanoseconds");
+    const auto field = [&](const char* name) { return nb::cast<int>(start.attr(name)); };
+    // Preserve the caller's calendar fields as displayed.
+    const auto y = field("year");
+    if (y < 1985 || y > 2084) throw nb::value_error("EDF start year must be 1985 through 2084");
+    return sys_days{year{y} / field("month") / field("day")} + hours{field("hour")} + minutes{field("minute")} +
+           seconds{field("second")} + microseconds{field("microsecond")};
+}
+
 PythonRecordingInfo recording_info(std::vector<SignalSpec> signals, Format format, std::int64_t duration_ns,
                                    nb::object start)
 {
-    using namespace std::chrono;
-    PythonRecordingInfo info{
-        {.format = format, .record_duration = nanoseconds{duration_ns}, .signals = std::move(signals)}};
-
-    if (nb::isinstance<nb::int_>(start)) {
-        info.start = sys_time<nanoseconds>{nanoseconds{nb::cast<std::int64_t>(start)}};
-        const auto y = int(year_month_day{floor<days>(info.start)}.year());
-        if (y < 1985 || y > 2084) throw nb::value_error("EDF start year must be 1985 through 2084");
-    }
-    else if (!start.is_none()) {
-        if (!nb::isinstance(start, nb::module_::import_("datetime").attr("datetime")))
-            throw nb::type_error("start must be a datetime.datetime or integer Unix nanoseconds");
-        const auto field = [&](const char* name) { return nb::cast<int>(start.attr(name)); };
-        // Preserve the caller's calendar fields as displayed.
-        const auto y = field("year");
-        if (y < 1985 || y > 2084) throw nb::value_error("EDF start year must be 1985 through 2084");
-        info.start = sys_days{year{y} / field("month") / field("day")} + hours{field("hour")} +
-                     minutes{field("minute")} + seconds{field("second")} + microseconds{field("microsecond")};
-    }
-    return info;
+    return {{.format = format,
+             .start = recording_start(start),
+             .record_duration = std::chrono::nanoseconds{duration_ns},
+             .signals = std::move(signals)}};
 }
 
 nb::object start_datetime(const PythonRecordingInfo& info)
@@ -133,21 +142,25 @@ auto with_sample_type(nb::dlpack::dtype dtype, F fn)
     throw nb::type_error("Signal dtype must be int16, int32, float32 or float64");
 }
 
+template<class T>
+std::vector<std::span<const T>> channel_views(const auto& input)
+{
+    const auto values = aligned_samples<T>(input);
+    const auto rows = input.ndim() == 1 ? 1 : input.shape(0);
+    const auto cols = input.shape(input.ndim() - 1);
+    std::vector<std::span<const T>> channels;
+    channels.reserve(rows);
+    for (std::size_t i = 0; i < rows; ++i)
+        channels.push_back(values.subspan(i * cols, cols));
+    return channels;
+}
+
 void write_signal_matrix(PythonWriter& self, const SignalMatrix& input)
 {
     auto& writer = self.get();
-    const auto rows = input.shape(0);
-    const auto cols = input.shape(1);
-    if (rows != writer.info().signals.size()) throw nb::value_error("Expected one matrix row per waveform channel");
-
-    with_sample_type(input.dtype(), [&]<class T>() {
-        const auto values = aligned_samples<T>(input);
-        std::vector<std::span<const T>> channels;
-        channels.reserve(rows);
-        for (std::size_t i = 0; i < rows; ++i)
-            channels.push_back(values.subspan(i * cols, cols));
-        writer.write_signals(channels);
-    });
+    if (input.shape(0) != writer.info().signals.size())
+        throw nb::value_error("Expected one matrix row per waveform channel");
+    with_sample_type(input.dtype(), [&]<class T>() { writer.write_signals(channel_views<T>(input)); });
 }
 
 void write_signals(PythonWriter& self, const std::vector<SignalArray>& signals)
@@ -221,6 +234,44 @@ std::chrono::nanoseconds event_time(double seconds)
     if (!(ns >= -0x1p63L && ns < 0x1p63L))
         throw nb::value_error("Event time must be finite and fit in signed 64-bit nanoseconds");
     return std::chrono::nanoseconds{static_cast<std::int64_t>(ns)};
+}
+
+Annotation make_event(double onset_s, std::string text, std::optional<double> duration_s = {})
+{
+    Annotation event{.onset = event_time(onset_s), .text = std::move(text)};
+    if (duration_s) {
+        if (*duration_s < 0) throw nb::value_error("duration_s must be nonnegative");
+        event.duration = event_time(*duration_s);
+    }
+    return event;
+}
+
+using EventInput = std::variant<std::pair<double, std::string>, std::tuple<double, std::optional<double>, std::string>>;
+using RecordingArray = nb::ndarray<nb::numpy, nb::ro, nb::c_contig, nb::device::cpu>;
+
+void write_recording(const std::filesystem::path& path, const RecordingArray& data, double sample_rate_hz,
+                     std::optional<std::vector<std::string>> labels, std::string unit, std::vector<EventInput> events,
+                     std::optional<Format> format, nb::object start)
+{
+    if (data.ndim() != 1 && data.ndim() != 2)
+        throw nb::value_error("Expected a single channel or a (channels, samples) matrix");
+    if (!data.size()) throw nb::value_error("Expected at least one channel and one sample");
+    // Python distinguishes an explicit empty list from labels=None.
+    if (labels && labels->empty()) throw nb::value_error("Expected one label per channel");
+    WriteOptions options{.unit = std::move(unit), .format = format, .start = recording_start(start)};
+    if (labels) options.labels = std::move(*labels);
+    options.events.reserve(events.size());
+    for (auto& input : events) {
+        if (auto pair = std::get_if<0>(&input))
+            options.events.push_back(make_event(pair->first, std::move(pair->second)));
+        else {
+            auto& [onset, duration, text] = std::get<1>(input);
+            options.events.push_back(make_event(onset, std::move(text), duration));
+        }
+    }
+    with_sample_type(data.dtype(), [&]<class T>() {
+        fastbdf::write(path, channel_views<T>(data), sample_rate_hz, std::move(options));
+    });
 }
 } // namespace
 
@@ -366,13 +417,9 @@ void bind_writer(nb::module_& m)
         .def(
             "add_event",
             [](PythonWriter& self, double onset_s, nb::str text, std::optional<double> duration_s) {
-                Annotation event{.onset = event_time(onset_s), .text = nb::cast<std::string>(text)};
+                auto event = make_event(onset_s, nb::cast<std::string>(text), duration_s);
                 if (!std::ranges::all_of(event.text, detail::valid_annotation_byte))
                     throw nb::value_error("Event text contains a control character forbidden in EDF+ annotations");
-                if (duration_s) {
-                    if (*duration_s < 0) throw nb::value_error("duration_s must be nonnegative");
-                    event.duration = event_time(*duration_s);
-                }
                 self.get().add_annotation(std::move(event));
             },
             "onset_s"_a, "text"_a, nb::kw_only(), "duration_s"_a = nb::none(),
@@ -382,4 +429,16 @@ void bind_writer(nb::module_& m)
     bind_sample_writes<std::int32_t>(cls);
     bind_sample_writes<float>(cls);
     bind_sample_writes<double>(cls);
+
+    m.def("write", &write_recording, "path"_a, "data"_a, nb::kw_only(), "sample_rate_hz"_a, "labels"_a = nb::none(),
+          "unit"_a = "", "events"_a = nb::tuple(), "format"_a = nb::none(), "start"_a = nb::none(),
+          nb::sig("def write(path: _Path, data: numpy.typing.NDArray[numpy.int16 | numpy.int32 | numpy.float32 | "
+                  "numpy.float64], *, sample_rate_hz: float, labels: collections.abc.Sequence[str] | None = None, "
+                  "unit: str = '', events: collections.abc.Sequence[tuple[float, str] | tuple[float, float | None, "
+                  "str]] = (), "
+                  "format: fastbdf.Format | None = None, start: datetime.datetime | int | None = None) -> None"),
+          "Create or overwrite a recording from one channel or a (channels, samples) NumPy matrix. "
+          "Use digital integers or physical floats. The .edf and .bdf extensions select EDF+ and BDF+. "
+          "Supply whole records using Writer's default duration and annotation capacity. "
+          "Events are (onset_s, text) or (onset_s, duration_s, text).");
 }

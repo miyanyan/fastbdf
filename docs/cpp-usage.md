@@ -87,6 +87,32 @@ auto padded = fastbdf::MatrixView<double>::strided(
 
 构造视图时检查布局，读取时先核对所有通道的样本数，形状不匹配会在写入前抛出 `fastbdf::Error`。窗口跨过文件末尾或采集中断时，以实际存在的样本为准。各通道长度不同的窗口继续使用前述逐通道 vector 或 span。
 
+## 一次写入完整录制
+
+数据已全部在内存中，且各通道长度和采样率相同时，可以调用 `fastbdf::write(path, data, sample_rate_hz, options)`。下面将两个 4 Hz 通道写入 EDF+，在录制开始后 250 毫秒添加事件。
+
+```cpp
+#include <chrono>
+
+#include <fastbdf/writer.hpp>
+
+int main()
+{
+    using namespace std::chrono_literals;
+    const double data[][4] = {{0.5, 1.0, -0.5, 0.0}, {1.0, 2.0, 3.0, 4.0}};
+    fastbdf::write("pair.edf", data, 4,
+                   {.labels = {"Fp1", "Fp2"}, .unit = "uV", .events = {{250ms, {}, "start"}}});
+}
+```
+
+单通道可以直接传入一维数组、`std::vector` 或 `std::span`。多通道按文件顺序传入连续存储的行容器，每行的样本也要连续，例如 `std::vector<std::vector<float>>` 或 `std::vector<std::span<const double>>`。每行至少有一个样本，所有通道的样本类型相同。
+
+- `std::int16_t` 和 `std::int32_t` 表示数字码，每个码值对应一个物理单位，超出格式范围会报错。`float` 和 `double` 表示有限的物理值，写入时逐通道选择量程并量化。
+- 可省略 `fastbdf::WriteOptions`。默认标签是 `Ch1`、`Ch2` 等，单位为空，起始时间为当前 UTC 时间。`.edf` 和 `.bdf` 分别选择 EDF+ 和 BDF+。显式指定的 `format` 优先，普通 EDF 和 BDF 不支持事件。
+- 记录时长沿用 `Writer` 的默认值。整数采样率使用一秒记录，2.5 Hz 使用两秒记录。每个通道须提供整条记录的样本数。例如 8 Hz 下可以写入 16 点，12 点则需用 `Writer` 显式指定 500 ms 等合适的记录时长。
+- `events` 是相对 `start` 的 `fastbdf::Annotation` 列表。Plus 格式每条记录有一个 120 字节的注释通道，包含计时信息。样本不足整条记录或事件放不下时，函数在打开文件前抛出 `fastbdf::Error`。
+- 函数创建或覆盖目标文件，返回前会调用 `close()`。I/O 失败可能留下部分文件。需要更大的注释容量、分批写入、混合采样率或自定义各通道量程时，请使用 `Writer`。
+
 ## 写入并补记事件
 
 每个 `Writer` 实例从创建到销毁均由同一个线程顺序操作，包括写样本、登记事件、调用 `flush()` 和 `close()`。不同线程可以各自使用独立的 Writer 写不同文件。

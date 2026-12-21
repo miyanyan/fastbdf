@@ -2,6 +2,30 @@
 
 [简体中文](python-usage.zh-CN.md) · [Project home](../README.md)
 
+## Write a complete array
+
+```python
+import fastbdf
+import numpy as np
+
+data = np.arange(32, dtype=np.int32).reshape(2, 16)
+fastbdf.write("pair.bdf", data, sample_rate_hz=8, labels=["A", "B"],
+              events=[(0.25, "start"), (1.0, 0.125, "stimulus")])
+with fastbdf.Reader("pair.bdf") as reader:
+    np.testing.assert_array_equal(reader.read_digital("B"), data[1])
+```
+
+`fastbdf.write(path, data, sample_rate_hz=...)` creates or overwrites a file and closes it before returning. Supply one channel or a `(channels, samples)` array. All channels share the rate and optional `unit`. Labels default to `Ch1`, `Ch2`, and so on. Pass `start` as a datetime or Unix nanoseconds. The default is the current UTC time.
+
+- `.edf` and `.bdf` select EDF+ and BDF+. An explicit `format` takes precedence. Classic EDF and BDF cannot store events.
+- `int16` and `int32` are digital codes with one unit per code. Out-of-range codes raise an error. For finite `float32` and `float64` values, the writer chooses a physical range for each row. Physical samples are quantized to the format's digital resolution.
+- Supply events in seconds as `(onset, text)` or `(onset, duration, text)`. You can also pass `reader.events`. Plus files use the default 120-byte annotation channel per record, including timekeeping.
+- Supply whole records using the default duration of `Writer`. Integer rates use one-second records. At 2.5 Hz each record holds five samples over two seconds. Incomplete records or insufficient event space raise an error before the file is opened.
+
+Use `Writer` for custom record durations, more annotation space, streaming, different rates, per-channel units or a fixed calibration. For example, to write 12 samples at 8 Hz, set `record_duration_ns=500_000_000` on `RecordingInfo` for three records of four samples each.
+
+## Read recordings and write mixed rates
+
 `Reader(path)` and `Reader(path, mapped=False)` use positional I/O for every read. To opt in to a read-only memory mapping, use `with fastbdf.Reader(path, mapped=True) as reader:`. The reader maps the file at open and the operating system loads pages on demand. This can speed up repeated short reads from a finished recording. Keep the file unchanged until the reader closes. If the mapping cannot be created, opening raises an error.
 
 If your code passed `mapped=None` for automatic access, omit the argument or pass `mapped=False`.

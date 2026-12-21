@@ -13,6 +13,20 @@ Python 3.10+ wheels are available for Windows x64, Linux x86-64 and AArch64,
 and macOS 13+ on Intel and Apple Silicon. Building from source requires a C++20
 compiler and a standard library with chrono formatting support.
 
+## Write a NumPy array
+
+Pass one channel or a matrix with one row per channel. Supply whole records
+using the default duration and annotation capacity of `Writer`. The extension
+selects EDF+ or BDF+. This example creates or overwrites `samples.edf`.
+
+```python
+import fastbdf
+import numpy as np
+
+samples = np.array([0.5, 1.0, -0.5, 0.0])
+fastbdf.write("samples.edf", samples, sample_rate_hz=4, unit="uV")
+```
+
 ## Read the first second
 
 Pass a channel index or label. Use `read_physical` for calibrated values in the

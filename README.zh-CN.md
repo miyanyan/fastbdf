@@ -75,7 +75,36 @@ with fastbdf.Reader("recording.bdf") as reader:
     )
 ```
 
-创建一秒钟的 BDF+ 录制，写入两种采样率的波形和一条文本事件。两个示例都会在当前目录创建或覆盖 `example.bdf`。
+单通道数组或每行一个通道的同采样率矩阵可以一次写完。输入须按 `Writer` 的默认设置组成完整记录。以下示例创建或覆盖 EDF+ 文件 `pair.edf`。
+
+```python
+import fastbdf
+import numpy as np
+
+data = np.array([[0.5, 1.0, -0.5, 0.0], [1.0, 2.0, 3.0, 4.0]])
+fastbdf.write("pair.edf", data, sample_rate_hz=4, labels=["Fp1", "Fp2"], unit="uV", events=[(0.25, "start")])
+```
+
+<details>
+<summary>C++ · 用 fastbdf::write() 写入相同的数据</summary>
+
+```cpp
+#include <chrono>
+
+#include <fastbdf/writer.hpp>
+
+int main()
+{
+    using namespace std::chrono_literals;
+    const double data[][4] = {{0.5, 1.0, -0.5, 0.0}, {1.0, 2.0, 3.0, 4.0}};
+    fastbdf::write("pair.edf", data, 4,
+                   {.labels = {"Fp1", "Fp2"}, .unit = "uV", .events = {{250ms, {}, "start"}}});
+}
+```
+
+</details>
+
+需要自定义记录时长、增加注释容量、混合采样率或流式写入时，使用 `Writer`。下面两个示例都会在当前目录创建或覆盖 `example.bdf`，写入两种采样率的波形和一条文本事件。
 
 <details>
 <summary>Python · 创建并读回 BDF+ 文件</summary>

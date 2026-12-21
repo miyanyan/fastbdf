@@ -73,3 +73,10 @@ if __name__ == "__main__":
     check_runtime()
     with tempfile.TemporaryDirectory() as directory:
         check_recording(Path(directory) / "status.bdf")
+        path = Path(directory) / "quick.edf"
+        fastbdf.write(
+            path, np.arange(4, dtype=np.int16), sample_rate_hz=4, events=[(0, "start")]
+        )
+        with fastbdf.Reader(path) as reader:
+            assert reader.sample_rate("Ch1") == 4
+            assert reader.events == [(0, None, "start")]

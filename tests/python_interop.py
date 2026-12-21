@@ -193,6 +193,30 @@ def write_fastbdf(path, kind, headers, codes, events):
     assert writer.closed
 
 
+def check_one_shot(path):
+    data = np.arange(32, dtype=np.int32).reshape(2, 16)
+    fastbdf.write(
+        path,
+        data,
+        sample_rate_hz=8,
+        labels=["A", "B"],
+        events=EVENTS,
+        start=datetime(2024, 1, 1),
+    )
+    read = edfio.read_bdf if path.suffix == ".bdf" else edfio.read_edf
+    recording = read(path)
+    assert list(recording.annotations) == EVENTS
+    with pyedflib.EdfReader(str(path)) as reader:
+        times, durations, labels = reader.readAnnotations()
+        assert list(times) == [0.25, 1.25]
+        assert durations[0] == 0.125 and durations[1] < 0
+        assert list(labels) == ["event α", "end"]
+        for i, signal in enumerate(recording.signals):
+            assert reader.getSampleFrequency(i) == signal.sampling_frequency == 8
+            np.testing.assert_array_equal(signal.digital, data[i])
+            np.testing.assert_array_equal(reader.readSignal(i, digital=True), data[i])
+
+
 def check_biosemi_excerpts():
     directory = Path(__file__).resolve().parents[1] / "assets" / "biosemi"
     labels = ["A1", "B32", "Status"]
@@ -263,6 +287,8 @@ def main():
                 write(target, headers, codes, events)
                 read_fastbdf(target, headers, codes, events)
                 print(f"PASS fastbdf <-> {name}: {source.name}")
+        for suffix in ("edf", "bdf"):
+            check_one_shot(root / f"one-shot.{suffix}")
 
 
 if __name__ == "__main__":

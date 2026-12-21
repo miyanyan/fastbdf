@@ -75,7 +75,36 @@ with fastbdf.Reader("recording.bdf") as reader:
     )
 ```
 
-Create a one-second BDF+ recording with two sampling rates and a text event. Both examples create or overwrite `example.bdf` in the current directory.
+Write one channel or equal-rate rows in a single call. Supply whole records using the default settings of `Writer`. This example creates or overwrites `pair.edf` as EDF+.
+
+```python
+import fastbdf
+import numpy as np
+
+data = np.array([[0.5, 1.0, -0.5, 0.0], [1.0, 2.0, 3.0, 4.0]])
+fastbdf.write("pair.edf", data, sample_rate_hz=4, labels=["Fp1", "Fp2"], unit="uV", events=[(0.25, "start")])
+```
+
+<details>
+<summary>C++ · Write the same recording with fastbdf::write()</summary>
+
+```cpp
+#include <chrono>
+
+#include <fastbdf/writer.hpp>
+
+int main()
+{
+    using namespace std::chrono_literals;
+    const double data[][4] = {{0.5, 1.0, -0.5, 0.0}, {1.0, 2.0, 3.0, 4.0}};
+    fastbdf::write("pair.edf", data, 4,
+                   {.labels = {"Fp1", "Fp2"}, .unit = "uV", .events = {{250ms, {}, "start"}}});
+}
+```
+
+</details>
+
+Use `Writer` for custom record durations, more annotation space, mixed rates or streaming data. Both examples below create or overwrite `example.bdf` with two sampling rates and a text event.
 
 <details>
 <summary>Python · Write and read back a BDF+ file</summary>

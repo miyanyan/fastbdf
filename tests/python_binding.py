@@ -473,6 +473,115 @@ def check_file(path, **reader_options):
     print(f"PASS Python binding: {path.name}")
 
 
+def check_write(root):
+    start = datetime(2024, 1, 2, 3, 4, 5, 125000)
+    codes = np.arange(32, dtype=np.int32).reshape(16, 2).T
+    codes.flags.writeable = False
+    events = [(0.125, "开始" * 5), fastbdf.Event(0.5, 0.25, "middle"), (1, 0, "end")]
+    for ext, fmt in [
+        ("EDF", fastbdf.Format.edf_plus),
+        ("bdf", fastbdf.Format.bdf_plus),
+    ]:
+        path = root / f"one-shot.{ext}"
+        fastbdf.write(path, codes, sample_rate_hz=8, events=events, start=start)
+        with fastbdf.Reader(path) as reader:
+            assert reader.header.format == fmt and reader.header.start == start
+            assert reader.header.record_duration_ns == NS_PER_SECOND
+            assert reader.header.record_count == 2
+            assert reader.sample_rate(0) == 8
+            assert reader.events == [(0.125, None, "开始" * 5), *events[1:]]
+            for i, name in enumerate(["Ch1", "Ch2"]):
+                np.testing.assert_array_equal(reader.read_digital(name), codes[i])
+
+        fastbdf.write(path, np.arange(10, dtype=np.int16), sample_rate_hz=2.5)
+        with fastbdf.Reader(path) as reader:
+            assert reader.header.record_duration_ns == 2 * NS_PER_SECOND
+            assert reader.header.record_count == 2
+            assert reader.sample_rate(0) == 2.5
+
+        for dtype in (np.float32, np.float64):
+            values = np.array(
+                [
+                    [-123.123456, 0.0, 1.25, 100.100001],
+                    [-2.1e-6, 1.8e-6, 1e-6, 0.0],
+                    [0.0] * 4,
+                    [3.5] * 4,
+                    [-3.5] * 4,
+                ],
+                dtype=dtype,
+            )
+            labels = ["A", "B", "C", "D", "E"]
+            fastbdf.write(path, values, labels=labels, unit="uV", sample_rate_hz=4)
+            with fastbdf.Reader(path) as reader:
+                assert reader.header.record_duration_ns == NS_PER_SECOND
+                for label, signal, row in zip(
+                    labels, reader.signals, values, strict=True
+                ):
+                    assert signal.unit == "uV"
+                    assert (
+                        signal.physical_min
+                        <= float(row.min())
+                        <= float(row.max())
+                        <= signal.physical_max
+                    )
+                    step = (signal.physical_max - signal.physical_min) / (
+                        signal.digital_max - signal.digital_min
+                    )
+                    np.testing.assert_allclose(
+                        reader.read_physical(label), row, rtol=0, atol=step * 1.001
+                    )
+
+    for fmt in (fastbdf.Format.edf, fastbdf.Format.bdf):
+        path = root / "explicit.dat"
+        fastbdf.write(path, codes[0], sample_rate_hz=4, format=fmt)
+        with fastbdf.Reader(path) as reader:
+            assert reader.header.format == fmt
+            np.testing.assert_array_equal(reader.read_digital(0), codes[0])
+
+
+def check_write_validation(path):
+    path.write_bytes(b"existing data")
+    data = np.arange(4, dtype=np.int32)
+
+    def invalid(values=data, hz=4, **kwargs):
+        rejects(fastbdf.write, path, values, sample_rate_hz=hz, **kwargs)
+        assert path.read_bytes() == b"existing data"
+
+    for hz in (0, -1, 1e80, float("nan"), float("inf")):
+        invalid(hz=hz)
+    # The helper follows Writer's defaults even when a shorter record would fit.
+    invalid(data, hz=8)
+    invalid(data, hz=2.5)
+    invalid(events=[(0, "x" * 120)])
+    invalid(events=[(0, "x" * 60), (0.5, "y" * 60)])
+    for values in (
+        data[:0],
+        data.reshape(1, 1, 4),
+        np.empty((0, 4)),
+        np.empty((4, 0)),
+        np.zeros((9999, 1), dtype=np.int16),
+        data.astype(np.uint32),
+        np.array([0, 0, 0, np.nan]),
+        np.array([0, np.inf]),
+        np.array([32768], dtype=np.int32),
+    ):
+        invalid(values)
+    invalid(labels=[])
+    invalid(labels=["this label is longer than sixteen bytes"])
+    invalid(start=datetime(1984, 1, 1))
+    invalid(format=fastbdf.Format.edf, events=[(0, "unsupported")])
+    invalid(events=[(0, "bad\x00text")])
+    invalid(events=[(1, -0.1, "bad duration")])
+    invalid(events=[(float("nan"), "bad onset")])
+    invalid(
+        events=[(9_223_372_036.8, "overflow")],
+        start=datetime(2024, 1, 1, 0, 0, 0, 500000),
+    )
+    unknown = path.with_suffix(".unknown")
+    rejects(fastbdf.write, unknown, data, sample_rate_hz=4)
+    assert not unknown.exists()
+
+
 def check_writer(path):
     default = fastbdf.Signal("default", sample_rate_hz=2)
     assert default.digital_min is None and default.digital_max is None
@@ -1160,6 +1269,8 @@ def check_record_count_policy(path):
 def main():
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="fastbdf-python-") as directory:
+        check_write(Path(directory))
+        check_write_validation(Path(directory) / "existing.edf")
         check_writer(Path(directory) / "python.edf")
         check_editable_snapshots(Path(directory) / "snapshots.edf")
         check_rate_tolerance(Path(directory) / "rate-tolerance.edf")
