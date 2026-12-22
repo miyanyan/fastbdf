@@ -124,6 +124,70 @@ TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
     EXPECT_EQ(rows, std::vector<std::vector<std::int32_t>>(2)) << "gap window";
 }
 
+TEST_F(ReaderTest, SingleChannelWindowMatchesNativeRowsAcrossGapsAndEof)
+{
+    fixture(path);
+    Reader reader(path);
+    const auto channels = reader.select_unique({"A", "B"});
+    const TimeRange window{500ms, 2500ms};
+    std::vector<std::vector<std::int32_t>> rows;
+    reader.read_digital_into(channels, window, rows);
+    std::int32_t codes[2]{};
+    EXPECT_EQ(reader.sample_count(0, window), 2u);
+    reader.read(0, window, codes);
+    EXPECT_EQ(std::vector<std::int32_t>(codes, codes + 2), rows.front());
+    std::array<float, 2> values{};
+    reader.read(0, window, std::span(values));
+    EXPECT_EQ(values, (std::array<float, 2>{1, -1}));
+
+    std::vector<double> out;
+    reader.read(0, {0s, 5s}, out);
+    EXPECT_EQ(out, (std::vector<double>{-1, 1, -1, 1}));
+    const auto capacity = out.capacity();
+    reader.read(0, {2500ms, 4s}, out);
+    EXPECT_EQ(out, (std::vector<double>{1}));
+    for (auto empty : {TimeRange{1s, 2s}, TimeRange{2s, 2s}, TimeRange{4s, 5s}}) {
+        EXPECT_EQ(reader.sample_count(0, empty), 0u);
+        reader.read(0, empty, out);
+        EXPECT_TRUE(out.empty());
+        reader.read(0, empty, std::span<double>{});
+    }
+    EXPECT_EQ(out.capacity(), capacity);
+}
+
+TEST_F(ReaderTest, InvalidSingleChannelWindowLeavesOutputUnchanged)
+{
+    fixture(path);
+    Reader reader(path);
+    std::vector<float> out{42, 42};
+    EXPECT_THROW(reader.read(0, {0s, 500ms}, std::span(out)), Error);
+    EXPECT_THROW(reader.read(0, {0s, 3s}, std::span(out)), Error);
+    EXPECT_THROW(reader.read(2, {0s, 0s}, out), Error);
+    EXPECT_THROW(reader.sample_count(2, {0s, 0s}), Error);
+    for (auto invalid : {TimeRange{-1ns, 0s}, TimeRange{2s, 1s}}) {
+        EXPECT_THROW(reader.sample_count(0, invalid), Error);
+        EXPECT_THROW(reader.read(0, invalid, out), Error);
+        std::vector<std::vector<float>> rows;
+        EXPECT_THROW(reader.read_physical_into({}, invalid, rows), Error);
+    }
+    EXPECT_EQ(out, (std::vector<float>{42, 42}));
+}
+
+TEST_F(ReaderTest, CountsFractionalRateSamplesAtExactBoundaries)
+{
+    RecordingInfo info{.format = Format::edf, .record_duration = 2s};
+    info.add_signal({.label = "A", .sample_rate_hz = 2.5});
+    auto writer = Writer::create(path, info);
+    writer.write_record(std::array<std::int32_t, 5>{10, 11, 12, 13, 14});
+    writer.close();
+    Reader reader(path);
+    EXPECT_EQ(reader.sample_count(0, {0s, 1s}), 3u);
+    EXPECT_EQ(reader.sample_count(0, {1s, 2s}), 2u);
+    std::array<std::int32_t, 2> out{};
+    reader.read(0, {400ms + 1ns, 1200ms + 1ns}, out);
+    EXPECT_EQ(out, (std::array<std::int32_t, 2>{12, 13}));
+}
+
 TEST_F(ReaderTest, ReadsFloatWindowsAndCursorAcrossGap)
 {
     fixture(path);

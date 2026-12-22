@@ -24,6 +24,10 @@
 
 namespace fastbdf
 {
+/// Digital codes or calibrated physical values supported by Reader.
+template<class T>
+concept ReadSample = std::same_as<T, std::int32_t> || PhysicalSample<T>;
+
 /// A writable buffer of digital codes (int32_t) or calibrated values (float or double).
 template<class R>
 concept SampleOutput = std::convertible_to<R, std::span<std::int32_t>> || std::convertible_to<R, std::span<float>> ||
@@ -188,6 +192,13 @@ public:
         return detail::product(header_.records, channel(id).spec.samples_per_record);
     }
 
+    /// Number of samples in [begin, end), excluding gaps and time beyond EOF.
+    std::uint64_t sample_count(std::size_t channel, TimeRange range) const
+    {
+        const auto [first, end] = sample_bounds(channel, range);
+        return end - first;
+    }
+
     /// Elapsed time from the first record, including gaps.
     std::chrono::nanoseconds record_start(std::uint64_t record) const
     {
@@ -306,7 +317,27 @@ public:
         return read_at_impl(id, first, out);
     }
 
-    // TODO: Support tightly packed flat output with channel offsets for mixed-rate windows.
+    /// Fill exactly one channel's window with digital codes. The buffer must match sample_count(channel, range).
+    void read(std::size_t channel, TimeRange range, std::span<std::int32_t> out) const
+    {
+        read_channel(channel, range, out);
+    }
+
+    /// Fill an exact-size window with single-precision calibrated values.
+    void read(std::size_t channel, TimeRange range, std::span<float> out) const { read_channel(channel, range, out); }
+
+    /// Fill an exact-size window with double-precision calibrated values.
+    void read(std::size_t channel, TimeRange range, std::span<double> out) const { read_channel(channel, range, out); }
+
+    /// Resize a vector to the actual window length. Pass a span to require an exact size instead.
+    template<ReadSample T>
+    void read(std::size_t channel, TimeRange range, std::vector<T>& out) const
+    {
+        const auto [first, end] = sample_bounds(channel, range);
+        if (end - first > out.max_size()) throw Error("Requested window too large");
+        out.resize(static_cast<std::size_t>(end - first));
+        read_at_impl(channel, first, std::span(out));
+    }
 
     /// Resize out to one row per requested channel and fill each row with digital codes, skipping gaps.
     /// For sparse windows spanning several records, request physically adjacent channels in signals() order to reduce
@@ -519,6 +550,25 @@ private:
 
     using SampleBounds = std::pair<std::uint64_t, std::uint64_t>;
 
+    static void validate_range(TimeRange range)
+    {
+        if (range.begin.count() < 0 || range.end < range.begin) throw Error("Invalid time range");
+    }
+
+    SampleBounds sample_bounds(std::size_t channel, TimeRange range) const
+    {
+        validate_range(range);
+        return {sample_index_at_or_after(channel, range.begin), sample_index_at_or_after(channel, range.end)};
+    }
+
+    template<ReadSample T>
+    void read_channel(std::size_t channel, TimeRange range, std::span<T> out) const
+    {
+        const auto [first, end] = sample_bounds(channel, range);
+        if (out.size() != end - first) throw Error("Window output length differs from native sample count");
+        read_at_impl(channel, first, out);
+    }
+
     template<class Rows>
     static auto window_row(Rows& rows, std::size_t i)
     {
@@ -682,7 +732,7 @@ private:
     void window_into(std::span<const std::size_t> signals, TimeRange range, Rows& result) const
     {
         using T = typename decltype(window_row(result, 0))::value_type;
-        if (range.begin.count() < 0 || range.end < range.begin) throw Error("Invalid time range");
+        if (signals.empty()) validate_range(range);
 
         std::vector<SampleBounds> bounds;
         bounds.reserve(signals.size());
@@ -699,8 +749,7 @@ private:
                 continue;
             }
             previous_spr = spr;
-            const auto lo = sample_index_at_or_after(id, range.begin);
-            const auto hi = sample_index_at_or_after(id, range.end);
+            const auto [lo, hi] = sample_bounds(id, range);
             if (hi - lo > std::vector<T>{}.max_size()) throw Error("Requested window too large");
 
             bounds.emplace_back(lo, hi);

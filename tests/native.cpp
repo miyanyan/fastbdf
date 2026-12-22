@@ -49,6 +49,7 @@ template<class R>
 concept CanReadSamples = requires(Reader& reader, Reader::Cursor& cursor, R&& out) {
     reader.read_at(0, 0, std::forward<R>(out));
     cursor.read(std::forward<R>(out));
+    reader.read(0, TimeRange{}, std::forward<R>(out));
 };
 static_assert(CanReadSamples<std::int32_t (&)[2]> && CanReadSamples<std::vector<double>&> &&
               CanReadSamples<std::span<double, 2>> && CanReadSamples<std::array<float, 2>&>);

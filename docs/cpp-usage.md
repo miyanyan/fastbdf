@@ -1,5 +1,25 @@
 # C++ 读写与格式细节
 
+## 读取单通道时间窗
+
+`reader.read(channel, window, out)` 按相对于记录起点的左闭右开时间窗读取。通道索引从 0 开始，跳过注释通道。传入 `std::vector` 时自动调整长度，传入数组或 `std::span` 时长度必须等于 `reader.sample_count(channel, window)`。整数输出为按文件头数字范围限幅的 `std::int32_t` 数字码，浮点输出为文件单位下的物理值。
+
+```cpp
+#include <chrono>
+#include <vector>
+
+#include <fastbdf/fastbdf.hpp>
+using namespace std::chrono_literals;
+
+fastbdf::Reader reader("night.bdf");
+auto channel = reader.select_unique("Fp1");
+fastbdf::TimeRange window{30s, 40s};
+std::vector<float> samples;
+reader.read(channel, window, samples);
+```
+
+窗口会跳过采集间断，在文件尾截短。样本数量无法证明时间连续。需要恢复实际时间时，先用 `sample_index_at_or_after(channel, window.begin)` 找到首个样本下标，再用 `sample_time` 查询各点时间。按样本下标读取并允许短读时使用 `read_at`。
+
 ## 读取混合采样率的波形
 
 `Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。第三个参数选择文件访问方式，第二个参数独立控制注释的加载时机。映射模式在构造时建立只读内存映射，若失败会抛出异常。请在 Reader 存续期间保持文件内容和长度不变。
