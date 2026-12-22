@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <fastbdf/detail/read_scratch.hpp>
 #include <fastbdf/reader.hpp>
 #include <fastbdf/writer.hpp>
 #include <fastbdf_dev/temp_directory.hpp>
@@ -347,6 +348,75 @@ TEST_F(ReaderTest, InitializesStartFromFileHeader)
     Reader reader(path);
     const auto expected = std::chrono::sys_days{2024y / 1 / 1} + 13h + 45min + 12s + 125ms;
     EXPECT_EQ(reader.header().start, expected);
+}
+
+TEST(ReadScratchTest, NestedAndOversizedReadsLeaveTheCacheUsable)
+{
+    using detail::ReadLease;
+    using detail::ReadScratch;
+    char* cached;
+    {
+        ReadLease outer;
+        auto& scratch = outer.scratch;
+        cached = scratch.bytes(4096).data();
+        cached[0] = 42;
+        scratch.bounds.emplace_back(1, 2);
+        scratch.order.push_back(1);
+        {
+            ReadLease nested;
+            EXPECT_NE(nested.scratch.bytes(4096).data(), cached);
+            EXPECT_TRUE(nested.scratch.bounds.empty());
+        }
+        EXPECT_EQ(cached[0], 42);
+        EXPECT_EQ(scratch.bounds.size(), 1u);
+        EXPECT_EQ(scratch.order.size(), 1u);
+        EXPECT_NE(scratch.bytes(ReadScratch::max_bytes + 1).data(), cached);
+    }
+    {
+        ReadLease many(ReadScratch::max_rows + 1);
+        EXPECT_NE(many.scratch.bytes(4096).data(), cached);
+    }
+    ReadLease next;
+    EXPECT_TRUE(next.scratch.bounds.empty());
+    EXPECT_TRUE(next.scratch.order.empty());
+    EXPECT_EQ(next.scratch.bytes(4096).data(), cached);
+}
+
+TEST_F(ReaderTest, ReusesScratchAcrossReadersAfterErrorsAndOnIndependentThreads)
+{
+    fixture(path);
+    Reader edf(path);
+    const auto other = temp.path() / "large.bdf";
+    RecordingInfo info{.format = Format::bdf};
+    info.add_signal({.label = "A", .sample_rate_hz = 1024});
+    info.add_signal({.label = "B", .sample_rate_hz = 1024});
+    auto writer = Writer::create(other, info);
+    std::vector<std::int32_t> codes(2048, 17);
+    codes.back() = -23;
+    writer.write_record(codes);
+    writer.close();
+    Reader bdf(other);
+    const auto channels = bdf.select({"B", "A"});
+    auto run = [&] {
+        std::array<std::int32_t, 2048> buffer;
+        auto out = MatrixView<std::int32_t>::row_major(buffer, 2, 1024);
+        std::vector<std::vector<float>> rows;
+        for (int i = 0; i < 10; ++i) {
+            edf.read(channels, {500ms, 2500ms}, rows);
+            ASSERT_EQ(rows.size(), 2u);
+            EXPECT_EQ(rows[1], (std::vector<float>{1, -1}));
+            EXPECT_THROW(edf.read(channels, {0s, 1s}, out), Error);
+            bdf.read(channels, {0s, 1s}, out);
+            EXPECT_EQ(buffer[1023], -23);
+            EXPECT_EQ(buffer[2047], 17);
+            std::array<std::int32_t, 1024> one;
+            ASSERT_EQ(bdf.read_at(1, 0, one), one.size());
+            EXPECT_EQ(one.back(), -23);
+        }
+    };
+    auto background = std::async(std::launch::async, run);
+    run();
+    background.get();
 }
 
 TEST_F(ReaderTest, ReusesWindowOutputCapacity)
