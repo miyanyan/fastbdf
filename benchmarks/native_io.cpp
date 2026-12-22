@@ -37,7 +37,7 @@ long long fast(const char* path, int seconds, std::span<double> output)
         fastbdf::Reader reader(path);
         auto begin = Clock::now();
         for (int i = 0; i < requests; ++i) {
-            if (reader.read_at(i % channels, i * rate, output.subspan(i * width, width)) != width) return -1;
+            if (reader.read_physical_at(i % channels, i * rate, output.subspan(i * width, width)) != width) return -1;
         }
         return elapsed(begin);
     }
@@ -47,7 +47,7 @@ long long fast(const char* path, int seconds, std::span<double> output)
     auto begin = Clock::now();
     {
         fastbdf::Reader reader(path);
-        reader.read(ids, {{}, std::chrono::seconds{seconds}}, view);
+        reader.read_physical(ids, {{}, std::chrono::seconds{seconds}}, view);
     }
     return elapsed(begin);
 }
