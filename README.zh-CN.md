@@ -174,7 +174,7 @@ int main()
     fastbdf::Reader reader("example.bdf");
     auto ids = reader.select_unique({"Fp1", "Temp"});
     std::vector<std::vector<double>> rows;
-    reader.read(ids, {0s, 1s}, rows);
+    reader.read_physical(ids, {0s, 1s}, rows);
     return rows[0].size() == 4 && rows[1].size() == 1 ? 0 : 1;
 }
 ```
