@@ -116,13 +116,11 @@ public:
     std::span<const char> read_view(std::uint64_t offset, std::size_t size, std::span<char> buffer,
                                     std::uint64_t skipped_prefix = 0) const
     {
-        if (view_) {
-            check_bounds(offset, size);
-            return {view_ + offset, size};
-        }
-        if (size > buffer.size()) throw Error("Read buffer too small", Errc::invalid_state);
+        check_bounds(offset, size);
+        if (view_) return {view_ + offset, size};
+        if (size > buffer.size()) buffer_too_small();
         auto output = buffer.first(size);
-        read_at(offset, output, skipped_prefix);
+        read_positional(offset, output, skipped_prefix);
         return output;
     }
 
@@ -134,7 +132,12 @@ public:
             if (!output.empty()) std::memcpy(output.data(), view_ + offset, output.size());
             return;
         }
+        read_positional(offset, output, skipped_prefix);
+    }
 
+private:
+    void read_positional(std::uint64_t offset, std::span<char> output, std::uint64_t skipped_prefix) const
+    {
         while (!output.empty()) {
             const auto count = (std::min)(output.size(), std::size_t{1} << 30);
 #ifdef _WIN32
@@ -178,11 +181,16 @@ public:
         }
     }
 
-private:
     void check_bounds(std::uint64_t offset, std::size_t size) const
     {
-        if (offset > size_ || size > size_ - offset)
-            throw Error("Read exceeds file length at byte " + std::to_string(offset), Errc::invalid_file);
+        if (offset > size_ || size > size_ - offset) out_of_bounds(offset);
+    }
+
+    [[noreturn]] static void buffer_too_small() { throw Error("Read buffer too small", Errc::invalid_state); }
+
+    [[noreturn]] static void out_of_bounds(std::uint64_t offset)
+    {
+        throw Error("Read exceeds file length at byte " + std::to_string(offset), Errc::invalid_file);
     }
 
     [[noreturn]] void unexpected_eof(std::uint64_t offset, [[maybe_unused]] std::uint64_t skipped_prefix) const

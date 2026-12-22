@@ -404,8 +404,11 @@ TEST_F(ReaderTest, CheckedFileViewsBorrowOnlyTheRequestedBytes)
     EXPECT_EQ(view.size(), 15u);
     EXPECT_TRUE(std::ranges::equal(view, copied));
     EXPECT_TRUE(mapped.read_view(end, 0, {}).empty());
+    EXPECT_TRUE(positional.read_view(end, 0, {}).empty());
     EXPECT_ERROR_CODE(mapped.read_view(end - 1, 2, {}), Errc::invalid_file);
     EXPECT_ERROR_CODE(mapped.read_view((std::numeric_limits<std::uint64_t>::max)(), 1, {}), Errc::invalid_file);
+    EXPECT_ERROR_CODE(positional.read_view(end - 1, 2, buffer), Errc::invalid_file);
+    EXPECT_ERROR_CODE(positional.read_at(end, buffer), Errc::invalid_file);
     EXPECT_ERROR_CODE(positional.read_view(0, 17, buffer), Errc::invalid_state);
 }
 
