@@ -68,21 +68,29 @@ inline __m128i clamp_codes(__m128i raw, __m128i lo, __m128i hi)
     return _mm_or_si128(inside, _mm_or_si128(_mm_and_si128(below, lo), _mm_and_si128(above, hi)));
 }
 
+template<bool FullRange>
+inline __m128i load_edf_codes(const unsigned char* ptr, DigitalRange digital)
+{
+    auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr));
+    if constexpr (!FullRange) {
+        bytes = _mm_max_epi16(bytes, _mm_set1_epi16(static_cast<short>(digital.min)));
+        bytes = _mm_min_epi16(bytes, _mm_set1_epi16(static_cast<short>(digital.max)));
+    }
+    return bytes;
+}
+
 template<std::size_t Width, bool FullRange>
 inline SampleBlock load_sample_block(const unsigned char* ptr, DigitalRange digital)
 {
-    auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr));
     if constexpr (Width == edf_spec.sample_bytes) {
-        if constexpr (!FullRange) {
-            bytes = _mm_max_epi16(bytes, _mm_set1_epi16(static_cast<short>(digital.min)));
-            bytes = _mm_min_epi16(bytes, _mm_set1_epi16(static_cast<short>(digital.max)));
-        }
+        const auto bytes = load_edf_codes<FullRange>(ptr, digital);
         const auto sign = _mm_srai_epi16(bytes, 15);
         return {_mm_unpacklo_epi16(bytes, sign), _mm_unpackhi_epi16(bytes, sign)};
     }
     else {
         static_assert(Width == bdf_spec.sample_bytes);
         // The two overlapping loads cover exactly eight 24-bit samples.
+        const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr));
         const auto last = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr + 8));
         const auto clip = [&](const __m128i raw) {
             if constexpr (FullRange) return raw;
@@ -197,9 +205,14 @@ inline std::size_t decode_sample_blocks(const unsigned char* ptr, std::span<T> o
                                         double gain)
 {
 #ifdef FASTBDF_DETAIL_SSE2
-    if constexpr (PhysicalSample<T> || std::is_same_v<T, std::int32_t>) {
-        const auto digital = *signal.digital_range;
-        const auto count = out.size() - out.size() % 8;
+    const auto digital = *signal.digital_range;
+    const auto count = out.size() - out.size() % 8;
+    if constexpr (Width == edf_spec.sample_bytes && std::same_as<T, std::int16_t>) {
+        for (std::size_t i = 0; i < count; i += 8, ptr += 8 * Width)
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(out.data() + i), load_edf_codes<FullRange>(ptr, digital));
+        return count;
+    }
+    else if constexpr (PhysicalSample<T> || std::is_same_v<T, std::int32_t>) {
         for (std::size_t i = 0; i < count; i += 8, ptr += 8 * Width) {
             const auto block = load_sample_block<Width, FullRange>(ptr, digital);
             if constexpr (std::is_same_v<T, std::int32_t>) {

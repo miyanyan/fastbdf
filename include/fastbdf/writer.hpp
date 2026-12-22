@@ -30,10 +30,9 @@ namespace fastbdf
 
 /// A contiguous, sized range of digital codes or physical values.
 template<class R>
-concept SampleRange =
-    std::ranges::contiguous_range<const R> && std::ranges::sized_range<const R> &&
-    (DigitalSample<std::ranges::range_value_t<const R>> || PhysicalSample<std::ranges::range_value_t<const R>>) &&
-    requires(const R& r) { std::span<const std::ranges::range_value_t<const R>>{r}; };
+concept SampleRange = std::ranges::contiguous_range<const R> && std::ranges::sized_range<const R> &&
+                      Sample<std::ranges::range_value_t<const R>> &&
+                      requires(const R& r) { std::span<const std::ranges::range_value_t<const R>>{r}; };
 
 namespace detail
 {

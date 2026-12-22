@@ -179,7 +179,7 @@ int main()
 }
 ```
 
-C++ `read` fills `float` or `double` buffers with calibrated values and `std::int32_t` buffers with digital codes. Pass a single channel index for one row or a sequence of indices for multiple rows. Vectors resize to fit the window. To reuse fixed storage, pass non-overlapping spans, each with exactly `reader.sample_count(channel, window)` samples.
+C++ `read` fills `float` or `double` buffers with calibrated values and `std::int32_t` buffers with digital codes. EDF and EDF+ also support `std::int16_t` digital output. BDF and BDF+ require `std::int32_t` for 24-bit codes. Pass a single channel index for one row or a sequence of indices for multiple rows. Vectors resize to fit the window. To reuse fixed storage, pass non-overlapping spans, each with exactly `reader.sample_count(channel, window)` samples.
 
 When every selected channel has the same sampling rate, pass `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)` directly to `read`. Use `column_major` for sample-interleaved storage or `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})` for a padded matrix or subview. Both strides are in elements. For mixed sampling rates, keep one output row per channel.
 
