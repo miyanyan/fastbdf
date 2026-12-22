@@ -10,6 +10,8 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numeric>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,6 +19,7 @@
 #include <vector>
 
 #include <fastbdf/detail/read_header.hpp>
+#include <fastbdf/detail/read_scratch.hpp>
 #include <fastbdf/detail/sample_codec.hpp>
 #include <fastbdf/detail/tal.hpp>
 #include <fastbdf/matrix_view.hpp>
@@ -434,6 +437,7 @@ private:
     // Prefer per-channel reads when the requested data occupies under roughly
     // one quarter of a record. Otherwise amortize I/O across whole records.
     static constexpr unsigned sparse_read_divisor = 4;
+    // I/O batches can be larger than the buffer retained between calls.
     static constexpr std::uint64_t target_batch_bytes = 8 * 1024 * 1024;
 
     std::uint64_t records_per_batch() const
@@ -498,7 +502,8 @@ private:
     }
 
     template<class Row>
-    std::size_t read_at_impl(std::size_t signal, std::uint64_t first, Row out) const
+    std::size_t read_at_impl(std::size_t signal, std::uint64_t first, Row out,
+                             detail::ReadScratch* scratch = nullptr) const
     {
         const auto& ch = channel(signal);
         const auto spr = ch.spec.samples_per_record;
@@ -522,6 +527,14 @@ private:
             return count;
         }
 
+        // Nested window reads already own a lease. Standalone reads borrow only when they need heap storage.
+        std::optional<detail::ReadLease> lease;
+        auto request_bytes = [&](std::size_t size) -> std::span<char> {
+            if (size <= small_buffer.size()) return std::span(small_buffer).first(size);
+            if (!scratch) scratch = &lease.emplace().scratch;
+            return scratch->bytes(size);
+        };
+
         // Coalesce short reads across nearby records, including low-rate channels in mixed-rate files.
         const auto last_record = (first + count - 1) / spr;
         constexpr std::size_t min_record_bytes_for_split_read = 64 * 1024;
@@ -536,20 +549,15 @@ private:
             const auto first_part = (std::min<std::size_t>)(count, spr - offset);
             const auto largest = (std::max)(first_part, (std::min<std::size_t>)(spr, count - first_part));
             const auto capacity = largest * header_.width;
-            std::unique_ptr<char[]> heap;
-            auto* bytes = small_buffer.data();
-            if (capacity > small_buffer.size()) {
-                heap = std::make_unique_for_overwrite<char[]>(capacity);
-                bytes = heap.get();
-            }
+            auto buffer = request_bytes(capacity);
             std::size_t written = 0;
             auto lo = offset;
             for (auto r = first_record; written < count; ++r) {
                 const auto n = (std::min<std::size_t>)(count - written, spr - lo);
                 file_.read_at(header_.header_bytes + r * header_.record_bytes + ch.offset + lo * header_.width,
-                              {bytes, n * header_.width});
-                detail::decode(header_.width, reinterpret_cast<const unsigned char*>(bytes), out.subspan(written, n),
-                               ch.spec);
+                              buffer.first(n * header_.width));
+                detail::decode(header_.width, reinterpret_cast<const unsigned char*>(buffer.data()),
+                               out.subspan(written, n), ch.spec);
                 written += n;
                 lo = 0;
             }
@@ -565,20 +573,20 @@ private:
         const auto batch_records = (std::min)(records, last_record - first_record + 1);
         const auto capacity = detail::product(batch_records, header_.record_bytes);
         if (capacity > std::vector<char>{}.max_size()) throw Error("Data record too large");
-        auto buffer = std::make_unique_for_overwrite<char[]>(static_cast<std::size_t>(capacity));
+        auto buffer = request_bytes(static_cast<std::size_t>(capacity));
         std::size_t written = 0;
         for (auto r = first_record; r <= last_record;) {
             const auto n = (std::min)(batch_records, last_record - r + 1);
             const auto size = detail::product(n, header_.record_bytes);
             file_.read_at(header_.header_bytes + detail::product(r, header_.record_bytes),
-                          {buffer.get(), static_cast<std::size_t>(size)});
+                          buffer.first(static_cast<std::size_t>(size)));
 
             for (std::uint64_t j = 0; j < n; ++j) {
                 const auto record = r + j;
                 const auto lo = record == first_record ? first % spr : 0;
                 const auto hi = record == last_record ? (first + count - 1) % spr + 1 : spr;
-                auto* ptr = reinterpret_cast<const unsigned char*>(buffer.get() + j * header_.record_bytes + ch.offset +
-                                                                   lo * header_.width);
+                auto* ptr = reinterpret_cast<const unsigned char*>(buffer.data() + j * header_.record_bytes +
+                                                                   ch.offset + lo * header_.width);
                 detail::decode(header_.width, ptr, out.subspan(written, static_cast<std::size_t>(hi - lo)), ch.spec);
                 written += static_cast<std::size_t>(hi - lo);
             }
@@ -587,7 +595,7 @@ private:
         return written;
     }
 
-    using SampleBounds = std::pair<std::uint64_t, std::uint64_t>;
+    using SampleBounds = detail::ReadScratch::Bounds;
 
     static void validate_range(TimeRange range)
     {
@@ -632,8 +640,9 @@ private:
     }
 
     template<class T>
-    static void prepare_window(MatrixView<T> out, const std::vector<SampleBounds>& bounds)
+    static void prepare_window(MatrixView<T> out, detail::ReadScratch& scratch)
     {
+        const auto& bounds = scratch.bounds;
         if (out.channels() != bounds.size()) throw Error("Matrix must have one row per requested signal");
         for (const auto& [first, end] : bounds)
             if (out.samples() != end - first)
@@ -641,8 +650,9 @@ private:
     }
 
     template<class T>
-    static void prepare_window(std::vector<std::vector<T>>& out, const std::vector<SampleBounds>& bounds)
+    static void prepare_window(std::vector<std::vector<T>>& out, detail::ReadScratch& scratch)
     {
+        const auto& bounds = scratch.bounds;
         out.resize(bounds.size());
         for (std::size_t i = 0; i < bounds.size(); ++i) {
             const auto& [begin, end] = bounds[i];
@@ -651,27 +661,25 @@ private:
     }
 
     template<class T>
-    static void prepare_window(std::span<const std::span<T>> out, const std::vector<SampleBounds>& bounds)
+    static void prepare_window(std::span<const std::span<T>> out, detail::ReadScratch& scratch)
     {
+        const auto& bounds = scratch.bounds;
         if (out.size() != bounds.size()) throw Error("Window output must have one row per requested signal");
         for (std::size_t i = 0; i < bounds.size(); ++i) {
             const auto& [begin, end] = bounds[i];
             if (out[i].size() != end - begin) throw Error("Window output length differs from native sample count");
         }
-        if (overlapping_rows(out)) throw Error("Window output rows overlap");
-    }
-
-    template<class T>
-    static bool overlapping_rows(std::span<const std::span<T>> rows)
-    {
-        std::vector<std::span<T>> sorted;
-        sorted.reserve(rows.size());
-        for (auto row : rows)
-            if (!row.empty()) sorted.push_back(row);
-
-        std::ranges::sort(sorted, std::less<>{}, &std::span<T>::data);
-        return std::ranges::adjacent_find(
-                   sorted, [](auto a, auto b) { return std::less<>{}(b.data(), a.data() + a.size()); }) != sorted.end();
+        // Sort indices, so the scratch buffer never holds a pointer into a caller's output.
+        auto& order = scratch.order;
+        order.reserve(out.size());
+        for (std::size_t i = 0; i < out.size(); ++i)
+            if (!out[i].empty()) order.push_back(i);
+        std::ranges::sort(order, std::less<>{}, [&](std::size_t i) { return out[i].data(); });
+        for (std::size_t i = 1; i < order.size(); ++i) {
+            const auto previous = out[order[i - 1]];
+            if (std::less<>{}(out[order[i]].data(), previous.data() + previous.size()))
+                throw Error("Window output rows overlap");
+        }
     }
 
     template<class Row>
@@ -692,48 +700,38 @@ private:
     }
 
     template<class Rows>
-    void read_sparse_groups(std::span<const std::size_t> signals, const std::vector<SampleBounds>& bounds, Rows& result,
+    void read_sparse_groups(std::span<const std::size_t> signals, detail::ReadScratch& scratch, Rows& result,
                             std::uint64_t first_record, std::uint64_t end_record) const
     {
-        struct Row
-        {
-            const detail::Channel* channel;
-            std::size_t index;
-        };
-
-        std::vector<Row> rows;
-        rows.reserve(signals.size());
-        for (std::size_t i = 0; i < signals.size(); ++i)
-            rows.push_back({&channel(signals[i]), i});
-
-        // Sort input locations only; each row still writes directly into its requested destination.
-        auto offset = [](const Row& row) { return row.channel->offset; };
+        const auto& bounds = scratch.bounds;
+        auto& rows = scratch.order;
+        rows.resize(signals.size());
+        std::iota(rows.begin(), rows.end(), std::size_t{});
+        // Sort input locations only. Outputs remain in the requested order.
+        auto offset = [&](std::size_t i) { return channel(signals[i]).offset; };
         std::ranges::sort(rows, {}, offset);
-
-        std::vector<char> buffer;
-        std::span<const Row> remaining = rows;
+        std::span<const std::size_t> remaining = rows;
         while (!remaining.empty()) {
             const auto& first = remaining.front();
             const auto start = offset(first);
             std::uint64_t end;
             std::size_t count = 0;
             do {
-                const auto& ch = *remaining[count].channel;
+                const auto& ch = channel(signals[remaining[count]]);
                 end = ch.offset + detail::product(ch.spec.samples_per_record, header_.width);
                 ++count;
             } while (count < remaining.size() && offset(remaining[count]) <= end);
 
             if (count == 1) {
-                const auto i = first.index;
-                read_at_impl(signals[i], bounds[i].first, window_row(result, i));
+                read_at_impl(signals[first], bounds[first].first, window_row(result, first), &scratch);
             }
             else {
-                buffer.resize(static_cast<std::size_t>(end - start));
+                auto buffer = scratch.bytes(static_cast<std::size_t>(end - start));
                 for (auto r = first_record; r < end_record; ++r) {
                     file_.read_at(header_.header_bytes + r * header_.record_bytes + start, buffer);
-                    for (const auto& row : remaining.first(count)) {
-                        const auto i = row.index;
-                        decode_window_record(*row.channel, bounds[i], r, buffer.data() + (offset(row) - start),
+                    for (const auto i : remaining.first(count)) {
+                        const auto& ch = channel(signals[i]);
+                        decode_window_record(ch, bounds[i], r, buffer.data() + (ch.offset - start),
                                              window_row(result, i));
                     }
                 }
@@ -781,7 +779,9 @@ private:
         detail::validate_sample_output<T>(header_.width);
         if (signals.empty()) validate_range(range);
 
-        std::vector<SampleBounds> bounds;
+        detail::ReadLease lease(signals.size());
+        auto& scratch = lease.scratch;
+        auto& bounds = scratch.bounds;
         bounds.reserve(signals.size());
         std::uint64_t selected_bytes = 0;
         std::uint64_t first_record = header_.records;
@@ -811,39 +811,45 @@ private:
         if constexpr (std::same_as<Rows, MatrixView<T>>) {
             if (mixed_rates) throw Error("Matrix channels must have the same sampling rate");
         }
-        prepare_window(result, bounds);
+        prepare_window(result, scratch);
         if (first_record >= end_record) return;
 
         const auto strategy = choose_window_read(signals, selected_bytes, end_record - first_record);
         if (strategy == WindowRead::per_channel) {
             for (std::size_t i = 0; i < signals.size(); ++i)
-                read_at_impl(signals[i], bounds[i].first, window_row(result, i));
+                read_at_impl(signals[i], bounds[i].first, window_row(result, i), &scratch);
             return;
         }
         if constexpr (std::same_as<Rows, MatrixView<T>>) {
             if (result.sample_stride() == 1) {
-                // Resolve each row once, including any padding between channels.
-                std::vector<std::span<T>> rows;
-                rows.reserve(signals.size());
-                for (std::size_t i = 0; i < signals.size(); ++i)
-                    rows.push_back(result.storage().subspan(i * result.channel_stride(), result.samples()));
-                auto spans = std::span(rows);
-                return read_window_data(signals, bounds, spans, strategy, selected_bytes, first_record, end_record);
+                // Produce contiguous spans on demand, including any padding between channels.
+                struct ContiguousRows
+                {
+                    MatrixView<T> matrix;
+
+                    std::span<T> operator[](std::size_t i) const
+                    {
+                        return matrix.storage().subspan(i * matrix.channel_stride(), matrix.samples());
+                    }
+                } rows{result};
+
+                return read_window_data(signals, scratch, rows, strategy, selected_bytes, first_record, end_record);
             }
         }
-        read_window_data(signals, bounds, result, strategy, selected_bytes, first_record, end_record);
+        read_window_data(signals, scratch, result, strategy, selected_bytes, first_record, end_record);
     }
 
     template<class Rows>
-    void read_window_data(std::span<const std::size_t> signals, const std::vector<SampleBounds>& bounds, Rows& result,
+    void read_window_data(std::span<const std::size_t> signals, detail::ReadScratch& scratch, Rows& result,
                           WindowRead strategy, std::uint64_t selected_bytes, std::uint64_t first_record,
                           std::uint64_t end_record) const
     {
         if (strategy == WindowRead::file_order_groups) {
-            read_sparse_groups(signals, bounds, result, first_record, end_record);
+            read_sparse_groups(signals, scratch, result, first_record, end_record);
             return;
         }
 
+        const auto& bounds = scratch.bounds;
         const bool grouped = strategy == WindowRead::adjacent_channels;
         const auto batch = grouped ? 1 : (std::min)(records_per_batch(), end_record - first_record);
         const auto stride = grouped ? selected_bytes : header_.record_bytes;
@@ -853,11 +859,11 @@ private:
         const auto prefix = grouped ? 0 : offset;
         const auto capacity = detail::product(batch, stride) - prefix;
         if (capacity > std::vector<char>{}.max_size()) throw Error("Data record too large");
-        auto buffer = std::make_unique_for_overwrite<char[]>(static_cast<std::size_t>(capacity));
+        auto buffer = scratch.bytes(static_cast<std::size_t>(capacity));
         for (auto r = first_record; r < end_record;) {
             const auto n = (std::min)(batch, end_record - r);
             const auto size = static_cast<std::size_t>(n * stride - prefix);
-            file_.read_at(header_.header_bytes + r * header_.record_bytes + offset, {buffer.get(), size}, prefix);
+            file_.read_at(header_.header_bytes + r * header_.record_bytes + offset, buffer.first(size), prefix);
 
             for (std::size_t i = 0; i < signals.size(); ++i) {
                 const auto& ch = channel(signals[i]);
@@ -866,7 +872,8 @@ private:
                     const auto spr = ch.spec.samples_per_record;
                     const auto base = r * spr;
                     if (n > 1 && bounds[i].first <= base && bounds[i].second >= (r + n) * spr) {
-                        const auto* first = reinterpret_cast<const unsigned char*>(buffer.get() + (ch.offset - offset));
+                        const auto* first =
+                            reinterpret_cast<const unsigned char*>(buffer.data() + (ch.offset - offset));
                         const auto blocks = [&](auto decode_block) {
                             for (std::size_t j = 0; j < n; ++j)
                                 decode_block(first + j * stride, row.subspan(base - bounds[i].first + j * spr, spr));
@@ -880,7 +887,7 @@ private:
                     }
                 }
                 for (auto rec = r; rec < r + n; ++rec) {
-                    const auto* data = buffer.get() + (rec - r) * stride + (ch.offset - offset);
+                    const auto* data = buffer.data() + (rec - r) * stride + (ch.offset - offset);
                     decode_window_record(ch, bounds[i], rec, data, row);
                 }
             }

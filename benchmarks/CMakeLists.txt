@@ -15,6 +15,11 @@ else()
     message(STATUS "BioSig development files unavailable. Public reads will omit BioSig.")
 endif()
 
+add_executable(reader_replay EXCLUDE_FROM_ALL reader_replay.cpp)
+target_include_directories(reader_replay PRIVATE "${PROJECT_SOURCE_DIR}/tools/include")
+target_link_libraries(reader_replay PRIVATE fastbdf::fastbdf)
+set_target_properties(reader_replay PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${PROJECT_BINARY_DIR}/bin>")
+
 add_executable(fastbdf_writer_bench writer_workloads.cpp)
 target_include_directories(fastbdf_writer_bench PRIVATE "${PROJECT_SOURCE_DIR}/tools/include")
 target_link_libraries(fastbdf_writer_bench PRIVATE fastbdf::fastbdf)
