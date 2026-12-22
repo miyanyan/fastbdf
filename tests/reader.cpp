@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <fastbdf/detail/file_source.hpp>
 #include <fastbdf/reader.hpp>
 #include <fastbdf/writer.hpp>
 #include <fastbdf_dev/temp_directory.hpp>
@@ -389,6 +390,79 @@ TEST_F(ReaderTest, MovesMappedViewAndReleasesItOnDestruction)
     EXPECT_ERROR_CODE((Reader{path, AnnotationMode::lazy, FileAccess::mapped}), Errc::invalid_file);
 }
 
+TEST_F(ReaderTest, CheckedFileViewsBorrowOnlyTheRequestedBytes)
+{
+    fixture(path);
+    detail::FileSource mapped(path, FileAccess::mapped);
+    detail::FileSource positional(path);
+    const auto end = mapped.size();
+    std::array<char, 16> buffer{};
+    const auto copied = positional.read_view(end - 15, 15, buffer);
+    const auto view = mapped.read_view(end - 15, 15, {});
+    EXPECT_EQ(copied.data(), buffer.data());
+    EXPECT_EQ(mapped.read_view(end - 15, 15, buffer).data(), view.data());
+    EXPECT_EQ(view.size(), 15u);
+    EXPECT_TRUE(std::ranges::equal(view, copied));
+    EXPECT_TRUE(mapped.read_view(end, 0, {}).empty());
+    EXPECT_ERROR_CODE(mapped.read_view(end - 1, 2, {}), Errc::invalid_file);
+    EXPECT_ERROR_CODE(mapped.read_view((std::numeric_limits<std::uint64_t>::max)(), 1, {}), Errc::invalid_file);
+    EXPECT_ERROR_CODE(positional.read_view(0, 17, buffer), Errc::invalid_state);
+}
+
+TEST_F(ReaderTest, MappedAndPositionalReadsMatchThroughUnalignedRecordAndSimdTails)
+{
+    constexpr std::size_t rate = 513;
+    constexpr std::size_t samples = 3 * rate;
+    const std::array<std::size_t, 3> ids{2, 1, 2};
+    for (auto format : {Format::edf, Format::bdf}) {
+        RecordingInfo info{.format = format};
+        for (auto label : {"prefix", "A", "B"})
+            info.add_signal({.label = label, .sample_rate_hz = rate});
+        auto writer = Writer::create(path, info);
+        std::array<std::int32_t, 3 * rate> record;
+        for (int r = 0; r < 3; ++r) {
+            for (std::size_t i = 0; i < record.size(); ++i)
+                record[i] = r * 2000 + static_cast<int>(i) - 2500;
+            writer.write_record(record);
+        }
+        writer.close();
+
+        Reader positional(path);
+        std::vector<std::vector<std::int32_t>> expected;
+        positional.read_digital(ids, {0s, 3s}, expected);
+        std::vector<std::vector<std::int32_t>> actual;
+        {
+            Reader mapped(path, AnnotationMode::none, FileAccess::mapped);
+            mapped.read_digital(ids, {0s, 3s}, actual);
+            if (format == Format::edf) {
+                std::vector<std::vector<std::int16_t>> native;
+                mapped.read_digital(ids, {0s, 3s}, native);
+                ASSERT_EQ(native.size(), expected.size());
+                for (std::size_t i = 0; i < native.size(); ++i)
+                    EXPECT_TRUE(std::ranges::equal(native[i], expected[i]));
+            }
+            for (std::size_t n = 1; n <= 33; ++n) {
+                std::array<std::int32_t, 34> tail{};
+                tail[n] = 42;
+                ASSERT_EQ(mapped.read_digital_at(2, samples - n, tail), n);
+                EXPECT_TRUE(std::ranges::equal(std::span(tail).first(n), std::span(expected[0]).last(n)));
+                EXPECT_EQ(tail[n], 42);
+            }
+            std::vector<std::int32_t> single;
+            mapped.read_digital(2, {0s, 3s}, single);
+            EXPECT_EQ(single, expected[0]);
+            mapped.read_digital(2, {2s, 3s}, single);
+            EXPECT_TRUE(std::ranges::equal(single, std::span(expected[0]).last(rate)));
+
+            std::vector<float> a(ids.size() * samples), b(a.size());
+            positional.read_physical(ids, {0s, 3s}, MatrixView<float>::column_major(a, ids.size(), samples));
+            mapped.read_physical(ids, {0s, 3s}, MatrixView<float>::column_major(b, ids.size(), samples));
+            EXPECT_EQ(a, b);
+        }
+        EXPECT_EQ(actual, expected);
+    }
+}
+
 TEST_F(ReaderTest, DefaultShortReadsYieldToWritersAndTruncation)
 {
     fixture(path);
@@ -610,6 +684,13 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
     reader.read_digital(ids, window, rows);
     EXPECT_EQ(rows, (std::vector{d, b, a, c, b}));
 
+    Reader mapped(path, AnnotationMode::none, FileAccess::mapped);
+    std::vector<std::vector<std::int32_t>> mapped_rows;
+    mapped.read_digital(ids, window, mapped_rows);
+    EXPECT_EQ(mapped_rows, rows);
+    mapped.read_digital(mapped.select({"A", "B"}), window, mapped_rows);
+    EXPECT_EQ(mapped_rows, (std::vector{a, b}));
+
     // B and C each have one sample, at 500 ms and 333 1/3 ms respectively.
     const auto mixed = reader.select({"B", "C"});
     std::array<double, 2> storage{42, 42};
@@ -646,9 +727,12 @@ TEST_F(ReaderTest, ReadsPartialAndFullRecordsOfOneSparseBdfChannel)
     writer.close();
 
     Reader reader(path);
+    Reader mapped(path, AnnotationMode::none, FileAccess::mapped);
     const auto check = [&](std::size_t first, std::size_t count) {
-        std::vector<std::int32_t> out(count);
+        std::vector<std::int32_t> out(count), mapped_out(count);
         ASSERT_EQ(reader.read_digital_at(0, first, out), count);
+        ASSERT_EQ(mapped.read_digital_at(0, first, mapped_out), count);
+        EXPECT_EQ(mapped_out, out);
         for (std::size_t i = 0; i < count; ++i)
             ASSERT_EQ(out[i], static_cast<std::int32_t>(first + i));
     };
