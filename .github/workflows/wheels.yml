@@ -65,6 +65,8 @@ jobs:
         os: >-
           ${{ fromJSON(needs.changes.outputs.scope == 'headers'
               && '["ubuntu-24.04"]'
+              || github.event_name == 'pull_request'
+              && '["windows-2022", "ubuntu-24.04", "ubuntu-24.04-arm"]'
               || '["windows-2022", "ubuntu-24.04", "ubuntu-24.04-arm", "macos-15-intel", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     steps:

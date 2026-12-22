@@ -115,7 +115,7 @@ strict mode reporting unused ignores when an invalid call becomes accepted.
 
 ### Distribution builds
 
-The full **Python distributions** workflow builds and tests wheels on Windows x64,
+On release tags and manual runs, **Python distributions** builds and tests wheels on Windows x64,
 Linux x86-64 and AArch64 (manylinux_2_28), and macOS Intel and Apple Silicon
 (macOS 13+). Each platform produces CPython 3.10 and 3.11 wheels and a
 `cp312-abi3` wheel for standard CPython 3.12 and later.
@@ -203,11 +203,12 @@ check set required by any file in the PR. Every PR runs lint and type checks.
 | Top-level READMEs, `CONTRIBUTING.md`, `docs/` | Skip | Skip |
 | `benchmarks/` | Run | Skip |
 | `include/fastbdf/` | Run | Linux x86-64 wheels and source archive |
-| Other paths, including `python/`, packaging files and workflows | Run | All five platforms and source archive |
+| Other paths, including `python/`, packaging files and workflows | Run | Windows x64, Linux x86-64 and AArch64 wheels and source archive |
 
 The `Interoperability` and `Python distributions` checks verify that all
 selected jobs passed. Skipping distribution builds still allows the binding
 tests to install the package locally. Use **Run workflow** on **Python
-distributions** to build the full set of artifacts without publishing.
+distributions** to test both macOS architectures and build the full set of
+artifacts without publishing.
 
 Run the pinned formatting and file checks with `pre-commit run --all-files`. The [project style notes](AGENTS.md) describe the include order. In your PR, describe the behavior you changed and the tests you ran. For performance changes, include the workload, input and measurement conditions so others can repeat the comparison.
