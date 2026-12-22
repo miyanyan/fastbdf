@@ -269,7 +269,7 @@ void public_reads(const std::filesystem::path& path)
                     else {
                         fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, access);
                         if (open_only) continue;
-                        reader.read_physical_into(ids, range, rows);
+                        reader.read_physical(ids, range, rows);
                     }
                 }
                 for (std::size_t ch = 0; ch < rows.size(); ++ch) {
@@ -498,7 +498,7 @@ void Read(benchmark::State& state)
                 if constexpr (Fast) {
                     auto matrix = fastbdf::MatrixView<std::int32_t>::row_major(out, channels, total);
                     fastbdf::Reader reader(data.path, fastbdf::AnnotationMode::none);
-                    reader.read_digital_into(ids, {{}, std::chrono::seconds{data.records}}, matrix);
+                    reader.read_digital(ids, {{}, std::chrono::seconds{data.records}}, matrix);
                 }
                 else {
                     EdfReader reader(data.path);

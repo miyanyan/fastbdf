@@ -263,8 +263,7 @@ def check_physical_windows(reader, ids, expected_physical):
 
 
 def check_window_buffers(reader, expected_physical):
-    # Rectangular output is valid when every selected native grid has the
-    # requested number of samples; repeated channels retain selection order.
+    # Repeated channels retain selection order on a common sample grid.
     for channel in [0, 1]:
         rate = [32, 14][channel]
         rectangular = np.empty((2, rate), dtype=np.float64)
@@ -283,21 +282,6 @@ def check_window_buffers(reader, expected_physical):
     assert (
         reader.read_physical_window_into(
             [], 0, NS_PER_SECOND, np.empty((0, 0), dtype=np.float64)
-        )
-        is None
-    )
-
-    mixed = np.empty((3, 1), dtype=np.float64)
-    assert reader.read_physical_window_into([1, 0, 1], 0, 1, mixed) is None
-    np.testing.assert_allclose(
-        mixed[:, 0],
-        [expected_physical[i][0] for i in [1, 0, 1]],
-        rtol=2e-12,
-        atol=1e-13,
-    )
-    assert (
-        reader.read_physical_window_into(
-            [1, 0, 1], 500000000, 500000000, np.empty((3, 0), dtype=np.float64)
         )
         is None
     )
@@ -360,6 +344,10 @@ def check_window_matrix(reader):
         # Even windows containing one sample per channel require a common grid.
         with np.testing.assert_raises_regex(ValueError, "as_list=True"):
             read([0, 1], 0, 1)
+        for stop, columns in [(1, 1), (0, 0)]:
+            mixed = np.full((3, columns), 42, dtype=dtype)
+            rejects(read_into, [1, 0, 1], 0, stop, mixed)
+            np.testing.assert_array_equal(mixed, 42)
         rejects(read, [1, 1], 0, NS_PER_SECOND, as_list=True, out=out)
         rejects(read, [1, 1], 0, NS_PER_SECOND, out=out[:, :-1])
         rejects(read, [1, 1], 0, NS_PER_SECOND, out=out[:1])

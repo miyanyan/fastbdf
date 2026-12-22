@@ -374,56 +374,60 @@ public:
         read_channel(channel, range, out);
     }
 
-    /// Resize out to one row per requested channel and fill each row with digital codes, skipping gaps.
-    /// For sparse windows spanning several records, request physically adjacent channels in signals() order to reduce
-    /// I/O.
-    void read_digital_into(std::span<const std::size_t> ids, TimeRange range,
-                           std::vector<std::vector<std::int32_t>>& out) const
+    /// Fill one row of digital codes per channel, resizing each to its own sample count.
+    template<DigitalSample T>
+    void read_digital(std::span<const std::size_t> channels, TimeRange range, std::vector<std::vector<T>>& out) const
     {
-        window_into(ids, range, out);
+        window_into(channels, range, out);
     }
 
-    /// Resize out to one row per requested channel and fill each row with calibrated float or double samples, skipping
-    /// gaps. For sparse windows spanning several records, request physically adjacent channels in signals() order to
-    /// reduce I/O.
+    /// Fill each row in its channel's physical unit, resizing it to the channel's sample count.
     template<PhysicalSample T>
-    void read_physical_into(std::span<const std::size_t> ids, TimeRange range, std::vector<std::vector<T>>& out) const
+    void read_physical(std::span<const std::size_t> channels, TimeRange range, std::vector<std::vector<T>>& out) const
     {
-        window_into(ids, range, out);
+        window_into(channels, range, out);
     }
 
-    /// Fill caller-owned rows in the requested channel order. All row lengths are checked before decoding.
-    void read_digital_into(std::span<const std::size_t> ids, TimeRange range,
-                           std::span<std::span<std::int32_t>> out) const
+    /// Fill non-overlapping rows of native EDF or EDF+ codes.
+    void read_digital(std::span<const std::size_t> channels, TimeRange range,
+                      std::span<const std::span<std::int16_t>> out) const
     {
-        window_into(ids, range, out);
+        window_into(channels, range, out);
     }
 
-    /// Fill caller-owned rows in the requested channel order. All row lengths are checked before decoding.
-    /// For sparse windows spanning several records, request physically adjacent channels in signals() order to reduce
-    /// I/O.
-    void read_physical_into(std::span<const std::size_t> ids, TimeRange range, std::span<std::span<double>> out) const
+    /// Fill non-overlapping rows of digital codes. Each row must fit its channel's window exactly.
+    void read_digital(std::span<const std::size_t> channels, TimeRange range,
+                      std::span<const std::span<std::int32_t>> out) const
     {
-        window_into(ids, range, out);
+        window_into(channels, range, out);
     }
 
-    /// Fill caller-owned single-precision rows. Each row must fit its channel's window exactly.
-    void read_physical_into(std::span<const std::size_t> ids, TimeRange range, std::span<std::span<float>> out) const
+    /// Fill non-overlapping, exact-size rows of calibrated single-precision samples.
+    void read_physical(std::span<const std::size_t> channels, TimeRange range,
+                       std::span<const std::span<float>> out) const
     {
-        window_into(ids, range, out);
+        window_into(channels, range, out);
     }
 
-    /// Fill an exact channels-by-samples matrix. Use per-channel rows for windows with unequal sample counts.
-    void read_digital_into(std::span<const std::size_t> ids, TimeRange range, MatrixView<std::int32_t> out) const
+    /// Fill non-overlapping, exact-size rows of calibrated double-precision samples.
+    void read_physical(std::span<const std::size_t> channels, TimeRange range,
+                       std::span<const std::span<double>> out) const
     {
-        window_into(ids, range, out);
+        window_into(channels, range, out);
     }
 
-    /// Fill a channels-by-samples matrix with calibrated values. All rows must have the same sample count.
+    /// Fill a digital matrix on a shared sample grid. Use separate rows for mixed rates.
+    template<DigitalSample T>
+    void read_digital(std::span<const std::size_t> channels, TimeRange range, MatrixView<T> out) const
+    {
+        window_into(channels, range, out);
+    }
+
+    /// Fill a matrix on a shared sample grid, preserving each channel's physical unit.
     template<PhysicalSample T>
-    void read_physical_into(std::span<const std::size_t> ids, TimeRange range, MatrixView<T> out) const
+    void read_physical(std::span<const std::size_t> channels, TimeRange range, MatrixView<T> out) const
     {
-        window_into(ids, range, out);
+        window_into(channels, range, out);
     }
 
 private:
@@ -647,17 +651,18 @@ private:
     }
 
     template<class T>
-    static void prepare_window(std::span<std::span<T>> out, const std::vector<SampleBounds>& bounds)
+    static void prepare_window(std::span<const std::span<T>> out, const std::vector<SampleBounds>& bounds)
     {
         if (out.size() != bounds.size()) throw Error("Window output must have one row per requested signal");
         for (std::size_t i = 0; i < bounds.size(); ++i) {
             const auto& [begin, end] = bounds[i];
             if (out[i].size() != end - begin) throw Error("Window output length differs from native sample count");
         }
+        if (overlapping_rows(out)) throw Error("Window output rows overlap");
     }
 
     template<class T>
-    static bool overlapping_rows(std::span<std::span<T>> rows)
+    static bool overlapping_rows(std::span<const std::span<T>> rows)
     {
         std::vector<std::span<T>> sorted;
         sorted.reserve(rows.size());
@@ -745,9 +750,8 @@ private:
         whole_records
     };
 
-    template<class Rows>
     WindowRead choose_window_read(std::span<const std::size_t> signals, std::uint64_t selected_bytes,
-                                  std::uint64_t record_count, const Rows& result) const
+                                  std::uint64_t record_count) const
     {
         if (signals.size() == 1) return WindowRead::per_channel;
         if (selected_bytes >= header_.record_bytes / sparse_read_divisor) return WindowRead::whole_records;
@@ -767,10 +771,6 @@ private:
         if (all_adjacent) return WindowRead::adjacent_channels;
         if (!can_group_in_file_order) return WindowRead::per_channel;
 
-        // Overlapping destinations must be written in request order.
-        if constexpr (requires { overlapping_rows(result); }) {
-            if (overlapping_rows(result)) return WindowRead::per_channel;
-        }
         return WindowRead::file_order_groups;
     }
 
@@ -778,6 +778,7 @@ private:
     void window_into(std::span<const std::size_t> signals, TimeRange range, Rows& result) const
     {
         using T = typename decltype(window_row(result, 0))::value_type;
+        detail::validate_sample_output<T>(header_.width);
         if (signals.empty()) validate_range(range);
 
         std::vector<SampleBounds> bounds;
@@ -785,6 +786,7 @@ private:
         std::uint64_t selected_bytes = 0;
         std::uint64_t first_record = header_.records;
         std::uint64_t end_record = 0;
+        bool mixed_rates = false;
         std::uint32_t previous_spr = 0;
         for (auto id : signals) {
             const auto spr = channel(id).spec.samples_per_record;
@@ -794,6 +796,7 @@ private:
                 bounds.push_back(bounds.back());
                 continue;
             }
+            if (!bounds.empty()) mixed_rates = true;
             previous_spr = spr;
             const auto [lo, hi] = sample_bounds(id, range);
             if (hi - lo > std::vector<T>{}.max_size()) throw Error("Requested window too large");
@@ -805,10 +808,13 @@ private:
             }
         }
 
+        if constexpr (std::same_as<Rows, MatrixView<T>>) {
+            if (mixed_rates) throw Error("Matrix channels must have the same sampling rate");
+        }
         prepare_window(result, bounds);
         if (first_record >= end_record) return;
 
-        const auto strategy = choose_window_read(signals, selected_bytes, end_record - first_record, result);
+        const auto strategy = choose_window_read(signals, selected_bytes, end_record - first_record);
         if (strategy == WindowRead::per_channel) {
             for (std::size_t i = 0; i < signals.size(); ++i)
                 read_at_impl(signals[i], bounds[i].first, window_row(result, i));

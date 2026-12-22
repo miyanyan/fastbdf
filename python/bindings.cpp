@@ -60,13 +60,13 @@ std::size_t read_samples_at(const Reader& reader, std::size_t id, std::uint64_t 
         return reader.read_digital_at(id, start, out);
 }
 
-template<class T, class Output>
+template<Sample T, class Output>
 void fill_window(const Reader& reader, const std::vector<std::size_t>& ids, TimeRange range, Output& out)
 {
     if constexpr (PhysicalSample<T>)
-        reader.read_physical_into(ids, range, out);
+        reader.read_physical(ids, range, out);
     else
-        reader.read_digital_into(ids, range, out);
+        reader.read_digital(ids, range, out);
 }
 
 std::chrono::nanoseconds nanoseconds_from_seconds(double seconds)
@@ -232,8 +232,7 @@ public:
             }
             if (mixed_rates)
                 throw nb::value_error("Selected channels have different sampling rates; pass as_list=True");
-            columns = reader->sample_index_at_or_after(channels.front(), range.end) -
-                      reader->sample_index_at_or_after(channels.front(), range.begin);
+            columns = reader->sample_count(channels.front(), range);
         }
         if (out.is_none()) {
             if (columns && channels.size() > std::vector<T>{}.max_size() / columns)
@@ -272,9 +271,7 @@ public:
         {
             nb::gil_scoped_release release;
             for (auto channel : channels) {
-                const auto first = reader->sample_index_at_or_after(channel, range.begin);
-                const auto last = reader->sample_index_at_or_after(channel, range.end);
-                const auto count = last - first;
+                const auto count = reader->sample_count(channel, range);
                 if (count > std::vector<T>{}.max_size()) throw Error("Requested window too large");
 
                 // Give empty arrays a valid address too. Each row has its own lifetime in Python.
@@ -342,7 +339,7 @@ void bind_windows(nb::class_<PythonReader>& cls, nb::arg selection, nb::arg star
                 self.window_into(self.channel_ids(channels), window_range(begin, end), out);
             },
             selection, kw..., start, stop, "out"_a.noconvert(),
-            "Fill a writable C-contiguous matrix in request order. Each selected channel must have "
+            "Fill a writable C-contiguous matrix in request order. Channels must share a sampling rate and have "
             "out.shape[1] native samples in [start, stop).");
     };
     bind_into.template operator()<Sample>();

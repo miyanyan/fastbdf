@@ -174,14 +174,14 @@ int main()
     fastbdf::Reader reader("example.bdf");
     auto ids = reader.select_unique({"Fp1", "Temp"});
     std::vector<std::vector<double>> rows;
-    reader.read_physical_into(ids, {0s, 1s}, rows);
+    reader.read_physical(ids, {0s, 1s}, rows);
     return rows[0].size() == 4 && rows[1].size() == 1 ? 0 : 1;
 }
 ```
 
-C++ 按时间窗读取时，调用方须提供输出缓冲区。`read_physical_into` 的每行元素为 `float` 或 `double`，`read_digital_into` 的每行元素为 `std::int32_t`。传入空 vector 时，Reader 会按请求顺序为每个通道调整行长。连续读取各行长度相同的窗口时，复用同一个 vector 就能省去样本缓冲区的重复分配和清零。已有存储也可以按通道组织为可写 span，再以 `std::span` 传入，每行长度须等于该通道在窗口内的样本数。
+C++ 的 `read_physical` 将标定后的物理值写入 `float` 或 `double` 缓冲区，单位见 `reader.signals()[id].unit`。`read_digital` 将数字码写入 `std::int32_t` 缓冲区。EDF 和 EDF+ 还支持 `std::int16_t` 数字输出。BDF 和 BDF+ 的 24 位数字码须用 `std::int32_t` 接收。单通道传入索引，多通道传入索引序列。vector 会自动调整大小。复用固定存储时，可以传入互不重叠的 span，每行长度须为 `reader.sample_count(channel, window)`。
 
-当各通道在窗口内的样本数相同，可向 `read_physical_into` 直接传入 `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)`。按采样点交错存储时用 `column_major`，有填充或需要写入子矩阵时用 `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})`。两个步长均以元素为单位。各通道样本数不同时使用逐通道输出。
+当各通道采样率相同，可向 `read_physical` 直接传入 `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)`。按采样点交错存储时用 `column_major`，有填充或需要写入子矩阵时用 `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})`。两个步长均以元素为单位。混合采样率使用逐通道输出。
 
 在 C++ 中，第三个构造参数默认为 `fastbdf::FileAccess::positional`。要映射已录完的文件，使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。Writer 析构时会尝试回填记录数和事件，包括因异常退出作用域时。显式调用 `close()` 可以捕获收尾错误。
 

@@ -47,16 +47,16 @@ using namespace std::chrono_literals;
 fastbdf::Reader file("night.bdf");
 auto ids = file.select_unique({"Fp1", "Temp"});
 std::vector<std::vector<double>> values;
-file.read_physical_into(ids, {30s, 40s}, values);
+file.read_physical(ids, {30s, 40s}, values);
 // 处理完当前窗口后，下一页可以复用相同的行缓冲区。
-file.read_physical_into(ids, {40s, 50s}, values);
+file.read_physical(ids, {40s, 50s}, values);
 ```
 
 `values[i]` 对应 `ids[i]`，各通道保留自己的样本数。时间相对于实际记录起点，窗口包含起点并排除终点。窗口跨过文件尾时只写入剩余样本，完全在文件尾之后时各行为空。通道 ID 从 0 开始，仅计入普通信号。标签有重名时可以遍历 `signals()` 选择 ID。
 
-迁移原先的 `read_physical(ids, range)` 或 `read_digital(ids, range)` 调用时，先声明输出变量，再将它作为第三个参数传给对应的 `*_into` 方法。`read_digital_into` 接受 `std::int32_t` 行。`read_physical_into` 接受 `double` 或 `float` 行，后者在双精度标定后直接写出每个 4 字节的单精度样本。
+多通道读取沿用 `read_physical(ids, range, out)` 和 `read_digital(ids, range, out)`。各行保留各自通道的单位或数字码范围。单精度物理值先用双精度标定。
 
-二维 vector 会自动调整大小。每行增长时新增的元素会初始化为零，连续读取每行大小不变的窗口可以直接覆盖已有元素。要直接写入自己的存储，可以传 `std::span<std::span<T>>`。每个请求通道对应一行，行长为 `file.sample_index_at_or_after(id, range.end) - file.sample_index_at_or_after(id, range.begin)`。Reader 在写入样本前检查所有行长，长度不符时抛出 `fastbdf::Error`。
+二维 vector 会自动调整行数和行长。也可以用 `std::span<const std::span<T>>` 借用已有的各行存储。每行长度须为 `file.sample_count(id, range)`，不同输出行的样本存储不得重叠。重复请求同一通道时也须提供独立的输出行。Reader 在写入样本前检查所有行，长度不符或存储重叠时抛出 `fastbdf::Error`。
 
 例如，已知连续一秒内 Fp1 有 256 个样本、Temp 有 1 个样本，可以直接填充两个数组，首次读取就省去清零。
 
@@ -67,7 +67,7 @@ file.read_physical_into(ids, {40s, 50s}, values);
 std::array<double, 256> fp1;
 std::array<double, 1> temp;
 std::array<std::span<double>, 2> rows{fp1, temp};
-file.read_physical_into(ids, {0s, 1s}, rows);
+file.read_physical(ids, {0s, 1s}, rows);
 ```
 
 `file.signals()` 按文件顺序列出波形通道，`file.signals()[id].label` 就是该 ID 的标签。跨多条记录读取少数通道时，优先按 ID 升序请求物理相邻的通道。例如，显示顺序为 `[3, 2, 1, 0]` 时，可以按 `[0, 1, 2, 3]` 读取，再反向遍历结果。EDF+/BDF+ 的注释通道不占波形 ID，所以相邻 ID 在文件中也可能隔着注释区。
@@ -87,13 +87,13 @@ auto n = cursor.read_digital(chunk);    // 只使用 chunk 的前 n 个元素
 
 ## 读取到矩阵
 
-`MatrixView<T>` 借用调用方的存储，以 `(通道, 样本)` 为逻辑坐标。矩阵行数须等于请求的通道数，列数须等于窗口内每个通道的实际样本数。数字码使用 `std::int32_t`，物理值使用 `float` 或 `double`。下面从两个 512 Hz 的通道读取连续一秒，结果按采样点交错排列。
+`MatrixView<T>` 借用调用方的存储，以 `(通道, 样本)` 为逻辑坐标。矩阵行数须等于请求的通道数，列数须等于窗口内每个通道的实际样本数。数字码使用 `std::int32_t`（EDF 和 EDF+ 也可使用 `std::int16_t`），物理值使用 `float` 或 `double`。下面从两个 512 Hz 的通道读取连续一秒，结果按采样点交错排列。
 
 ```cpp
 std::array<double, 2 * 512> buffer;
 auto ids = file.select_unique({"Fp1", "Fp2"});
 auto view = fastbdf::MatrixView<double>::column_major(buffer, 2, 512);
-file.read_physical_into(ids, {0s, 1s}, view);
+file.read_physical(ids, {0s, 1s}, view);
 // buffer[0]、buffer[1] 分别是 Fp1、Fp2 的第一个样本。
 ```
 
@@ -114,7 +114,7 @@ auto padded = fastbdf::MatrixView<double>::strided(
 
 已有按「通道 × 样本」排列的 Eigen 矩阵时，把整块存储 `std::span(matrix.data(), matrix.size())` 传入相应工厂即可。默认的 `Eigen::MatrixXd` 使用 `column_major`，显式指定 `Eigen::RowMajor` 时使用 `row_major`。
 
-构造视图时检查布局，读取时先核对所有通道的样本数，形状不匹配会在写入前抛出 `fastbdf::Error`。窗口跨过文件末尾或采集中断时，以实际存在的样本为准。各通道长度不同的窗口继续使用前述逐通道 vector 或 span。
+构造视图时检查布局，读取时先核对所有通道的样本数，形状不匹配会在写入前抛出 `fastbdf::Error`。窗口跨过文件末尾或采集中断时，以实际存在的样本为准。矩阵的所有通道必须具有相同采样率。混合采样率请使用逐通道 vector 或 span，即使窗口为空或行长恰好相等也一样。
 
 ## 一次写入完整录制
 

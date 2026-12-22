@@ -101,7 +101,7 @@ with fastbdf.Reader("physical.edf") as reader:
 
 `read_physical("EEG", dtype=np.float32)` 和 `read_physical_window(..., dtype=np.float32)` 在双精度标定后直接输出单精度样本。EDF 和 BDF 都支持，默认精度为 `float64`。
 
-`read_digital_into` 接受可写、对齐且连续的 `int32` 数组。`read_physical_into` 和 `read_physical_window_into` 按目标数组的 `float32` 或 `float64` 类型输出。等长通道可以用 `read_physical_window_into` 填充「通道 × 样本」矩阵。名称须唯一，重名时按索引读取。
+`read_digital_into` 接受可写、对齐且连续的 `int32` 数组。`read_physical_into` 和 `read_physical_window_into` 按目标数组的 `float32` 或 `float64` 类型输出。采样率相同的通道可以用 `read_physical_window_into` 填充「通道 × 样本」矩阵。名称须唯一，重名时按索引读取。
 
 用 `enumerate(reader.signals)` 可以按文件顺序查看波形通道的 ID 和属性。跨多条记录读取少数通道时，按 ID 升序请求物理相邻的通道，可以减少 I/O 调用。返回的行始终按传入顺序排列。
 
