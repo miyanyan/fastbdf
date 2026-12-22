@@ -46,16 +46,40 @@ static_assert(std::is_same_v<decltype(std::declval<const Reader&>().header()), c
 static_assert(std::is_same_v<decltype(std::declval<const Reader&>().signals()), const std::vector<SignalSpec>&>);
 
 template<class R>
-concept CanReadSamples = requires(Reader& reader, Reader::Cursor& cursor, R&& out) {
-    reader.read_at(0, 0, std::forward<R>(out));
-    cursor.read(std::forward<R>(out));
-    reader.read(0, TimeRange{}, std::forward<R>(out));
+concept CanReadDigital = requires(const Reader& reader, Reader::Cursor& cursor, R&& out) {
+    reader.read_digital_at(0, 0, std::forward<R>(out));
+    cursor.read_digital(std::forward<R>(out));
+    reader.read_digital(0, TimeRange{}, std::forward<R>(out));
 };
-static_assert(CanReadSamples<std::array<std::int16_t, 2>&> && CanReadSamples<std::int32_t (&)[2]> &&
-              CanReadSamples<std::vector<double>&> && CanReadSamples<std::span<double, 2>> &&
-              CanReadSamples<std::array<float, 2>&>);
-static_assert(!CanReadSamples<std::span<const double>> && !CanReadSamples<std::vector<double>> &&
-              !CanReadSamples<std::span<const float>> && !CanReadSamples<std::array<std::uint16_t, 2>&>);
+template<class R>
+concept CanReadPhysical = requires(const Reader& reader, Reader::Cursor& cursor, R&& out) {
+    reader.read_physical_at(0, 0, std::forward<R>(out));
+    cursor.read_physical(std::forward<R>(out));
+    reader.read_physical(0, TimeRange{}, std::forward<R>(out));
+};
+
+static_assert(CanReadDigital<std::array<std::int16_t, 2>&> && CanReadDigital<std::int32_t (&)[2]>);
+static_assert(!CanReadDigital<std::vector<float>&> && !CanReadDigital<std::span<double>> &&
+              !CanReadDigital<std::array<std::uint16_t, 2>&> && !CanReadDigital<std::span<const std::int32_t>>);
+static_assert(CanReadPhysical<std::vector<double>&> && CanReadPhysical<std::span<double, 2>> &&
+              CanReadPhysical<std::array<float, 2>&>);
+static_assert(!CanReadPhysical<std::span<const double>> && !CanReadPhysical<std::vector<double>> &&
+              !CanReadPhysical<std::span<const float>> && !CanReadPhysical<std::vector<std::int32_t>&>);
+
+template<class R>
+concept CanReadDigitalRows = requires(const Reader& reader, std::span<const std::size_t> ids, R& rows) {
+    reader.read_digital(ids, TimeRange{}, rows);
+};
+template<class R>
+concept CanReadPhysicalRows = requires(const Reader& reader, std::span<const std::size_t> ids, R& rows) {
+    reader.read_physical(ids, TimeRange{}, rows);
+};
+
+static_assert(!CanReadDigitalRows<std::vector<std::vector<float>>> && !CanReadDigitalRows<MatrixView<double>> &&
+              !CanReadDigitalRows<std::span<std::span<float>>>);
+static_assert(!CanReadPhysicalRows<std::vector<std::vector<std::int16_t>>> &&
+              !CanReadPhysicalRows<MatrixView<std::int32_t>> &&
+              !CanReadPhysicalRows<std::span<std::span<std::int32_t>>>);
 
 template<class R>
 concept CanWriteSamples = requires(Writer& w, const R& samples) {
@@ -128,12 +152,12 @@ TEST_P(ClassicFormats, ReadsMetadataAndClippedPhysicalAndDigitalSamples)
     EXPECT_EQ(file.signals()[0].transducer, "AgCl") << "classic metadata";
 
     std::array<std::int32_t, 12> x{};
-    EXPECT_EQ(file.read_at(0, 0, x), 9) << "digital clipping and EOF";
+    EXPECT_EQ(file.read_digital_at(0, 0, x), 9) << "digital clipping and EOF";
     EXPECT_EQ(x[0], -10) << "digital clipping and EOF";
     EXPECT_EQ(x[5], 10) << "digital clipping and EOF";
 
     std::array<double, 3> phys{};
-    EXPECT_EQ(file.read_at(0, 1, phys), 3);
+    EXPECT_EQ(file.read_physical_at(0, 1, phys), 3);
     EXPECT_EQ(phys, (std::array<double, 3>{10, 0, -1}));
 }
 
@@ -162,16 +186,16 @@ TEST_P(ClassicFormats, FillsMatrixWindowsInRequestedChannelOrder)
     const std::array<std::size_t, 3> ids{1, 0, 1};
     const TimeRange range{500ms, 1500ms};
     std::vector<std::vector<std::int32_t>> reference;
-    reader.read(ids, range, reference);
+    reader.read_digital(ids, range, reference);
     std::vector<std::int32_t> rows(ids.size() * samples);
     std::vector<double> columns(ids.size() * samples);
     std::vector<float> padded(8 * samples, 9000);
     auto expected_padded = padded;
-    reader.read(ids, range, MatrixView<std::int32_t>::row_major(rows, ids.size(), samples));
-    reader.read(ids, range, MatrixView<double>::column_major(columns, ids.size(), samples));
-    reader.read(ids, range,
-                MatrixView<float>::strided(std::span(padded).subspan(1), ids.size(), samples,
-                                           MatrixStrides{.channel = 2, .sample = 8}));
+    reader.read_digital(ids, range, MatrixView<std::int32_t>::row_major(rows, ids.size(), samples));
+    reader.read_physical(ids, range, MatrixView<double>::column_major(columns, ids.size(), samples));
+    reader.read_physical(ids, range,
+                         MatrixView<float>::strided(std::span(padded).subspan(1), ids.size(), samples,
+                                                    MatrixStrides{.channel = 2, .sample = 8}));
     for (std::size_t c = 0; c < ids.size(); ++c) {
         ASSERT_EQ(reference[c].size(), samples);
         for (std::size_t s = 0; s < samples; ++s) {
@@ -201,9 +225,9 @@ TEST_P(ClassicFormats, ReadsHalfOpenMixedRateWindows)
     Reader file(path);
     auto ids = file.select({"Temp", "EEG"});
     std::vector<std::vector<std::int32_t>> data;
-    file.read(ids, {250ms, 1s}, data);
+    file.read_digital(ids, {250ms, 1s}, data);
     EXPECT_EQ(data, (std::vector<std::vector<std::int32_t>>{{21}, {0, 1, 9, 10}})) << "half-open mixed-rate window";
-    file.read(ids, {500ms, 500ms}, data);
+    file.read_digital(ids, {500ms, 500ms}, data);
     EXPECT_EQ(data, std::vector<std::vector<std::int32_t>>(2)) << "empty window";
 }
 
@@ -214,17 +238,17 @@ TEST_P(ClassicFormats, MaintainsIndependentDigitalAndPhysicalCursors)
     auto one = file.cursor(0);
     auto two = file.cursor(0);
     one.seek(8);
-    EXPECT_EQ(one.read(x), 1) << "independent cursors";
+    EXPECT_EQ(one.read_digital(x), 1) << "independent cursors";
     EXPECT_EQ(one.tell(), 9) << "independent cursors";
     EXPECT_EQ(two.tell(), 0) << "independent cursors";
-    EXPECT_EQ(one.read(x), 0) << "cursor EOF";
+    EXPECT_EQ(one.read_digital(x), 0) << "cursor EOF";
 
     std::array<double, 1> physical_sample{};
-    EXPECT_EQ(two.read(physical_sample), 1) << "independent physical cursor";
+    EXPECT_EQ(two.read_physical(physical_sample), 1) << "independent physical cursor";
     EXPECT_EQ(physical_sample[0], 10) << "independent physical cursor";
     EXPECT_EQ(two.tell(), 1) << "independent physical cursor";
 
-    EXPECT_EQ(file.read_at(0, 0, physical_sample), 1);
+    EXPECT_EQ(file.read_physical_at(0, 0, physical_sample), 1);
     EXPECT_EQ(two.tell(), 1);
 }
 
@@ -234,9 +258,9 @@ TEST_P(ClassicFormats, RejectsInvalidChannelAndWindow)
     std::array<std::int32_t, 12> x{};
     const auto ids = file.select({"Temp", "EEG"});
     EXPECT_THROW(file.select("absent"), Error);
-    EXPECT_THROW((void)file.read_at(2, 0, x), Error);
+    EXPECT_THROW((void)file.read_digital_at(2, 0, x), Error);
     std::vector<std::vector<std::int32_t>> rows;
-    EXPECT_THROW(file.read(ids, {2s, 1s}, rows), Error);
+    EXPECT_THROW(file.read_digital(ids, {2s, 1s}, rows), Error);
 }
 
 TEST_P(ClassicFormats, SupportsConcurrentReads)
@@ -247,13 +271,13 @@ TEST_P(ClassicFormats, SupportsConcurrentReads)
         std::array<std::int32_t, 6> out{};
         for (int i = 0; i < 256; i++) {
             SCOPED_TRACE(i);
-            EXPECT_EQ(file.read_at(0, 1, out), 6) << "concurrent EEG read";
+            EXPECT_EQ(file.read_digital_at(0, 1, out), 6) << "concurrent EEG read";
             EXPECT_EQ(out[5], -3) << "concurrent EEG read";
         }
     });
     for (int i = 0; i < 256; i++) {
         SCOPED_TRACE(i);
-        EXPECT_EQ(file.read_at(1, 2, x), 1) << "concurrent Temp read";
+        EXPECT_EQ(file.read_digital_at(1, 2, x), 1) << "concurrent Temp read";
         EXPECT_EQ(x[0], 22) << "concurrent Temp read";
     }
     background.get();
@@ -293,10 +317,10 @@ TEST_F(NativeTest, ShortReadAcrossRecordsSkipsOtherSignalsAndAnnotations)
 
     Reader reader(path);
     std::array<std::int32_t, 4> codes{};
-    ASSERT_EQ(reader.read_at(1, samples - 1, codes), codes.size());
+    ASSERT_EQ(reader.read_digital_at(1, samples - 1, codes), codes.size());
     EXPECT_EQ(codes, (std::array<std::int32_t, 4>{10, 20, 20, 20}));
     std::array<double, 3> values{};
-    ASSERT_EQ(reader.read_at(1, samples - 2, values), values.size());
+    ASSERT_EQ(reader.read_physical_at(1, samples - 2, values), values.size());
     EXPECT_EQ(values, (std::array<double, 3>{10, 10, 20}));
 }
 
@@ -330,12 +354,12 @@ TEST_F(NativeTest, LongRecording)
     EXPECT_EQ(start, info.record_duration * last_in_range) << "last representable start";
     EXPECT_THROW(reader.record_start(last_in_range + 1), Error);
     std::vector<std::vector<std::int32_t>> rows;
-    reader.read(std::array<std::size_t, 1>{0}, {start, (std::chrono::nanoseconds::max)()}, rows);
+    reader.read_digital(std::array<std::size_t, 1>{0}, {start, (std::chrono::nanoseconds::max)()}, rows);
     EXPECT_EQ(rows, std::vector<std::vector<std::int32_t>>{{static_cast<std::int32_t>(last_in_range)}})
         << "window at nanosecond limit";
 
     std::array<std::int32_t, 1> sample{};
-    EXPECT_EQ(reader.read_at(0, last_in_range + 1, sample), 1) << "sample beyond nanosecond limit";
+    EXPECT_EQ(reader.read_digital_at(0, last_in_range + 1, sample), 1) << "sample beyond nanosecond limit";
     EXPECT_EQ(sample[0], last_in_range + 1) << "sample beyond nanosecond limit";
 }
 
@@ -439,7 +463,7 @@ TEST_F(NativeTest, WriteSamples)
 
     Reader reader(path);
     std::vector<std::vector<std::int32_t>> rows;
-    reader.read(reader.select({"A", "B"}), {0s, 2s}, rows);
+    reader.read_digital(reader.select({"A", "B"}), {0s, 2s}, rows);
     EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{-20, 30, -50, 50}, {-100, 100, 50, -50}}))
         << "typed channel writes";
 }
@@ -602,14 +626,14 @@ TEST_F(NativeTest, RoundTripsLargeRecordsAndReadsShortAndFullWindows)
         const Reader reader(path);
         EXPECT_EQ(reader.annotations().at(0).text, "mark");
         std::array<std::int32_t, 2> edge{};
-        ASSERT_EQ(reader.read_at(1, rate - 1, edge), 2);
+        ASSERT_EQ(reader.read_digital_at(1, rate - 1, edge), 2);
         EXPECT_EQ(edge[0], 42);
         EXPECT_EQ(edge[1], -23);
         std::vector<std::vector<std::int32_t>> rows;
-        reader.read(reader.select({"A", "B"}), {1s, 1s + 1ns}, rows);
+        reader.read_digital(reader.select({"A", "B"}), {1s, 1s + 1ns}, rows);
         EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{17}, {-23}}));
 
-        reader.read(reader.select({"A", "B"}), {0s, 2s}, rows);
+        reader.read_digital(reader.select({"A", "B"}), {0s, 2s}, rows);
         for (std::size_t channel = 0; channel < 2; ++channel) {
             const auto expected = std::span(data).subspan(channel * rate, rate);
             ASSERT_EQ(rows[channel].size(), 2 * rate);
@@ -743,7 +767,7 @@ TEST_F(NativeTest, ChannelCountIncludesAnnotationsAndUsesAllFourDigits)
     const Reader reader(path);
     ASSERT_EQ(reader.signals().size(), data.size());
     std::array<std::int32_t, 1> last{};
-    ASSERT_EQ(reader.read_at(data.size() - 1, 0, last), 1);
+    ASSERT_EQ(reader.read_digital_at(data.size() - 1, 0, last), 1);
     EXPECT_EQ(last[0], 123);
 }
 
@@ -805,7 +829,7 @@ TEST_F(NativeTest, ResolvesDigitalRangesFromFinalFormat)
         EXPECT_EQ(limited.min, -100);
         EXPECT_EQ(limited.max, 100);
         std::vector<std::vector<std::int32_t>> rows;
-        reader.read(reader.select({"full", "limited"}), {0s, 1s}, rows);
+        reader.read_digital(reader.select({"full", "limited"}), {0s, 1s}, rows);
         EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{full.max}, {limited.min}}));
     }
 }
@@ -832,7 +856,7 @@ TEST_F(NativeTest, PreservesTruncationAtNonBinaryGainBoundary)
 
     Reader reader(path);
     std::array<std::int32_t, 3> digital{};
-    ASSERT_EQ(reader.read_at(0, 0, digital), digital.size());
+    ASSERT_EQ(reader.read_digital_at(0, 0, digital), digital.size());
     EXPECT_EQ(digital, (std::array<std::int32_t, 3>{0, 1, 1}));
 }
 
@@ -854,10 +878,10 @@ TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
 
         Reader reader(path);
         std::array<std::int32_t, 2> digital{};
-        ASSERT_EQ(reader.read_at(0, 0, digital), 2);
+        ASSERT_EQ(reader.read_digital_at(0, 0, digital), 2);
         EXPECT_EQ(digital, (std::array<std::int32_t, 2>{0, 16383}));
         std::array<double, 2> physical{};
-        ASSERT_EQ(reader.read_at(0, 2, physical), 2);
+        ASSERT_EQ(reader.read_physical_at(0, 2, physical), 2);
         EXPECT_EQ(physical[0], 0.0);
         EXPECT_NEAR(physical[1], bound / 2, std::numeric_limits<double>::denorm_min());
     }
@@ -884,10 +908,10 @@ TEST_F(NativeTest, WritesCompleteDigitalChannelsAndEvents)
     EXPECT_EQ(reader.sample_rate(0), 3);
     EXPECT_EQ(reader.signals().at(1).unit, "uV");
     std::array<double, 3> values{};
-    ASSERT_EQ(reader.read_at(reader.select("A"), 0, values), 3);
+    ASSERT_EQ(reader.read_physical_at(reader.select("A"), 0, values), 3);
     EXPECT_EQ(values, (std::array<double, 3>{-8388608, 0, 8388607}));
     std::vector<std::int32_t> result(3);
-    ASSERT_EQ(reader.read_at(reader.select("B"), 0, result), 3);
+    ASSERT_EQ(reader.read_digital_at(reader.select("B"), 0, result), 3);
     EXPECT_EQ(result, codes[1]);
     ASSERT_EQ(reader.annotations().size(), 1);
     EXPECT_EQ(reader.annotations()[0].onset, 250ms);
@@ -916,10 +940,10 @@ TEST_F(NativeTest, WritesSingleChannelAndCalibratesRowsIndependently)
     EXPECT_LE(range.min, samples[0]);
     EXPECT_GE(range.max, samples[2]);
     std::array<double, 3> out{};
-    ASSERT_EQ(reader.read_at(reader.select("Ch1"), 0, out), 3);
+    ASSERT_EQ(reader.read_physical_at(reader.select("Ch1"), 0, out), 3);
     for (std::size_t i = 0; i < out.size(); ++i)
         EXPECT_NEAR(out[i], samples[i], (range.max - range.min) / 65535);
-    ASSERT_EQ(reader.read_at(reader.select("Ch2"), 0, out), 3);
+    ASSERT_EQ(reader.read_physical_at(reader.select("Ch2"), 0, out), 3);
     EXPECT_EQ(out, constant);
 }
 
@@ -943,7 +967,7 @@ TEST_F(NativeTest, InvalidCompleteRecordingPreservesDestination)
     EXPECT_THROW(fastbdf::write(path, codes, 2, {.events = {{0s, {}, "event"}}, .format = Format::edf}), Error);
     const Reader reader(path);
     std::array<std::int32_t, 2> out{};
-    ASSERT_EQ(reader.read_at(0, 0, out), 2);
+    ASSERT_EQ(reader.read_digital_at(0, 0, out), 2);
     EXPECT_EQ(out, (std::array<std::int32_t, 2>{1, 2}));
 }
 
@@ -1137,11 +1161,11 @@ TEST_F(NativeTest, BdfEndpointsAndSanitizedAnnotationRoundTrip)
     }
     Reader reader(path);
     std::array<std::int32_t, 2> data{};
-    EXPECT_EQ(reader.read_at(0, 0, data), data.size()) << "BDF digital endpoint round-trip";
+    EXPECT_EQ(reader.read_digital_at(0, 0, data), data.size()) << "BDF digital endpoint round-trip";
     EXPECT_EQ(data, endpoints) << "BDF digital endpoint round-trip";
 
     std::array<double, 2> physical{};
-    EXPECT_EQ(reader.read_at(0, 0, physical), physical.size());
+    EXPECT_EQ(reader.read_physical_at(0, 0, physical), physical.size());
     EXPECT_EQ(physical, (std::array<double, 2>{-1e20, 1}));
     EXPECT_EQ(reader.annotations().at(0).text, "a.b") << "DEL annotation round-trip";
 }

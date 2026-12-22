@@ -174,14 +174,14 @@ int main()
     fastbdf::Reader reader("example.bdf");
     const auto channels = reader.select({"Fp1", "Temp"});
     std::vector<std::vector<double>> rows;
-    reader.read(channels, {0s, 1s}, rows);
+    reader.read_physical(channels, {0s, 1s}, rows);
     return rows[0].size() == 4 && rows[1].size() == 1 ? 0 : 1;
 }
 ```
 
-C++ `read` fills `float` or `double` buffers with calibrated values and `std::int32_t` buffers with digital codes. EDF and EDF+ also support `std::int16_t` digital output. BDF and BDF+ require `std::int32_t` for 24-bit codes. Pass a single channel index for one row or a sequence of indices for multiple rows. Vectors resize to fit the window. To reuse fixed storage, pass non-overlapping spans, each with exactly `reader.sample_count(channel, window)` samples.
+C++ `read_physical` fills `float` or `double` buffers in each channel’s file unit (`reader.signals()[id].unit`). `read_digital` fills `std::int32_t` buffers with digital codes. EDF and EDF+ also support `std::int16_t` digital output. BDF and BDF+ require `std::int32_t` for 24-bit codes. Pass a single channel index for one row or a sequence of indices for multiple rows. Vectors resize to fit the window. To reuse fixed storage, pass non-overlapping spans, each with exactly `reader.sample_count(channel, window)` samples.
 
-When every selected channel has the same sampling rate, pass `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)` directly to `read`. Use `column_major` for sample-interleaved storage or `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})` for a padded matrix or subview. Both strides are in elements. For mixed sampling rates, keep one output row per channel.
+When every selected channel has the same sampling rate, pass `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)` directly to `read_physical`. Use `column_major` for sample-interleaved storage or `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})` for a padded matrix or subview. Both strides are in elements. For mixed sampling rates, keep one output row per channel.
 
 In C++, the third constructor argument defaults to `fastbdf::FileAccess::positional`. To map a finished recording, use `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`. A writer attempts to finalize the record count and events on destruction, even during stack unwinding. Call `close()` explicitly to catch any errors.
 

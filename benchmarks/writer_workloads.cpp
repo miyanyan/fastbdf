@@ -158,7 +158,7 @@ void run(const Workload& w, const std::filesystem::path& directory)
 
     std::vector<std::int32_t> samples(w.samples * w.records);
     for (unsigned c = 0; c < w.channels; ++c) {
-        if (reader.read_at(c, 0, samples) != samples.size()) throw std::runtime_error("short read");
+        if (reader.read_digital_at(c, 0, samples) != samples.size()) throw std::runtime_error("short read");
         for (unsigned r = 0; r < w.records; ++r)
             for (unsigned i = 0; i < w.samples; ++i) {
                 const auto delta = samples[r * w.samples + i] - codes[r % 2][c * w.samples + i];

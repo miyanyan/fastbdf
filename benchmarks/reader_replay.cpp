@@ -99,7 +99,7 @@ Result replay(const Reader& reader, std::span<const std::size_t> ids, bool rando
         const TimeRange range{seconds{start}, seconds{start + width}};
         const auto before = allocations;
         const auto begin = steady_clock::now();
-        reader.read(ids, range, out);
+        reader.read_digital(ids, range, out);
         const auto end = steady_clock::now();
         if (i < 0)
             result.first = allocations - before;

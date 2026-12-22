@@ -51,6 +51,24 @@ auto owned_array(std::unique_ptr<T[]> data, std::size_t size)
     return nb::ndarray<Framework, T, nb::ndim<1>, nb::c_contig, nb::device::cpu>(data.release(), {size}, owner);
 }
 
+template<Sample T>
+std::size_t read_samples_at(const Reader& reader, std::size_t id, std::uint64_t start, std::span<T> out)
+{
+    if constexpr (PhysicalSample<T>)
+        return reader.read_physical_at(id, start, out);
+    else
+        return reader.read_digital_at(id, start, out);
+}
+
+template<Sample T, class Output>
+void fill_window(const Reader& reader, const std::vector<std::size_t>& ids, TimeRange range, Output& out)
+{
+    if constexpr (PhysicalSample<T>)
+        reader.read_physical(ids, range, out);
+    else
+        reader.read_digital(ids, range, out);
+}
+
 std::chrono::nanoseconds nanoseconds_from_seconds(double seconds)
 {
     const auto rounded = std::round(static_cast<long double>(seconds) * 1'000'000'000);
@@ -133,7 +151,7 @@ public:
         auto buffer = std::span<T>(out.data(), out.size());
 
         nb::gil_scoped_release release;
-        return reader->read_at(channel_id(*reader, channel), start, buffer);
+        return read_samples_at(*reader, channel_id(*reader, channel), start, buffer);
     }
 
     template<class T>
@@ -149,7 +167,8 @@ public:
         const auto size = static_cast<std::size_t>(length);
         auto fill = [&](std::span<T> output) {
             nb::gil_scoped_release release;
-            if (reader->read_at(id, start, output) != output.size()) throw Error("Incomplete channel read", Errc::io);
+            if (read_samples_at(*reader, id, start, output) != output.size())
+                throw Error("Incomplete channel read", Errc::io);
         };
         if constexpr (std::is_same_v<T, std::int32_t>) {
             // NumPy can request transparent huge pages for large arrays on Linux.
@@ -179,7 +198,7 @@ public:
 
         auto matrix = MatrixView<T>::row_major({out.data(), out.size()}, out.shape(0), out.shape(1));
         nb::gil_scoped_release release;
-        reader->read(channels, range, matrix);
+        fill_window<T>(*reader, channels, range, matrix);
     }
 
     const std::vector<size_t>& channel_ids(const std::vector<size_t>& ids) const { return ids; }
@@ -226,7 +245,7 @@ public:
                 nb::gil_scoped_release release;
                 data = std::make_unique_for_overwrite<T[]>(size ? size : 1);
                 auto matrix = MatrixView<T>::row_major({data.get(), size}, channels.size(), samples);
-                reader->read(channels, range, matrix);
+                fill_window<T>(*reader, channels, range, matrix);
             }
             nb::capsule owner(data.get(), [](void* p) noexcept { delete[] static_cast<T*>(p); });
             return Matrix<T>(data.release(), {channels.size(), samples}, owner).cast();
@@ -261,7 +280,7 @@ public:
                 rows.emplace_back(data.get(), static_cast<size_t>(count));
                 storage.push_back(std::move(data));
             }
-            reader->read(channels, range, rows);
+            fill_window<T>(*reader, channels, range, rows);
         }
 
         return arrays.views(storage, rows);

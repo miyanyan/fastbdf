@@ -2,10 +2,11 @@
 
 ## 读取单通道时间窗
 
-`reader.read(channel, window, out)` 按相对于记录起点的左闭右开时间窗读取。`reader.select("Fp1")` 返回该标签在 `signals()` 中从 0 开始的波形通道索引，跳过注释通道。`reader.select({"Fp1", "Temp"})` 返回一组索引，保留请求顺序和重复项。标签缺失或重名会抛出 `fastbdf::Error`，可直接按索引选择重名通道。传入 `std::vector` 时自动调整长度，传入数组或 `std::span` 时长度必须等于 `reader.sample_count(channel, window)`。整数输出为按文件头数字范围限幅的数字码，浮点输出为文件单位下的物理值。
+`reader.read_physical(channel, window, out)` 和 `reader.read_digital(channel, window, out)` 按相对于记录起点的左闭右开时间窗读取。`reader.select("Fp1")` 返回该标签在 `signals()` 中从 0 开始的波形通道索引，跳过注释通道。`reader.select({"Fp1", "Temp"})` 返回一组索引，保留请求顺序和重复项。标签缺失或重名会抛出 `fastbdf::Error`，可直接按索引选择重名通道。传入 `std::vector` 时自动调整长度，传入数组或 `std::span` 时长度必须等于 `reader.sample_count(channel, window)`。
 
 ```cpp
 #include <chrono>
+#include <cstdint>
 #include <vector>
 
 #include <fastbdf/fastbdf.hpp>
@@ -15,12 +16,18 @@ fastbdf::Reader reader("night.bdf");
 auto channel = reader.select("Fp1");
 fastbdf::TimeRange window{30s, 40s};
 std::vector<float> samples;
-reader.read(channel, window, samples);
+reader.read_physical(channel, window, samples);
+const auto& unit = reader.signals()[channel].unit;
+
+std::vector<std::int32_t> codes;
+reader.read_digital(channel, window, codes);
 ```
 
-所有格式都可以用 `std::int32_t` 接收数字码。EDF 和 EDF+ 的 `read`、`read_at` 及游标读取还支持 `std::int16_t`，每个样本占 2 字节。BDF 和 BDF+ 的数字码为 24 位，即使标定范围较窄或请求为空，传入 `std::int16_t` 也会抛出 `fastbdf::Error`，保持输出和游标位置不变。
+`read_physical` 将标定后的物理值写入 `float` 或 `double` 缓冲区。单位由每个通道的文件头字段 `unit` 指定。Reader 不会将 `mV` 换算为 `uV`，空字段表示单位未知。
 
-窗口会跳过采集间断，在文件尾截短。样本数量无法证明时间连续。需要恢复实际时间时，先用 `sample_index_at_or_after(channel, window.begin)` 找到首个样本下标，再用 `sample_time` 查询各点时间。按样本下标读取并允许短读时使用 `read_at`。
+`read_digital` 返回按文件头数字范围限幅的数字码。所有格式都可以用 `std::int32_t` 接收。EDF 和 EDF+ 的 `read_digital`、`read_digital_at` 和 `Cursor::read_digital` 还支持 `std::int16_t`，每个样本占 2 字节。BDF 和 BDF+ 的数字码为 24 位，即使标定范围较窄或请求为空，传入 `std::int16_t` 也会抛出 `fastbdf::Error`，保持输出和游标位置不变。
+
+窗口会跳过采集间断，在文件尾截短。样本数量无法证明时间连续。需要恢复实际时间时，先用 `sample_index_at_or_after(channel, window.begin)` 找到首个样本下标，再用 `sample_time` 查询各点时间。按样本下标读取并允许短读时，使用 `read_physical_at` 或 `read_digital_at`。
 
 ## 读取混合采样率的波形
 
@@ -40,14 +47,14 @@ using namespace std::chrono_literals;
 fastbdf::Reader file("night.bdf");
 auto ids = file.select({"Fp1", "Temp"});
 std::vector<std::vector<double>> values;
-file.read(ids, {30s, 40s}, values);
+file.read_physical(ids, {30s, 40s}, values);
 // 处理完当前窗口后，下一页可以复用相同的行缓冲区。
-file.read(ids, {40s, 50s}, values);
+file.read_physical(ids, {40s, 50s}, values);
 ```
 
 `values[i]` 对应 `ids[i]`，各通道保留自己的样本数。时间相对于实际记录起点，窗口包含起点并排除终点。窗口跨过文件尾时只写入剩余样本，完全在文件尾之后时各行为空。通道 ID 从 0 开始，仅计入普通信号。标签有重名时可以遍历 `signals()` 选择 ID。
 
-用 `read(ids, range, out)` 读取多个通道。输出行的元素类型决定数值含义。`std::int32_t` 接收所有格式的数字码，EDF 和 EDF+ 还可用 `std::int16_t`。`double` 和 `float` 接收物理值，单精度输出先用双精度标定。
+多通道读取沿用 `read_physical(ids, range, out)` 和 `read_digital(ids, range, out)`。各行保留各自通道的单位或数字码范围。单精度物理值先用双精度标定。
 
 二维 vector 会自动调整行数和行长。也可以用 `std::span<const std::span<T>>` 借用已有的各行存储。每行长度须为 `file.sample_count(id, range)`，不同输出行的样本存储不得重叠。重复请求同一通道时也须提供独立的输出行。Reader 在写入样本前检查所有行，长度不符或存储重叠时抛出 `fastbdf::Error`。
 
@@ -60,7 +67,7 @@ file.read(ids, {40s, 50s}, values);
 std::array<double, 256> fp1;
 std::array<double, 1> temp;
 std::array<std::span<double>, 2> rows{fp1, temp};
-file.read(ids, {0s, 1s}, rows);
+file.read_physical(ids, {0s, 1s}, rows);
 ```
 
 `file.signals()` 按文件顺序列出波形通道，`file.signals()[id].label` 就是该 ID 的标签。跨多条记录读取少数通道时，优先按 ID 升序请求物理相邻的通道。例如，显示顺序为 `[3, 2, 1, 0]` 时，可以按 `[0, 1, 2, 3]` 读取，再反向遍历结果。EDF+/BDF+ 的注释通道不占波形 ID，所以相邻 ID 在文件中也可能隔着注释区。
@@ -73,10 +80,10 @@ EDF 和 BDF 共用编译期 SIMD 开关。x86-64 默认使用 SSE2。EDF 在 16 
 std::array<std::int32_t, 4096> chunk;
 auto cursor = file.cursor(ids[0]);
 cursor.seek(-512, std::ios_base::end);  // 该通道至少有 512 个样本
-auto n = cursor.read(chunk);    // 只使用 chunk 的前 n 个元素
+auto n = cursor.read_digital(chunk);    // 只使用 chunk 的前 n 个元素
 ```
 
-`file.read_at(id, first, out)` 支持按绝对位置并发读取。`out` 可以是可写数组、`std::vector` 或 `std::span`；`std::int32_t` 接收数字码，`float` 或 `double` 接收物理值。返回值是实际读取的样本数。`read_at` 和游标的 `read` 均标有 `[[nodiscard]]`。短读时只使用返回数量对应的前缀，尾部保留原值。每个 `Cursor` 独立维护位置，支持 `seek/tell/rewind`。游标借用 Reader，须在 Reader 移动或销毁前结束使用。多个游标可以独立读取同一通道。
+`file.read_digital_at(id, first, out)` 和 `file.read_physical_at(id, first, out)` 支持按绝对样本下标并发读取。顺序读取用 `cursor.read_digital(out)` 或 `cursor.read_physical(out)`。`out` 可以是可写数组、`std::vector` 或 `std::span`。这四个方法均标有 `[[nodiscard]]`，返回实际读取的样本数。短读时只使用返回数量对应的前缀，尾部保留原值。每个 `Cursor` 独立维护位置，支持 `seek/tell/rewind`。游标借用 Reader，须在 Reader 移动或销毁前结束使用。多个游标可以独立读取同一通道。
 
 ## 读取到矩阵
 
@@ -86,7 +93,7 @@ auto n = cursor.read(chunk);    // 只使用 chunk 的前 n 个元素
 std::array<double, 2 * 512> buffer;
 auto ids = file.select({"Fp1", "Fp2"});
 auto view = fastbdf::MatrixView<double>::column_major(buffer, 2, 512);
-file.read(ids, {0s, 1s}, view);
+file.read_physical(ids, {0s, 1s}, view);
 // buffer[0]、buffer[1] 分别是 Fp1、Fp2 的第一个样本。
 ```
 
@@ -211,7 +218,7 @@ Writer 析构时会尝试调用 `close()`，即使正在因异常展开栈也会
 
 ## 格式与兼容行为
 
-在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_samples` 或 `write_signals` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select(fastbdf::bdf_status::label)` 和整数版 `read_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
+在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_samples` 或 `write_signals` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select(fastbdf::bdf_status::label)` 和 `read_digital_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
 
 | 能力 | 行为 |
 |---|---|
