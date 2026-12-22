@@ -14,7 +14,7 @@ namespace fastbdf::detail
 struct ReadScratch
 {
     using Bounds = std::pair<std::uint64_t, std::uint64_t>;
-    static constexpr std::size_t max_bytes = 8 * 1024 * 1024;
+    static constexpr std::size_t max_cached_bytes = 4 * 1024 * 1024;
     static constexpr std::size_t max_rows = 16384;
 
     std::vector<Bounds> bounds;
@@ -24,7 +24,7 @@ struct ReadScratch
     // their bytes before starting the next group or a nested single-channel read.
     std::span<char> bytes(std::size_t size)
     {
-        if (size > max_bytes) {
+        if (size > max_cached_bytes) {
             oversized = std::make_unique_for_overwrite<char[]>(size);
             return {oversized.get(), size};
         }

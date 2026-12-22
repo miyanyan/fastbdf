@@ -446,7 +446,7 @@ TEST_F(ReaderTest, InitializesStartFromFileHeader)
     EXPECT_EQ(reader.header().start, expected);
 }
 
-TEST(ReadScratchTest, NestedAndOversizedReadsLeaveTheCacheUsable)
+TEST(ReadScratchTest, NestedAndLargeRowSelectionsLeaveTheCacheUsable)
 {
     using detail::ReadLease;
     using detail::ReadScratch;
@@ -466,7 +466,6 @@ TEST(ReadScratchTest, NestedAndOversizedReadsLeaveTheCacheUsable)
         EXPECT_EQ(cached[0], 42);
         EXPECT_EQ(scratch.bounds.size(), 1u);
         EXPECT_EQ(scratch.order.size(), 1u);
-        EXPECT_NE(scratch.bytes(ReadScratch::max_bytes + 1).data(), cached);
     }
     {
         ReadLease many(ReadScratch::max_rows + 1);
@@ -476,6 +475,20 @@ TEST(ReadScratchTest, NestedAndOversizedReadsLeaveTheCacheUsable)
     EXPECT_TRUE(next.scratch.bounds.empty());
     EXPECT_TRUE(next.scratch.order.empty());
     EXPECT_EQ(next.scratch.bytes(4096).data(), cached);
+}
+
+TEST(ReadScratchTest, RetainsFourMiBWithoutGrowingForLargerRequests)
+{
+    constexpr std::size_t limit = 4 * 1024 * 1024;
+    char* cached;
+    {
+        detail::ReadLease lease;
+        cached = lease.scratch.bytes(limit).data();
+        EXPECT_NE(lease.scratch.bytes(limit + 1).data(), cached);
+        EXPECT_EQ(lease.scratch.bytes(1024).data(), cached);
+    }
+    detail::ReadLease next;
+    EXPECT_EQ(next.scratch.bytes(limit).data(), cached);
 }
 
 TEST_F(ReaderTest, ReusesScratchAcrossReadersAfterErrorsAndOnIndependentThreads)
@@ -722,6 +735,8 @@ TEST_F(ReaderTest, ReadsPartialAndFullRecordsOfOneSparseBdfChannel)
         for (std::size_t i = 0; i < count; ++i)
             ASSERT_EQ(out[i], static_cast<std::int32_t>(first + i));
     };
+    check(0, 341);     // 1023 bytes fit on the stack.
+    check(0, 342);     // 1026 bytes need a larger buffer.
     check(1008, 64);   // Two small fragments across a large record boundary.
     check(400, 700);   // The first fragment needs the largest buffer.
     check(1008, 700);  // The second fragment needs the largest buffer.

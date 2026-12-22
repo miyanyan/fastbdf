@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -436,7 +437,8 @@ private:
     // Prefer per-channel reads when the requested data occupies under roughly
     // one quarter of a record. Otherwise amortize I/O across whole records.
     static constexpr unsigned sparse_read_divisor = 4;
-    static constexpr std::uint64_t target_batch_bytes = detail::ReadScratch::max_bytes;
+    // I/O batches can be larger than the buffer retained between calls.
+    static constexpr std::uint64_t target_batch_bytes = 8 * 1024 * 1024;
 
     std::uint64_t records_per_batch() const
     {
@@ -500,14 +502,8 @@ private:
     }
 
     template<class Row>
-    std::size_t read_at_impl(std::size_t signal, std::uint64_t first, Row out) const
-    {
-        detail::ReadLease lease;
-        return read_at_impl(signal, first, out, lease.scratch);
-    }
-
-    template<class Row>
-    std::size_t read_at_impl(std::size_t signal, std::uint64_t first, Row out, detail::ReadScratch& scratch) const
+    std::size_t read_at_impl(std::size_t signal, std::uint64_t first, Row out,
+                             detail::ReadScratch* scratch = nullptr) const
     {
         const auto& ch = channel(signal);
         const auto spr = ch.spec.samples_per_record;
@@ -531,6 +527,14 @@ private:
             return count;
         }
 
+        // Nested window reads already own a lease. Standalone reads borrow only when they need heap storage.
+        std::optional<detail::ReadLease> lease;
+        auto request_bytes = [&](std::size_t size) -> std::span<char> {
+            if (size <= small_buffer.size()) return std::span(small_buffer).first(size);
+            if (!scratch) scratch = &lease.emplace().scratch;
+            return scratch->bytes(size);
+        };
+
         // Coalesce short reads across nearby records, including low-rate channels in mixed-rate files.
         const auto last_record = (first + count - 1) / spr;
         constexpr std::size_t min_record_bytes_for_split_read = 64 * 1024;
@@ -545,8 +549,7 @@ private:
             const auto first_part = (std::min<std::size_t>)(count, spr - offset);
             const auto largest = (std::max)(first_part, (std::min<std::size_t>)(spr, count - first_part));
             const auto capacity = largest * header_.width;
-            auto buffer = capacity <= small_buffer.size() ? std::span<char>(small_buffer).first(capacity)
-                                                          : scratch.bytes(capacity);
+            auto buffer = request_bytes(capacity);
             std::size_t written = 0;
             auto lo = offset;
             for (auto r = first_record; written < count; ++r) {
@@ -570,7 +573,7 @@ private:
         const auto batch_records = (std::min)(records, last_record - first_record + 1);
         const auto capacity = detail::product(batch_records, header_.record_bytes);
         if (capacity > std::vector<char>{}.max_size()) throw Error("Data record too large");
-        auto buffer = scratch.bytes(static_cast<std::size_t>(capacity));
+        auto buffer = request_bytes(static_cast<std::size_t>(capacity));
         std::size_t written = 0;
         for (auto r = first_record; r <= last_record;) {
             const auto n = (std::min)(batch_records, last_record - r + 1);
@@ -720,7 +723,7 @@ private:
             } while (count < remaining.size() && offset(remaining[count]) <= end);
 
             if (count == 1) {
-                read_at_impl(signals[first], bounds[first].first, window_row(result, first), scratch);
+                read_at_impl(signals[first], bounds[first].first, window_row(result, first), &scratch);
             }
             else {
                 auto buffer = scratch.bytes(static_cast<std::size_t>(end - start));
@@ -814,7 +817,7 @@ private:
         const auto strategy = choose_window_read(signals, selected_bytes, end_record - first_record);
         if (strategy == WindowRead::per_channel) {
             for (std::size_t i = 0; i < signals.size(); ++i)
-                read_at_impl(signals[i], bounds[i].first, window_row(result, i), scratch);
+                read_at_impl(signals[i], bounds[i].first, window_row(result, i), &scratch);
             return;
         }
         if constexpr (std::same_as<Rows, MatrixView<T>>) {
