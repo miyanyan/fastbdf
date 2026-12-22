@@ -113,15 +113,15 @@ TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
     EXPECT_EQ(r.header().subsecond(), 125ms) << "structured metadata";
 
     std::vector<std::vector<std::int32_t>> rows;
-    r.read(ids, {500ms, 2500ms}, rows);
+    r.read_digital(ids, {500ms, 2500ms}, rows);
     EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{10, -10}, {0}})) << "discontinuous window";
-    r.read(r.select_unique({"A", "A", "B", "B", "A"}), {500ms, 2500ms}, rows);
+    r.read_digital(r.select_unique({"A", "A", "B", "B", "A"}), {500ms, 2500ms}, rows);
     EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{10, -10}, {10, -10}, {0}, {0}, {10, -10}}));
     const auto after_gap = r.sample_time(ids[0], 2);
     EXPECT_EQ(after_gap.whole_nanoseconds, 2s) << "sample time includes the discontinuity";
     EXPECT_EQ(after_gap.numerator, 0) << "sample time includes the discontinuity";
     EXPECT_EQ(r.sample_index_at_or_after(ids[0], 1500ms), 2) << "sample time includes the discontinuity";
-    r.read(ids, {1s, 2s}, rows);
+    r.read_digital(ids, {1s, 2s}, rows);
     EXPECT_EQ(rows, std::vector<std::vector<std::int32_t>>(2)) << "gap window";
 }
 
@@ -132,26 +132,26 @@ TEST_F(ReaderTest, SingleChannelWindowMatchesNativeRowsAcrossGapsAndEof)
     const auto channels = reader.select_unique({"A", "B"});
     const TimeRange window{500ms, 2500ms};
     std::vector<std::vector<std::int32_t>> rows;
-    reader.read(channels, window, rows);
+    reader.read_digital(channels, window, rows);
     std::int32_t codes[2]{};
     EXPECT_EQ(reader.sample_count(0, window), 2u);
-    reader.read(0, window, codes);
+    reader.read_digital(0, window, codes);
     EXPECT_EQ(std::vector<std::int32_t>(codes, codes + 2), rows.front());
     std::array<float, 2> values{};
-    reader.read(0, window, std::span(values));
+    reader.read_physical(0, window, std::span(values));
     EXPECT_EQ(values, (std::array<float, 2>{1, -1}));
 
     std::vector<double> out;
-    reader.read(0, {0s, 5s}, out);
+    reader.read_physical(0, {0s, 5s}, out);
     EXPECT_EQ(out, (std::vector<double>{-1, 1, -1, 1}));
     const auto capacity = out.capacity();
-    reader.read(0, {2500ms, 4s}, out);
+    reader.read_physical(0, {2500ms, 4s}, out);
     EXPECT_EQ(out, (std::vector<double>{1}));
     for (auto empty : {TimeRange{1s, 2s}, TimeRange{2s, 2s}, TimeRange{4s, 5s}}) {
         EXPECT_EQ(reader.sample_count(0, empty), 0u);
-        reader.read(0, empty, out);
+        reader.read_physical(0, empty, out);
         EXPECT_TRUE(out.empty());
-        reader.read(0, empty, std::span<double>{});
+        reader.read_physical(0, empty, std::span<double>{});
     }
     EXPECT_EQ(out.capacity(), capacity);
 }
@@ -161,15 +161,15 @@ TEST_F(ReaderTest, InvalidSingleChannelWindowLeavesOutputUnchanged)
     fixture(path);
     Reader reader(path);
     std::vector<float> out{42, 42};
-    EXPECT_THROW(reader.read(0, {0s, 500ms}, std::span(out)), Error);
-    EXPECT_THROW(reader.read(0, {0s, 3s}, std::span(out)), Error);
-    EXPECT_THROW(reader.read(2, {0s, 0s}, out), Error);
+    EXPECT_THROW(reader.read_physical(0, {0s, 500ms}, std::span(out)), Error);
+    EXPECT_THROW(reader.read_physical(0, {0s, 3s}, std::span(out)), Error);
+    EXPECT_THROW(reader.read_physical(2, {0s, 0s}, out), Error);
     EXPECT_THROW(reader.sample_count(2, {0s, 0s}), Error);
     for (auto invalid : {TimeRange{-1ns, 0s}, TimeRange{2s, 1s}}) {
         EXPECT_THROW(reader.sample_count(0, invalid), Error);
-        EXPECT_THROW(reader.read(0, invalid, out), Error);
+        EXPECT_THROW(reader.read_physical(0, invalid, out), Error);
         std::vector<std::vector<float>> rows;
-        EXPECT_THROW(reader.read({}, invalid, rows), Error);
+        EXPECT_THROW(reader.read_physical({}, invalid, rows), Error);
     }
     EXPECT_EQ(out, (std::vector<float>{42, 42}));
 }
@@ -187,32 +187,32 @@ TEST_F(ReaderTest, ReadsNativeEdfCodesAcrossRecordsAndAtEof)
         for (auto access : {FileAccess::positional, FileAccess::mapped}) {
             Reader reader(path, AnnotationMode::none, access);
             std::vector<std::int16_t> out;
-            reader.read(0, {0s, 2s}, out);
+            reader.read_digital(0, {0s, 2s}, out);
             ASSERT_EQ(out.size(), 18u);
             EXPECT_TRUE(std::ranges::equal(std::span(out).first(9), codes));
             EXPECT_TRUE(std::ranges::equal(std::span(out).last(9), codes));
             std::array<std::int16_t, 9> row{};
-            reader.read(0, {1s, 2s}, std::span(row));
+            reader.read_digital(0, {1s, 2s}, std::span(row));
             EXPECT_EQ(row, codes);
 
             std::int16_t tail[]{42, 42, 42};
-            EXPECT_EQ(reader.read_at(0, 16, tail), 2u);
+            EXPECT_EQ(reader.read_digital_at(0, 16, tail), 2u);
             EXPECT_EQ(tail[0], 9);
             EXPECT_EQ(tail[1], 32767);
             EXPECT_EQ(tail[2], 42);
             auto cursor = reader.cursor(0);
             cursor.seek(8);
-            EXPECT_EQ(cursor.read(tail), 3u);
+            EXPECT_EQ(cursor.read_digital(tail), 3u);
             EXPECT_EQ(cursor.tell(), 11u);
             EXPECT_EQ(tail[1], -32768);
 
             const std::array<std::size_t, 2> channels{0, 0};
             std::array<std::int16_t, 36> matrix{};
             using View = MatrixView<std::int16_t>;
-            reader.read(channels, {0s, 2s}, View::row_major(matrix, 2, 18));
+            reader.read_digital(channels, {0s, 2s}, View::row_major(matrix, 2, 18));
             EXPECT_TRUE(std::ranges::equal(std::span(matrix).first(18), out));
             EXPECT_TRUE(std::ranges::equal(std::span(matrix).last(18), out));
-            reader.read(channels, {0s, 2s}, View::column_major(matrix, 2, 18));
+            reader.read_digital(channels, {0s, 2s}, View::column_major(matrix, 2, 18));
             for (std::size_t i = 0; i < matrix.size(); ++i)
                 EXPECT_EQ(matrix[i], out[i / 2]);
         }
@@ -226,11 +226,11 @@ TEST_F(ReaderTest, ReadsMixedRateEdfCodesIntoInt16Rows)
     const std::array<std::size_t, 2> channels{1, 0};
     const TimeRange window{500ms, 2500ms};
     std::vector<std::vector<std::int16_t>> rows;
-    reader.read(channels, window, rows);
+    reader.read_digital(channels, window, rows);
     EXPECT_EQ(rows, (std::vector<std::vector<std::int16_t>>{{0}, {10, -10}}));
     std::array<std::int16_t, 3> storage{42, 42, 42};
     const std::array<std::span<std::int16_t>, 2> spans{std::span(storage).first(1), std::span(storage).last(2)};
-    reader.read(channels, window, spans);
+    reader.read_digital(channels, window, spans);
     EXPECT_EQ(storage, (std::array<std::int16_t, 3>{0, 10, -10}));
 }
 
@@ -245,26 +245,26 @@ TEST_F(ReaderTest, RejectsInt16ForBdfBeforeResizingOrAdvancing)
         Reader reader(path);
         std::vector<std::int16_t> out{42, 43, 44};
         const auto original = out;
-        EXPECT_ERROR_CODE(reader.read(0, {0s, 1s}, out), Errc::invalid_argument);
-        EXPECT_ERROR_CODE(reader.read(0, {0s, 1s}, std::span(out).first(2)), Errc::invalid_argument);
-        EXPECT_ERROR_CODE(reader.read(0, {0s, 0s}, out), Errc::invalid_argument);
-        EXPECT_ERROR_CODE((void)reader.read_at(0, 2, out), Errc::invalid_argument);
+        EXPECT_ERROR_CODE(reader.read_digital(0, {0s, 1s}, out), Errc::invalid_argument);
+        EXPECT_ERROR_CODE(reader.read_digital(0, {0s, 1s}, std::span(out).first(2)), Errc::invalid_argument);
+        EXPECT_ERROR_CODE(reader.read_digital(0, {0s, 0s}, out), Errc::invalid_argument);
+        EXPECT_ERROR_CODE((void)reader.read_digital_at(0, 2, out), Errc::invalid_argument);
         auto cursor = reader.cursor(0);
-        EXPECT_ERROR_CODE((void)cursor.read(out), Errc::invalid_argument);
+        EXPECT_ERROR_CODE((void)cursor.read_digital(out), Errc::invalid_argument);
         EXPECT_EQ(cursor.tell(), 0u);
         const std::array<std::size_t, 1> channels{0};
         std::vector<std::vector<std::int16_t>> rows{original, original};
         const auto before = rows;
-        EXPECT_ERROR_CODE(reader.read(channels, {0s, 1s}, rows), Errc::invalid_argument);
-        EXPECT_ERROR_CODE(reader.read(channels, {0s, 0s}, rows), Errc::invalid_argument);
+        EXPECT_ERROR_CODE(reader.read_digital(channels, {0s, 1s}, rows), Errc::invalid_argument);
+        EXPECT_ERROR_CODE(reader.read_digital(channels, {0s, 0s}, rows), Errc::invalid_argument);
         EXPECT_EQ(rows, before);
         std::span<std::int16_t> spans[]{std::span(out).first(2)};
-        EXPECT_ERROR_CODE(reader.read(channels, {0s, 1s}, spans), Errc::invalid_argument);
+        EXPECT_ERROR_CODE(reader.read_digital(channels, {0s, 1s}, spans), Errc::invalid_argument);
         auto matrix = MatrixView<std::int16_t>::row_major(out, 1, 2);
-        EXPECT_ERROR_CODE(reader.read(channels, {0s, 1s}, matrix), Errc::invalid_argument);
+        EXPECT_ERROR_CODE(reader.read_digital(channels, {0s, 1s}, matrix), Errc::invalid_argument);
         EXPECT_EQ(out, original);
         std::array<std::int32_t, 2> wide{};
-        EXPECT_EQ(cursor.read(wide), 2u);
+        EXPECT_EQ(cursor.read_digital(wide), 2u);
         EXPECT_EQ(wide, (std::array<std::int32_t, 2>{1, 2}));
     }
 }
@@ -280,7 +280,7 @@ TEST_F(ReaderTest, CountsFractionalRateSamplesAtExactBoundaries)
     EXPECT_EQ(reader.sample_count(0, {0s, 1s}), 3u);
     EXPECT_EQ(reader.sample_count(0, {1s, 2s}), 2u);
     std::array<std::int32_t, 2> out{};
-    reader.read(0, {400ms + 1ns, 1200ms + 1ns}, out);
+    reader.read_digital(0, {400ms + 1ns, 1200ms + 1ns}, out);
     EXPECT_EQ(out, (std::array<std::int32_t, 2>{12, 13}));
 }
 
@@ -291,20 +291,20 @@ TEST_F(ReaderTest, ReadsFloatWindowsAndCursorAcrossGap)
     const auto ids = reader.select_unique({"B", "A"});
     const TimeRange range{500ms, 2500ms};
     std::vector<std::vector<double>> reference;
-    reader.read(ids, range, reference);
+    reader.read_physical(ids, range, reference);
     ASSERT_EQ(reference.size(), 2u);
     ASSERT_EQ(reference[0].size(), 1u);
     // Fusing the midpoint calibration can leave a small residual at zero.
     EXPECT_NEAR(reference[0][0], 0.0, std::numeric_limits<double>::epsilon());
     const std::vector<std::vector<float>> expected{{static_cast<float>(reference[0][0])}, {1, -1}};
     std::vector<std::vector<float>> rows;
-    reader.read(ids, range, rows);
+    reader.read_physical(ids, range, rows);
     EXPECT_EQ(rows, expected);
 
     auto cursor = reader.cursor(ids[1]);
     cursor.seek(1);
     std::array<float, 4> out{42, 42, 42, 42};
-    EXPECT_EQ(cursor.read(out), 3);
+    EXPECT_EQ(cursor.read_physical(out), 3);
     EXPECT_EQ(out, (std::array<float, 4>{1, -1, 1, 42}));
 }
 
@@ -360,7 +360,7 @@ TEST_F(ReaderTest, MovesMappedViewAndReleasesItOnDestruction)
         source = std::move(destination);
         ASSERT_EQ(source.annotations().size(), 1u);
         std::array<std::int32_t, 4> codes{};
-        EXPECT_EQ(source.read_at(0, 0, codes), codes.size());
+        EXPECT_EQ(source.read_digital_at(0, 0, codes), codes.size());
         EXPECT_EQ(codes, (std::array<std::int32_t, 4>{-10, 10, -10, 10}));
     }
     fs::resize_file(path, 0);
@@ -373,14 +373,14 @@ TEST_F(ReaderTest, DefaultShortReadsYieldToWritersAndTruncation)
     Reader reader(path);
     std::array<std::int32_t, 1> code{};
     for (int i = 0; i < 4; ++i) {
-        ASSERT_EQ(reader.read_at(0, 0, code), 1u);
+        ASSERT_EQ(reader.read_digital_at(0, 0, code), 1u);
         ASSERT_EQ(code[0], -10);
     }
     patch(path, 1024, std::string_view("\x07\0", 2));
-    ASSERT_EQ(reader.read_at(0, 0, code), 1u);
+    ASSERT_EQ(reader.read_digital_at(0, 0, code), 1u);
     EXPECT_EQ(code[0], 7);
     fs::resize_file(path, 1024);
-    EXPECT_THROW(reader.read_at(0, 0, code), Error);
+    EXPECT_THROW(reader.read_digital_at(0, 0, code), Error);
 }
 
 TEST_F(ReaderTest, DefaultShortReadsFollowOpenedFileAfterRename)
@@ -393,7 +393,7 @@ TEST_F(ReaderTest, DefaultShortReadsFollowOpenedFileAfterRename)
     patch(path, 1024, std::string_view("\x07\0", 2));
     std::array<std::int32_t, 1> code{};
     for (int i = 0; i < 4; ++i) {
-        ASSERT_EQ(reader.read_at(0, 0, code), 1u);
+        ASSERT_EQ(reader.read_digital_at(0, 0, code), 1u);
         EXPECT_EQ(code[0], -10);
     }
 }
@@ -409,7 +409,7 @@ TEST_F(ReaderTest, DefaultShortReadsObserveAnExistingWriter)
         writer.seekp(1024);
         writer.put(value).put(0).flush();
         ASSERT_TRUE(writer);
-        ASSERT_EQ(reader.read_at(0, 0, code), 1u);
+        ASSERT_EQ(reader.read_digital_at(0, 0, code), 1u);
         EXPECT_EQ(code[0], value);
     }
 }
@@ -429,11 +429,11 @@ TEST_F(ReaderTest, ReusesWindowOutputCapacity)
     Reader r(path);
     const auto ids = r.select_unique({"A", "B"});
     std::vector<std::vector<std::int32_t>> reuse;
-    r.read(ids, {0s, 3s}, reuse);
+    r.read_digital(ids, {0s, 3s}, reuse);
     ASSERT_EQ(reuse.size(), 2);
     auto capacity = reuse[0].capacity();
 
-    r.read(ids, {0s, 500ms}, reuse);
+    r.read_digital(ids, {0s, 500ms}, reuse);
     ASSERT_EQ(reuse.size(), 2);
     EXPECT_EQ(reuse[0], std::vector<std::int32_t>{-10}) << "reused window capacity";
     EXPECT_EQ(reuse[0].capacity(), capacity) << "reused window capacity";
@@ -447,12 +447,12 @@ TEST_F(ReaderTest, ValidatesAllWindowRowsBeforeWritingSamples)
     const TimeRange range{0s, 1s};
     std::array<std::int32_t, 2> a{42, 42}, b{42, 42};
     std::array<std::span<std::int32_t>, 2> rows{a, b};
-    EXPECT_THROW(reader.read(ids, range, rows), Error);
+    EXPECT_THROW(reader.read_digital(ids, range, rows), Error);
     EXPECT_EQ(a, (std::array<std::int32_t, 2>{42, 42}));
     EXPECT_EQ(b, (std::array<std::int32_t, 2>{42, 42}));
 
     rows[1] = std::span(b).first(1);
-    reader.read(ids, range, rows);
+    reader.read_digital(ids, range, rows);
     EXPECT_EQ(a, (std::array<std::int32_t, 2>{-10, 10}));
     EXPECT_EQ(b, (std::array<std::int32_t, 2>{0, 42}));
 }
@@ -465,10 +465,10 @@ TEST_F(ReaderTest, RejectsOverlappingDestinationsBeforeAnyRead)
     std::array<std::int32_t, 5> storage{42, 42, 42, 42, 42};
     const auto before = storage;
     const std::span<std::int32_t> rows[]{std::span(storage).first(4), std::span(storage).last(4)};
-    EXPECT_THROW(reader.read(channels, {0s, 2s}, rows), Error);
+    EXPECT_THROW(reader.read_digital(channels, {0s, 2s}, rows), Error);
     EXPECT_EQ(storage, before);
     const std::span<float> empty[2]{};
-    reader.read(channels, {1s, 1s}, empty);
+    reader.read_physical(channels, {1s, 1s}, empty);
 }
 
 TEST_F(ReaderTest, ChecksMatrixShapeBeforeWritingAndAcceptsEmptyWindows)
@@ -479,15 +479,16 @@ TEST_F(ReaderTest, ChecksMatrixShapeBeforeWritingAndAcceptsEmptyWindows)
     using View = MatrixView<std::int32_t>;
     std::array<std::int32_t, 4> out{42, 42, 42, 42};
     const auto untouched = out;
-    EXPECT_THROW(reader.read(ids, {0s, 1s}, View::row_major(out, 1, 2)), Error);
-    EXPECT_THROW(reader.read(reader.select_unique({"A", "A"}), {0s, 1s}, View::row_major(out, 2, 1)), Error);
+    EXPECT_THROW(reader.read_digital(ids, {0s, 1s}, View::row_major(out, 1, 2)), Error);
+    EXPECT_THROW(reader.read_digital(reader.select_unique({"A", "A"}), {0s, 1s}, View::row_major(out, 2, 1)), Error);
     // Channel B uses a different grid.
-    EXPECT_THROW(reader.read(ids, {0s, 1s}, View::column_major(out, 2, 2)), Error);
-    reader.read(reader.select_unique({"A", "A"}), {1s, 2s}, View::row_major({}, 2, 0));
-    reader.read({}, {0s, 1s}, View::column_major({}, 0, 3));
+    EXPECT_THROW(reader.read_digital(ids, {0s, 1s}, View::column_major(out, 2, 2)), Error);
+    reader.read_digital(reader.select_unique({"A", "A"}), {1s, 2s}, View::row_major({}, 2, 0));
+    reader.read_digital({}, {0s, 1s}, View::column_major({}, 0, 3));
     EXPECT_EQ(out, untouched);
 
-    reader.read(std::span(ids).first(1), {0s, 1s}, View::strided(out, 1, 2, MatrixStrides{.channel = 0, .sample = 3}));
+    reader.read_digital(std::span(ids).first(1), {0s, 1s},
+                        View::strided(out, 1, 2, MatrixStrides{.channel = 0, .sample = 3}));
     EXPECT_EQ(out, (std::array<std::int32_t, 4>{-10, 42, 42, 10}));
 }
 
@@ -499,7 +500,7 @@ TEST_F(ReaderTest, WritesOnlyContiguousSamplesOfPaddedMatrixRows)
     std::array<double, 8> storage;
     storage.fill(42);
     const auto view = MatrixView<double>::strided(std::span(storage).subspan(1), 2, 2, 4, 1);
-    reader.read(ids, {0s, 1s}, view);
+    reader.read_physical(ids, {0s, 1s}, view);
     EXPECT_EQ(storage, (std::array<double, 8>{42, -1, 1, 42, 42, -1, 1, 42}));
 }
 
@@ -576,27 +577,27 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
     const std::vector<std::int32_t> a{1033, 1034, 1035, 2032, 2033, 2034, 2035, 3032, 3033, 3034, 3035, 4032};
     const std::vector<std::int32_t> b{1037, 2036, 2037, 3036, 3037, 4036};
     std::vector<std::vector<std::int32_t>> rows;
-    reader.read(reader.select_unique({"A", "B"}), window, rows);
+    reader.read_digital(reader.select_unique({"A", "B"}), window, rows);
     EXPECT_EQ(rows, (std::vector{a, b}));
-    reader.read(reader.select_unique({"B", "A", "B"}), window, rows);
+    reader.read_digital(reader.select_unique({"B", "A", "B"}), window, rows);
     EXPECT_EQ(rows, (std::vector{b, a, b}));
     const std::vector<std::int32_t> c{1039, 1040, 2038, 2039, 2040, 3038, 3039, 3040, 4038};
     const std::vector<std::int32_t> d{2041, 3041, 4041};
 
     const auto ids = reader.select_unique({"D", "B", "A", "C", "B"});
-    reader.read(ids, window, rows);
+    reader.read_digital(ids, window, rows);
     EXPECT_EQ(rows, (std::vector{d, b, a, c, b}));
 
     // B and C each have one sample, at 500 ms and 333 1/3 ms respectively.
     const auto mixed = reader.select_unique({"B", "C"});
     std::array<double, 2> storage{42, 42};
     const auto matrix = MatrixView<double>::row_major(storage, 2, 1);
-    EXPECT_THROW(reader.read(mixed, {250ms, 600ms}, matrix), Error);
-    EXPECT_THROW(reader.read(mixed, {1s, 1s}, MatrixView<double>::row_major({}, 2, 0)), Error);
+    EXPECT_THROW(reader.read_physical(mixed, {250ms, 600ms}, matrix), Error);
+    EXPECT_THROW(reader.read_physical(mixed, {1s, 1s}, MatrixView<double>::row_major({}, 2, 0)), Error);
     EXPECT_EQ(storage, (std::array<double, 2>{42, 42}));
 
     const std::array<std::span<double>, 2> separate{std::span(storage).last(1), std::span(storage).first(1)};
-    reader.read(mixed, {250ms, 600ms}, separate);
+    reader.read_physical(mixed, {250ms, 600ms}, separate);
     EXPECT_NE(storage[0], 42);
     EXPECT_NE(storage[1], 42);
 
@@ -604,7 +605,7 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
     std::vector<std::span<double>> out;
     for (const auto id : ids)
         out.push_back(std::span(shared).first(reader.sample_count(id, window)));
-    EXPECT_THROW(reader.read(ids, window, out), Error);
+    EXPECT_THROW(reader.read_physical(ids, window, out), Error);
     EXPECT_EQ(shared, (std::array<double, 12>{}));
 }
 
@@ -625,7 +626,7 @@ TEST_F(ReaderTest, ReadsPartialAndFullRecordsOfOneSparseBdfChannel)
     Reader reader(path);
     const auto check = [&](std::size_t first, std::size_t count) {
         std::vector<std::int32_t> out(count);
-        ASSERT_EQ(reader.read_at(0, first, out), count);
+        ASSERT_EQ(reader.read_digital_at(0, first, out), count);
         for (std::size_t i = 0; i < count; ++i)
             ASSERT_EQ(out[i], static_cast<std::int32_t>(first + i));
     };
@@ -640,7 +641,7 @@ TEST_F(ReaderTest, ExtremePhysicalInterpolation)
     fixture(path, false, true);
     Reader extreme(path);
     std::array<double, 4> physical{};
-    extreme.read_at(0, 0, physical);
+    extreme.read_physical_at(0, 0, physical);
     EXPECT_EQ(physical, (std::array<double, 4>{-1e308, 0, 1e308, 0}));
 }
 
@@ -666,7 +667,7 @@ TEST_F(ReaderTest, InfersCompleteRecordsFromAnUnfinishedRecording)
         EXPECT_EQ(reader.record_onsets().size(), 1);
         EXPECT_EQ(reader.sample_count(0), 2);
         std::array<std::int32_t, 3> samples{};
-        EXPECT_EQ(reader.read_at(0, 0, samples), 2);
+        EXPECT_EQ(reader.read_digital_at(0, 0, samples), 2);
         EXPECT_EQ(samples, (std::array<std::int32_t, 3>{-10, 10, 0}));
         ASSERT_EQ(reader.annotations().size(), 1);
         EXPECT_EQ(reader.annotations().front().onset, 500ms);
@@ -711,18 +712,18 @@ TEST_F(ReaderTest, DenseWindowsKeepRowOrderAndCheckRecordEnd)
     const auto ids = reader.select_unique({"B", "A", "B"});
     const TimeRange range{1250ms, 1750ms};
     std::vector<std::vector<std::int32_t>> rows;
-    reader.read(ids, range, rows);
+    reader.read_digital(ids, range, rows);
     const std::vector<std::int32_t> a{5, 6}, b{9, 10};
     EXPECT_EQ(rows, (std::vector{b, a, b}));
 
     const TimeRange across{750ms, 1250ms};
-    reader.read(ids, across, rows);
+    reader.read_digital(ids, across, rows);
     EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{11, 8}, {7, 4}, {11, 8}}));
 
     const auto all = reader.select_unique({"prefix", "A", "B", "suffix"});
     const auto failure = [&](const auto& channels, TimeRange window) {
         try {
-            reader.read(channels, window, rows);
+            reader.read_digital(channels, window, rows);
         }
         catch (const Error& e) {
             return std::pair{e.code(), std::string(e.what())};

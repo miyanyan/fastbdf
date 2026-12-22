@@ -48,7 +48,12 @@ void compare_samples(HDRTYPE* peer, const fastbdf::Reader& reader)
         ASSERT_DOUBLE_EQ(biosig_get_samplerate(peer) / stride, reader.sample_rate(channel));
 
         std::vector<Sample> expected(count);
-        ASSERT_EQ(reader.read_at(channel, 0, expected), count);
+        if constexpr (digital) {
+            ASSERT_EQ(reader.read_digital_at(channel, 0, expected), count);
+        }
+        else {
+            ASSERT_EQ(reader.read_physical_at(channel, 0, expected), count);
+        }
         for (std::size_t i = 0; i < count; ++i) {
             const double value = peer->data.block[channel * rows + i * stride];
             if constexpr (digital)
