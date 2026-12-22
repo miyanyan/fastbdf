@@ -211,9 +211,10 @@ void public_reads(const std::filesystem::path& path)
                     }
                     else {
                         fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, access);
-                        check(reader.read_at(requests.front().first, requests.front().second, result.front()) == 64);
+                        check(reader.read_digital_at(requests.front().first, requests.front().second, result.front()) ==
+                              64);
                         measure([&](unsigned ch, std::size_t offset, Block& out) {
-                            check(reader.read_at(ch, offset, out) == out.size());
+                            check(reader.read_digital_at(ch, offset, out) == out.size());
                         });
                     }
                     check(result == codes);
@@ -438,7 +439,7 @@ void Read(benchmark::State& state)
 
         auto read = [&](unsigned c, std::size_t offset, std::span<std::int32_t> samples) {
             if constexpr (Fast)
-                check(fast->read_at(c, offset, samples) == samples.size());
+                check(fast->read_digital_at(c, offset, samples) == samples.size());
             else
                 edf->read(c, offset, samples);
         };
@@ -452,7 +453,8 @@ void Read(benchmark::State& state)
                     if constexpr (Fast) {
                         fastbdf::Reader first(data.path, fastbdf::AnnotationMode::none);
                         for (unsigned c = 0; c < channels; ++c)
-                            check(first.read_at(c, 0, std::span(samples).subspan(c * screen, screen)) == screen);
+                            check(first.read_digital_at(c, 0, std::span(samples).subspan(c * screen, screen)) ==
+                                  screen);
                     }
                     else {
                         EdfReader first(data.path);
@@ -591,7 +593,7 @@ void ShortReadAcrossRecords(benchmark::State& state)
     fastbdf::Reader reader(path);
     std::array<std::int32_t, 64> out{};
     for (auto _ : state) {
-        check(reader.read_at(0, samples - 32, out) == out.size());
+        check(reader.read_digital_at(0, samples - 32, out) == out.size());
         benchmark::DoNotOptimize(out.data());
         benchmark::ClobberMemory();
     }
@@ -624,6 +626,7 @@ int main(int argc, char** argv)
     register_pair("write", records, Write<true>, Write<false>);
     benchmark::RegisterBenchmark("decode/edf_physical", DecodeSamples<2, double>)->Arg(1024);
     benchmark::RegisterBenchmark("decode/bdf_physical", DecodeSamples<3, double>)->Arg(1024);
+    benchmark::RegisterBenchmark("decode/edf_digital_int16", DecodeSamples<2, std::int16_t>)->Arg(1024);
     benchmark::RegisterBenchmark("decode/edf_digital", DecodeSamples<2, std::int32_t>)->Arg(1024);
     benchmark::RegisterBenchmark("decode/bdf_digital", DecodeSamples<3, std::int32_t>)->Arg(1024);
     register_pair("scan_single", records, Read<true, Work::Single>, Read<false, Work::Single>);

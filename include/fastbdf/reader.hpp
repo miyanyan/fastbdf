@@ -24,13 +24,20 @@
 
 namespace fastbdf
 {
-/// A writable buffer of digital codes (int32_t) or calibrated values (float or double).
+/// A writable buffer for digital codes. Only EDF and EDF+ allow int16_t output.
 template<class R>
-concept SampleOutput = std::convertible_to<R, std::span<std::int32_t>> || std::convertible_to<R, std::span<float>> ||
-                       std::convertible_to<R, std::span<double>>;
+concept DigitalOutput =
+    std::convertible_to<R, std::span<std::int16_t>> || std::convertible_to<R, std::span<std::int32_t>>;
+
+/// A writable buffer for calibrated values in the channel's physical unit.
+template<class R>
+concept PhysicalOutput = std::convertible_to<R, std::span<float>> || std::convertible_to<R, std::span<double>>;
 
 /// Read waveform samples, metadata and annotations from an EDF or BDF file.
 ///
+/// Digital reads return codes clipped to the declared digital range. Physical reads return
+/// calibrated values in signals()[id].unit without converting units.
+/// Index-based reads and cursors return the count copied and leave the rest of the buffer untouched.
 /// Position-independent reads and independent cursors may run concurrently.
 /// Keep the reader alive and at the same address while using its cursors.
 class Reader
@@ -91,11 +98,20 @@ public:
             }
         }
 
-        /// Fill as much of the buffer as possible and advance by the returned sample count.
-        template<SampleOutput R>
-        std::size_t read(R&& out)
+        /// Read digital codes and advance by the number of samples copied.
+        template<DigitalOutput R>
+        std::size_t read_digital(R&& out)
         {
-            auto n = reader_->read_at(id_, position_, std::forward<R>(out));
+            auto n = reader_->read_digital_at(id_, position_, std::forward<R>(out));
+            position_ += n;
+            return n;
+        }
+
+        /// Read calibrated values in the channel's unit and advance by the number copied.
+        template<PhysicalOutput R>
+        std::size_t read_physical(R&& out)
+        {
+            auto n = reader_->read_physical_at(id_, position_, std::forward<R>(out));
             position_ += n;
             return n;
         }
@@ -186,6 +202,13 @@ public:
     std::uint64_t sample_count(std::size_t id) const
     {
         return detail::product(header_.records, channel(id).spec.samples_per_record);
+    }
+
+    /// Number of samples in [begin, end), excluding gaps and time beyond EOF.
+    std::uint64_t sample_count(std::size_t channel, TimeRange range) const
+    {
+        const auto [first, end] = sample_bounds(channel, range);
+        return end - first;
     }
 
     /// Elapsed time from the first record, including gaps.
@@ -287,26 +310,69 @@ public:
 
     Cursor cursor(std::size_t) const&& = delete;
 
+    /// Read EDF or EDF+ codes in their native integer width. BDF and BDF+ require int32_t.
+    std::size_t read_digital_at(std::size_t id, std::uint64_t first, std::span<std::int16_t> out) const
+    {
+        detail::validate_sample_output<std::int16_t>(header_.width);
+        return read_at_impl(id, first, out);
+    }
+
     /// Read digital codes from a zero-based sample index. Return the number copied, or zero at EOF.
     /// An index beyond EOF throws Error. A short read leaves the rest of the buffer untouched.
-    std::size_t read_at(std::size_t id, std::uint64_t first, std::span<std::int32_t> out) const
+    std::size_t read_digital_at(std::size_t id, std::uint64_t first, std::span<std::int32_t> out) const
     {
         return read_at_impl(id, first, out);
     }
 
     /// Read calibrated values in the channel's physical unit and return the number copied.
-    std::size_t read_at(std::size_t id, std::uint64_t first, std::span<double> out) const
+    std::size_t read_physical_at(std::size_t id, std::uint64_t first, std::span<double> out) const
     {
         return read_at_impl(id, first, out);
     }
 
     /// Read calibrated values into a single-precision buffer and return the number copied.
-    std::size_t read_at(std::size_t id, std::uint64_t first, std::span<float> out) const
+    std::size_t read_physical_at(std::size_t id, std::uint64_t first, std::span<float> out) const
     {
         return read_at_impl(id, first, out);
     }
 
-    // TODO: Support tightly packed flat output with channel offsets for mixed-rate windows.
+    /// Fill an exact-size window with native EDF or EDF+ codes.
+    void read_digital(std::size_t channel, TimeRange range, std::span<std::int16_t> out) const
+    {
+        read_channel(channel, range, out);
+    }
+
+    /// Fill exactly one channel's window with digital codes. The buffer must match sample_count(channel, range).
+    void read_digital(std::size_t channel, TimeRange range, std::span<std::int32_t> out) const
+    {
+        read_channel(channel, range, out);
+    }
+
+    /// Fill an exact-size window with single-precision calibrated values.
+    void read_physical(std::size_t channel, TimeRange range, std::span<float> out) const
+    {
+        read_channel(channel, range, out);
+    }
+
+    /// Fill an exact-size window with double-precision calibrated values.
+    void read_physical(std::size_t channel, TimeRange range, std::span<double> out) const
+    {
+        read_channel(channel, range, out);
+    }
+
+    /// Resize a vector to the actual window length and fill it with digital codes.
+    template<DigitalSample T>
+    void read_digital(std::size_t channel, TimeRange range, std::vector<T>& out) const
+    {
+        read_channel(channel, range, out);
+    }
+
+    /// Resize a vector to the actual window length and fill it in the channel's physical unit.
+    template<PhysicalSample T>
+    void read_physical(std::size_t channel, TimeRange range, std::vector<T>& out) const
+    {
+        read_channel(channel, range, out);
+    }
 
     /// Resize out to one row per requested channel and fill each row with digital codes, skipping gaps.
     /// For sparse windows spanning several records, request physically adjacent channels in signals() order to reduce
@@ -519,6 +585,36 @@ private:
 
     using SampleBounds = std::pair<std::uint64_t, std::uint64_t>;
 
+    static void validate_range(TimeRange range)
+    {
+        if (range.begin.count() < 0 || range.end < range.begin) throw Error("Invalid time range");
+    }
+
+    SampleBounds sample_bounds(std::size_t channel, TimeRange range) const
+    {
+        validate_range(range);
+        return {sample_index_at_or_after(channel, range.begin), sample_index_at_or_after(channel, range.end)};
+    }
+
+    template<Sample T>
+    void read_channel(std::size_t channel, TimeRange range, std::vector<T>& out) const
+    {
+        detail::validate_sample_output<T>(header_.width);
+        const auto [first, end] = sample_bounds(channel, range);
+        if (end - first > out.max_size()) throw Error("Requested window too large");
+        out.resize(static_cast<std::size_t>(end - first));
+        read_at_impl(channel, first, std::span(out));
+    }
+
+    template<Sample T>
+    void read_channel(std::size_t channel, TimeRange range, std::span<T> out) const
+    {
+        detail::validate_sample_output<T>(header_.width);
+        const auto [first, end] = sample_bounds(channel, range);
+        if (out.size() != end - first) throw Error("Window output length differs from native sample count");
+        read_at_impl(channel, first, out);
+    }
+
     template<class Rows>
     static auto window_row(Rows& rows, std::size_t i)
     {
@@ -682,7 +778,7 @@ private:
     void window_into(std::span<const std::size_t> signals, TimeRange range, Rows& result) const
     {
         using T = typename decltype(window_row(result, 0))::value_type;
-        if (range.begin.count() < 0 || range.end < range.begin) throw Error("Invalid time range");
+        if (signals.empty()) validate_range(range);
 
         std::vector<SampleBounds> bounds;
         bounds.reserve(signals.size());
@@ -699,8 +795,7 @@ private:
                 continue;
             }
             previous_spr = spr;
-            const auto lo = sample_index_at_or_after(id, range.begin);
-            const auto hi = sample_index_at_or_after(id, range.end);
+            const auto [lo, hi] = sample_bounds(id, range);
             if (hi - lo > std::vector<T>{}.max_size()) throw Error("Requested window too large");
 
             bounds.emplace_back(lo, hi);

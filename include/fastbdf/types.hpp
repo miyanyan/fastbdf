@@ -14,13 +14,17 @@
 
 namespace fastbdf
 {
-/// Signed integer types accepted for digital sample input.
+/// Signed digital samples. Reader accepts int16_t output only for EDF and EDF+.
 template<class T>
 concept DigitalSample = std::same_as<T, std::int16_t> || std::same_as<T, std::int32_t>;
 
 /// Floating-point types for calibrated samples.
 template<class T>
 concept PhysicalSample = std::same_as<T, float> || std::same_as<T, double>;
+
+/// Sample types shared by Reader and Writer.
+template<class T>
+concept Sample = DigitalSample<T> || PhysicalSample<T>;
 
 /// File access strategy selected when opening a reader.
 enum class FileAccess

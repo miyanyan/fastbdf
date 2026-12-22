@@ -1,5 +1,34 @@
 # C++ 读写与格式细节
 
+## 读取单通道时间窗
+
+`reader.read_physical(channel, window, out)` 和 `reader.read_digital(channel, window, out)` 按相对于记录起点的左闭右开时间窗读取。通道索引从 0 开始，跳过注释通道。传入 `std::vector` 时自动调整长度，传入数组或 `std::span` 时长度必须等于 `reader.sample_count(channel, window)`。
+
+```cpp
+#include <chrono>
+#include <cstdint>
+#include <vector>
+
+#include <fastbdf/fastbdf.hpp>
+using namespace std::chrono_literals;
+
+fastbdf::Reader reader("night.bdf");
+auto channel = reader.select_unique("Fp1");
+fastbdf::TimeRange window{30s, 40s};
+std::vector<float> samples;
+reader.read_physical(channel, window, samples);
+const auto& unit = reader.signals()[channel].unit;
+
+std::vector<std::int32_t> codes;
+reader.read_digital(channel, window, codes);
+```
+
+`read_physical` 将标定后的物理值写入 `float` 或 `double` 缓冲区。单位由每个通道的文件头字段 `unit` 指定。Reader 不会将 `mV` 换算为 `uV`，空字段表示单位未知。
+
+`read_digital` 返回按文件头数字范围限幅的数字码。所有格式都可以用 `std::int32_t` 接收。EDF 和 EDF+ 的 `read_digital`、`read_digital_at` 和 `Cursor::read_digital` 还支持 `std::int16_t`，每个样本占 2 字节。BDF 和 BDF+ 的数字码为 24 位，即使标定范围较窄或请求为空，传入 `std::int16_t` 也会抛出 `fastbdf::Error`，保持输出和游标位置不变。
+
+窗口会跳过采集间断，在文件尾截短。样本数量无法证明时间连续。需要恢复实际时间时，先用 `sample_index_at_or_after(channel, window.begin)` 找到首个样本下标，再用 `sample_time` 查询各点时间。按样本下标读取并允许短读时，使用 `read_physical_at` 或 `read_digital_at`。
+
 ## 读取混合采样率的波形
 
 `Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。第三个参数选择文件访问方式，第二个参数独立控制注释的加载时机。映射模式在构造时建立只读内存映射，若失败会抛出异常。请在 Reader 存续期间保持文件内容和长度不变。
@@ -43,7 +72,7 @@ file.read_physical_into(ids, {0s, 1s}, rows);
 
 `file.signals()` 按文件顺序列出波形通道，`file.signals()[id].label` 就是该 ID 的标签。跨多条记录读取少数通道时，优先按 ID 升序请求物理相邻的通道。例如，显示顺序为 `[3, 2, 1, 0]` 时，可以按 `[0, 1, 2, 3]` 读取，再反向遍历结果。EDF+/BDF+ 的注释通道不占波形 ID，所以相邻 ID 在文件中也可能隔着注释区。
 
-EDF 和 BDF 共用编译期 SIMD 开关。x86-64 默认使用 SSE2。EDF 在 16 位通道中限幅后扩展，BDF 先解包 24 位样本再限幅。AVX2 编译目标还能每次标定四个双精度物理量。对于 BDF，目标支持 SSSE3 时可用字节重排指令解包，例如 GCC 或 Clang 的 `-mssse3`。支持 `/arch:SSE4.2` 的 MSVC 可用该选项启用字节重排。部署机器须支持构建时指定的目标。其他架构使用普通 C++ 实现。要关闭显式 SIMD，可在配置 fastbdf 时设置 CMake 选项 `-DFASTBDF_USE_SIMD=OFF`，或在直接使用头文件时定义 `FASTBDF_USE_SIMD=0`。由于 fastbdf 是纯头文件库，同一程序中包含它的翻译单元应使用一致的 SIMD 设置和目标指令集。
+EDF 和 BDF 共用编译期 SIMD 开关。x86-64 默认使用 SSE2。EDF 在 16 位通道中限幅，输出为 `std::int16_t` 时省去扩展步骤，BDF 先解包 24 位样本再限幅。AVX2 编译目标还能每次标定四个双精度物理量。对于 BDF，目标支持 SSSE3 时可用字节重排指令解包，例如 GCC 或 Clang 的 `-mssse3`。支持 `/arch:SSE4.2` 的 MSVC 可用该选项启用字节重排。部署机器须支持构建时指定的目标。其他架构使用普通 C++ 实现。要关闭显式 SIMD，可在配置 fastbdf 时设置 CMake 选项 `-DFASTBDF_USE_SIMD=OFF`，或在直接使用头文件时定义 `FASTBDF_USE_SIMD=0`。由于 fastbdf 是纯头文件库，同一程序中包含它的翻译单元应使用一致的 SIMD 设置和目标指令集。
 
 对于已有的样本，`file.sample_time(id, index)` 返回相对于第一条记录的精确采样时间，包含记录间断。结果由 `std::chrono::nanoseconds` 类型的 `whole_nanoseconds` 和额外的 `numerator / denominator` 纳秒组成。例如，1 秒记录内有 3 个样本时，下标 1 对应 333,333,333 个整纳秒加 1/3 纳秒。
 
@@ -51,10 +80,10 @@ EDF 和 BDF 共用编译期 SIMD 开关。x86-64 默认使用 SSE2。EDF 在 16 
 std::array<std::int32_t, 4096> chunk;
 auto cursor = file.cursor(ids[0]);
 cursor.seek(-512, std::ios_base::end);  // 该通道至少有 512 个样本
-auto n = cursor.read(chunk);    // 只使用 chunk 的前 n 个元素
+auto n = cursor.read_digital(chunk);    // 只使用 chunk 的前 n 个元素
 ```
 
-`file.read_at(id, first, out)` 支持按绝对位置并发读取。`out` 可以是可写数组、`std::vector` 或 `std::span`；`std::int32_t` 接收数字码，`double` 接收物理值。返回值是实际读取的样本数。每个 `Cursor` 独立维护位置，支持 `seek/tell/rewind`。游标借用 Reader，须在 Reader 移动或销毁前结束使用。多个游标可以独立读取同一通道。
+`file.read_digital_at(id, first, out)` 和 `file.read_physical_at(id, first, out)` 支持按绝对样本下标并发读取。顺序读取用 `cursor.read_digital(out)` 或 `cursor.read_physical(out)`。`out` 可以是可写数组、`std::vector` 或 `std::span`。这四个方法都返回实际读取的样本数。短读时只使用返回数量对应的前缀，尾部保留原值。每个 `Cursor` 独立维护位置，支持 `seek/tell/rewind`。游标借用 Reader，须在 Reader 移动或销毁前结束使用。多个游标可以独立读取同一通道。
 
 ## 读取到矩阵
 
@@ -185,7 +214,7 @@ Writer 析构时会尝试调用 `close()`，即使正在因异常展开栈也会
 
 ## 格式与兼容行为
 
-在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_samples` 或 `write_signals` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select_unique(fastbdf::bdf_status::label)` 和整数版 `read_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
+在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_samples` 或 `write_signals` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select_unique(fastbdf::bdf_status::label)` 和 `read_digital_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
 
 | 能力 | 行为 |
 |---|---|

@@ -51,6 +51,15 @@ auto owned_array(std::unique_ptr<T[]> data, std::size_t size)
     return nb::ndarray<Framework, T, nb::ndim<1>, nb::c_contig, nb::device::cpu>(data.release(), {size}, owner);
 }
 
+template<Sample T>
+std::size_t read_samples_at(const Reader& reader, std::size_t id, std::uint64_t start, std::span<T> out)
+{
+    if constexpr (PhysicalSample<T>)
+        return reader.read_physical_at(id, start, out);
+    else
+        return reader.read_digital_at(id, start, out);
+}
+
 template<class T, class Output>
 void fill_window(const Reader& reader, const std::vector<std::size_t>& ids, TimeRange range, Output& out)
 {
@@ -142,7 +151,7 @@ public:
         auto buffer = std::span<T>(out.data(), out.size());
 
         nb::gil_scoped_release release;
-        return reader->read_at(channel_id(*reader, channel), start, buffer);
+        return read_samples_at(*reader, channel_id(*reader, channel), start, buffer);
     }
 
     template<class T>
@@ -158,7 +167,7 @@ public:
         const auto size = static_cast<std::size_t>(length);
         auto fill = [&](std::span<T> output) {
             nb::gil_scoped_release release;
-            reader->read_at(id, start, output);
+            read_samples_at(*reader, id, start, output);
         };
         if constexpr (std::is_same_v<T, std::int32_t>) {
             // NumPy can request transparent huge pages for large arrays on Linux.

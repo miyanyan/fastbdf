@@ -39,7 +39,8 @@ void check_codes(const std::filesystem::path& path, const RecordingInfo& info, c
             int n = static_cast<int>(info.signals[c].samples_per_record);
             std::vector<std::int32_t> fast(n);
             Codes ref(n);
-            ASSERT_EQ(reader.read_at(c, r * info.signals[c].samples_per_record, fast), fast.size()) << "read count";
+            ASSERT_EQ(reader.read_digital_at(c, r * info.signals[c].samples_per_record, fast), fast.size())
+                << "read count";
             ASSERT_EQ(edfread_digital_samples(hdr->handle, static_cast<int>(c), n, ref.data()), n) << "read count";
 
             for (int i = 0; i < n; ++i) {

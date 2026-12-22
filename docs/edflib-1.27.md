@@ -12,7 +12,7 @@
 | `edfopen_file_writeonly` | 准备 `RecordingInfo` 及其通道，然后 `Writer::create(path, info)` | **互验**。上游写 EDF+/BDF+，fastbdf 还可写经典格式。 |
 | `edfopen_file_writeonly_with_params` | 对每个通道调用 `info.add_signal(SignalSpec{...})`，设置相同单位和对称物理范围后创建 Writer | **待验**。上游会生成从 `chan. 1` 起的标签；C++ 调用方显式给出标签。尚无两种创建方式的头部对照。 |
 | `edfclose_file` | Reader 随对象销毁关闭，Writer 提供 `close()` | **互验**正常文件收尾。Writer 在析构时尝试收尾，显式调用 `close()` 可捕获错误。 |
-| `edfread_digital_samples`、`edfread_physical_samples` | `Reader::Cursor::read`、`Reader::read_at`，输出元素类型为 `std::int32_t` 或 `double` | **互验**。逐通道比较原始数字值和标定后的物理值，覆盖 16/24 位；跨记录短读另有预期样本断言。见 `verify`、`verify_external`。 |
+| `edfread_digital_samples`、`edfread_physical_samples` | `Cursor::read_digital`、`Cursor::read_physical`、`Reader::read_digital_at` 和 `Reader::read_physical_at` | **互验**。逐通道比较原始数字值和标定后的物理值，覆盖 16/24 位；跨记录短读另有预期样本断言。见 `verify`、`verify_external`。 |
 | `edfseek`、`edftell`、`edfrewind` | `reader.cursor(id)` 的 `seek/tell/rewind` | **原生**：相对定位、回绕、越界、独立游标。**差异**：上游把超出范围的位置夹到文件首尾，C++ 游标抛出异常。**待验**：对同一混合采样率文件交错执行定位和读取，逐步比较返回位置与样本。 |
 | `edflib_is_file_used`、`edflib_get_number_of_open_files`、`edflib_get_handle` | 由应用自行跟踪打开的文件 | **有意差异**。上游查询进程内 EDFlib 的全局表；fastbdf 不提供句柄注册或枚举接口。 |
 | `edflib_version` | 包版本见 CMake 项目版本；测试调用上游函数确认返回 127 | **差异**。fastbdf 没有返回 EDFlib 版本号的公共 C++ 函数。 |
