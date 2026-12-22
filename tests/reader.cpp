@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <barrier>
 #include <chrono>
@@ -171,6 +172,66 @@ TEST_F(ReaderTest, InvalidSingleChannelWindowLeavesOutputUnchanged)
         EXPECT_THROW(reader.read_physical_into({}, invalid, rows), Error);
     }
     EXPECT_EQ(out, (std::vector<float>{42, 42}));
+}
+
+TEST_F(ReaderTest, ReadsNativeEdfCodesAcrossRecordsAndAtEof)
+{
+    for (auto format : {Format::edf, Format::edf_plus}) {
+        RecordingInfo info{.format = format};
+        info.add_signal({.label = "A", .sample_rate_hz = 9});
+        auto writer = Writer::create(path, info);
+        const std::array<std::int16_t, 9> codes{-32768, -100, -1, 0, 1, 7, 8, 9, 32767};
+        writer.write_record(codes);
+        writer.write_record(codes);
+        writer.close();
+        for (auto access : {FileAccess::positional, FileAccess::mapped}) {
+            Reader reader(path, AnnotationMode::none, access);
+            std::vector<std::int16_t> out;
+            reader.read(0, {0s, 2s}, out);
+            ASSERT_EQ(out.size(), 18u);
+            EXPECT_TRUE(std::ranges::equal(std::span(out).first(9), codes));
+            EXPECT_TRUE(std::ranges::equal(std::span(out).last(9), codes));
+            std::array<std::int16_t, 9> row{};
+            reader.read(0, {1s, 2s}, std::span(row));
+            EXPECT_EQ(row, codes);
+
+            std::int16_t tail[]{42, 42, 42};
+            EXPECT_EQ(reader.read_at(0, 16, tail), 2u);
+            EXPECT_EQ(tail[0], 9);
+            EXPECT_EQ(tail[1], 32767);
+            EXPECT_EQ(tail[2], 42);
+            auto cursor = reader.cursor(0);
+            cursor.seek(8);
+            EXPECT_EQ(cursor.read(tail), 3u);
+            EXPECT_EQ(cursor.tell(), 11u);
+            EXPECT_EQ(tail[1], -32768);
+        }
+    }
+}
+
+TEST_F(ReaderTest, RejectsInt16ForBdfBeforeResizingOrAdvancing)
+{
+    for (auto format : {Format::bdf, Format::bdf_plus}) {
+        RecordingInfo info{.format = format};
+        info.add_signal({.label = "A", .digital_range = DigitalRange{-10, 10}, .sample_rate_hz = 2});
+        auto writer = Writer::create(path, info);
+        writer.write_record(std::array<std::int32_t, 2>{1, 2});
+        writer.close();
+        Reader reader(path);
+        std::vector<std::int16_t> out{42, 43, 44};
+        const auto original = out;
+        EXPECT_ERROR_CODE(reader.read(0, {0s, 1s}, out), Errc::invalid_argument);
+        EXPECT_ERROR_CODE(reader.read(0, {0s, 1s}, std::span(out).first(2)), Errc::invalid_argument);
+        EXPECT_ERROR_CODE(reader.read(0, {0s, 0s}, out), Errc::invalid_argument);
+        EXPECT_ERROR_CODE((void)reader.read_at(0, 2, out), Errc::invalid_argument);
+        auto cursor = reader.cursor(0);
+        EXPECT_ERROR_CODE((void)cursor.read(out), Errc::invalid_argument);
+        EXPECT_EQ(cursor.tell(), 0u);
+        EXPECT_EQ(out, original);
+        std::array<std::int32_t, 2> wide{};
+        EXPECT_EQ(cursor.read(wide), 2u);
+        EXPECT_EQ(wide, (std::array<std::int32_t, 2>{1, 2}));
+    }
 }
 
 TEST_F(ReaderTest, CountsFractionalRateSamplesAtExactBoundaries)

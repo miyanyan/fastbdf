@@ -51,10 +51,11 @@ concept CanReadSamples = requires(Reader& reader, Reader::Cursor& cursor, R&& ou
     cursor.read(std::forward<R>(out));
     reader.read(0, TimeRange{}, std::forward<R>(out));
 };
-static_assert(CanReadSamples<std::int32_t (&)[2]> && CanReadSamples<std::vector<double>&> &&
-              CanReadSamples<std::span<double, 2>> && CanReadSamples<std::array<float, 2>&>);
+static_assert(CanReadSamples<std::array<std::int16_t, 2>&> && CanReadSamples<std::int32_t (&)[2]> &&
+              CanReadSamples<std::vector<double>&> && CanReadSamples<std::span<double, 2>> &&
+              CanReadSamples<std::array<float, 2>&>);
 static_assert(!CanReadSamples<std::span<const double>> && !CanReadSamples<std::vector<double>> &&
-              !CanReadSamples<std::span<const float>> && !CanReadSamples<std::array<std::int16_t, 2>&>);
+              !CanReadSamples<std::span<const float>> && !CanReadSamples<std::array<std::uint16_t, 2>&>);
 
 template<class R>
 concept CanWriteSamples = requires(Writer& w, const R& samples) {
@@ -1000,6 +1001,11 @@ TEST(SampleCodec, DecodesUnpaddedRowsAcrossBlockBoundaries)
                 detail::decode(width, input, std::span(out), spec);
                 detail::decode(width, input, std::span(physical), spec);
                 detail::decode(width, input, std::span(single), spec);
+                if (width == 2) {
+                    std::vector<std::int16_t> narrow(n);
+                    detail::decode(width, input, std::span(narrow), spec);
+                    EXPECT_TRUE(std::ranges::equal(narrow, out));
+                }
                 for (std::size_t i = 0; i < n; ++i) {
                     const auto clipped = std::clamp(codes[i], digital.min, digital.max);
                     EXPECT_EQ(out[i], clipped);

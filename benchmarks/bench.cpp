@@ -624,6 +624,7 @@ int main(int argc, char** argv)
     register_pair("write", records, Write<true>, Write<false>);
     benchmark::RegisterBenchmark("decode/edf_physical", DecodeSamples<2, double>)->Arg(1024);
     benchmark::RegisterBenchmark("decode/bdf_physical", DecodeSamples<3, double>)->Arg(1024);
+    benchmark::RegisterBenchmark("decode/edf_digital_int16", DecodeSamples<2, std::int16_t>)->Arg(1024);
     benchmark::RegisterBenchmark("decode/edf_digital", DecodeSamples<2, std::int32_t>)->Arg(1024);
     benchmark::RegisterBenchmark("decode/bdf_digital", DecodeSamples<3, std::int32_t>)->Arg(1024);
     register_pair("scan_single", records, Read<true, Work::Single>, Read<false, Work::Single>);

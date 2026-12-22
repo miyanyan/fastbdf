@@ -24,14 +24,11 @@
 
 namespace fastbdf
 {
-/// Digital codes or calibrated physical values supported by Reader.
-template<class T>
-concept ReadSample = std::same_as<T, std::int32_t> || PhysicalSample<T>;
-
-/// A writable buffer of digital codes (int32_t) or calibrated values (float or double).
+/// A writable buffer of digital codes or calibrated values. Only EDF and EDF+ allow int16_t output.
 template<class R>
-concept SampleOutput = std::convertible_to<R, std::span<std::int32_t>> || std::convertible_to<R, std::span<float>> ||
-                       std::convertible_to<R, std::span<double>>;
+concept SampleOutput =
+    std::convertible_to<R, std::span<std::int16_t>> || std::convertible_to<R, std::span<std::int32_t>> ||
+    std::convertible_to<R, std::span<float>> || std::convertible_to<R, std::span<double>>;
 
 /// Read waveform samples, metadata and annotations from an EDF or BDF file.
 ///
@@ -298,6 +295,13 @@ public:
 
     Cursor cursor(std::size_t) const&& = delete;
 
+    /// Read EDF or EDF+ codes in their native integer width. BDF and BDF+ require int32_t.
+    std::size_t read_at(std::size_t id, std::uint64_t first, std::span<std::int16_t> out) const
+    {
+        detail::validate_sample_output<std::int16_t>(header_.width);
+        return read_at_impl(id, first, out);
+    }
+
     /// Read digital codes from a zero-based sample index. Return the number copied, or zero at EOF.
     /// An index beyond EOF throws Error. A short read leaves the rest of the buffer untouched.
     std::size_t read_at(std::size_t id, std::uint64_t first, std::span<std::int32_t> out) const
@@ -317,6 +321,12 @@ public:
         return read_at_impl(id, first, out);
     }
 
+    /// Fill an exact-size window with native EDF or EDF+ codes.
+    void read(std::size_t channel, TimeRange range, std::span<std::int16_t> out) const
+    {
+        read_channel(channel, range, out);
+    }
+
     /// Fill exactly one channel's window with digital codes. The buffer must match sample_count(channel, range).
     void read(std::size_t channel, TimeRange range, std::span<std::int32_t> out) const
     {
@@ -330,9 +340,10 @@ public:
     void read(std::size_t channel, TimeRange range, std::span<double> out) const { read_channel(channel, range, out); }
 
     /// Resize a vector to the actual window length. Pass a span to require an exact size instead.
-    template<ReadSample T>
+    template<Sample T>
     void read(std::size_t channel, TimeRange range, std::vector<T>& out) const
     {
+        detail::validate_sample_output<T>(header_.width);
         const auto [first, end] = sample_bounds(channel, range);
         if (end - first > out.max_size()) throw Error("Requested window too large");
         out.resize(static_cast<std::size_t>(end - first));
@@ -561,9 +572,10 @@ private:
         return {sample_index_at_or_after(channel, range.begin), sample_index_at_or_after(channel, range.end)};
     }
 
-    template<ReadSample T>
+    template<Sample T>
     void read_channel(std::size_t channel, TimeRange range, std::span<T> out) const
     {
+        detail::validate_sample_output<T>(header_.width);
         const auto [first, end] = sample_bounds(channel, range);
         if (out.size() != end - first) throw Error("Window output length differs from native sample count");
         read_at_impl(channel, first, out);
