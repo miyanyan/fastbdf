@@ -15,6 +15,15 @@
 namespace fastbdf::detail
 {
 
+// Check the file width even for empty reads, before resizing any caller-owned output.
+template<Sample T>
+inline void validate_sample_output(unsigned width)
+{
+    if constexpr (std::same_as<T, std::int16_t>) {
+        if (width != edf_spec.sample_bytes) throw Error("BDF digital output requires int32_t");
+    }
+}
+
 template<std::size_t Width>
 constexpr std::int32_t load_signed_le(const unsigned char* ptr)
 {
@@ -68,19 +77,24 @@ inline bool scale_preserves_endpoints(PhysicalRange physical, double codes, doub
 template<std::size_t Width, bool FullRange, bool ExactEndpoints, class T>
 inline void decode_linear_samples(const unsigned char* ptr, std::span<T> out, const SignalSpec& signal, double gain)
 {
+    if constexpr (Width == edf_spec.sample_bytes && FullRange && std::same_as<T, std::int16_t> &&
+                  std::endian::native == std::endian::little) {
+        if (!out.empty()) std::memcpy(out.data(), ptr, out.size_bytes());
+        return;
+    }
     const auto n = decode_sample_blocks<Width, FullRange, ExactEndpoints>(ptr, out, signal, gain);
     if (n == out.size()) return;
     const auto digital = *signal.digital_range;
     const auto physical = signal.physical_range;
     unpack_samples<Width>(ptr + n * Width, out.subspan(n), [&](std::int32_t raw) {
-        if constexpr (!ExactEndpoints && !std::is_same_v<T, std::int32_t>) {
+        if constexpr (!ExactEndpoints && PhysicalSample<T>) {
             if (raw <= digital.min) return physical.min;
             if (raw >= digital.max) return physical.max;
         }
         else if constexpr (!FullRange) {
             raw = std::clamp(raw, digital.min, digital.max);
         }
-        if constexpr (std::is_same_v<T, std::int32_t>) {
+        if constexpr (DigitalSample<T>) {
             return raw;
         }
         else {
@@ -105,7 +119,8 @@ inline void decode_linear(const unsigned char* ptr, std::span<T> out, const Sign
 template<std::size_t Width, class T, class Apply>
 inline void with_sample_decoder(const SignalSpec& signal, std::size_t count, Apply apply)
 {
-    if constexpr (std::is_same_v<T, std::int32_t>) {
+    if constexpr (DigitalSample<T>) {
+        validate_sample_output<T>(Width);
         apply([&](const unsigned char* ptr, std::span<T> out) { decode_linear<Width, true>(ptr, out, signal, 1); });
     }
     else {
