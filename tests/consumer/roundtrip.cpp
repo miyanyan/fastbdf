@@ -18,10 +18,10 @@ int main()
     fastbdf::write("complete.bdf", samples, 3, {.labels = {"EEG"}});
     fastbdf::Reader complete("complete.bdf");
     std::array<std::int32_t, 3> codes{};
-    if (complete.read_at(complete.select_unique("EEG"), 0, codes) != samples.size() || codes != samples) return 1;
+    if (complete.read_at(complete.select("EEG"), 0, codes) != samples.size() || codes != samples) return 1;
 
     fastbdf::Reader reader("consumer.bdf");
     std::array<std::int32_t, 3> result{};
-    const auto count = reader.read_at(reader.select_unique("EEG"), 0, result);
+    const auto count = reader.read_at(reader.select("EEG"), 0, result);
     return count == samples.size() && result == samples ? 0 : 1;
 }

@@ -168,7 +168,7 @@ struct SignalSpec
     std::uint32_t samples_per_record{};
 
     /// Append this signal after the other waveforms. Write signed 24-bit codes
-    /// as int32_t samples and use reader.select_unique(bdf_status::label) to read them.
+    /// as int32_t samples and use reader.select(bdf_status::label) to read them.
     static SignalSpec bdf_status(double sample_rate_hz)
     {
         constexpr auto range = detail::bdf_spec.digital_range;

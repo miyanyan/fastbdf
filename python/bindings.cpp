@@ -41,7 +41,7 @@ using Channel = std::variant<std::size_t, std::string>;
 std::size_t channel_id(const Reader& reader, const Channel& channel)
 {
     if (auto id = std::get_if<std::size_t>(&channel)) return *id;
-    return reader.select_unique(std::get<std::string>(channel));
+    return reader.select(std::get<std::string>(channel));
 }
 
 template<class Framework = nb::numpy, class T>
@@ -149,7 +149,7 @@ public:
         const auto size = static_cast<std::size_t>(length);
         auto fill = [&](std::span<T> output) {
             nb::gil_scoped_release release;
-            reader->read_at(id, start, output);
+            if (reader->read_at(id, start, output) != output.size()) throw Error("Incomplete channel read", Errc::io);
         };
         if constexpr (std::is_same_v<T, std::int32_t>) {
             // NumPy can request transparent huge pages for large arrays on Linux.
@@ -190,7 +190,7 @@ public:
         std::vector<size_t> channels;
         channels.reserve(labels.size());
         for (const auto& label : labels)
-            channels.push_back(reader->select_unique(label));
+            channels.push_back(reader->select(label));
         return channels;
     }
 
