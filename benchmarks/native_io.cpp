@@ -47,7 +47,7 @@ long long fast(const char* path, int seconds, std::span<double> output)
     auto begin = Clock::now();
     {
         fastbdf::Reader reader(path);
-        reader.read_physical_into(ids, {{}, std::chrono::seconds{seconds}}, view);
+        reader.read(ids, {{}, std::chrono::seconds{seconds}}, view);
     }
     return elapsed(begin);
 }

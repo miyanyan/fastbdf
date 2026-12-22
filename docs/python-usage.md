@@ -101,7 +101,7 @@ To keep recording despite non-finite samples, use `fastbdf.Writer(path, info, no
 
 `read_physical("EEG", dtype=np.float32)` and `read_physical_window(..., dtype=np.float32)` calibrate in double precision and write single-precision samples directly. Both EDF and BDF support this option. The default is `float64`.
 
-`read_digital_into` fills a writable, aligned, contiguous `int32` array. For physical samples, `read_physical_into` and `read_physical_window_into` take the precision from the output array (`float32` or `float64`). For equal-length channels, `read_physical_window_into` fills a channels × samples matrix. Select by index if a label occurs more than once.
+`read_digital_into` fills a writable, aligned, contiguous `int32` array. For physical samples, `read_physical_into` and `read_physical_window_into` take the precision from the output array (`float32` or `float64`). For channels with the same sampling rate, `read_physical_window_into` fills a channels × samples matrix. Select by index if a label occurs more than once.
 
 Use `enumerate(reader.signals)` to see waveform channel IDs and properties in file order. When reading a few channels across several records, requesting physically adjacent channels in ascending ID order can reduce I/O calls. Output rows always follow the requested order.
 

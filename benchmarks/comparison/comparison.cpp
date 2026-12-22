@@ -211,7 +211,7 @@ void measure(benchmark::State& state, const Fixture& input, const Reference& ref
             if (duration) {
                 auto read = [&]<class T>(std::vector<T>& out) {
                     auto view = fastbdf::MatrixView<T>::row_major(out, channels, width);
-                    file.read_physical_into(ids, {{}, seconds{duration}}, view);
+                    file.read(ids, {{}, seconds{duration}}, view);
                 };
                 if (f32)
                     read(narrow);

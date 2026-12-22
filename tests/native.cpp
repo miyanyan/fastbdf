@@ -161,16 +161,16 @@ TEST_P(ClassicFormats, FillsMatrixWindowsInRequestedChannelOrder)
     const std::array<std::size_t, 3> ids{1, 0, 1};
     const TimeRange range{500ms, 1500ms};
     std::vector<std::vector<std::int32_t>> reference;
-    reader.read_digital_into(ids, range, reference);
+    reader.read(ids, range, reference);
     std::vector<std::int32_t> rows(ids.size() * samples);
     std::vector<double> columns(ids.size() * samples);
     std::vector<float> padded(8 * samples, 9000);
     auto expected_padded = padded;
-    reader.read_digital_into(ids, range, MatrixView<std::int32_t>::row_major(rows, ids.size(), samples));
-    reader.read_physical_into(ids, range, MatrixView<double>::column_major(columns, ids.size(), samples));
-    reader.read_physical_into(ids, range,
-                              MatrixView<float>::strided(std::span(padded).subspan(1), ids.size(), samples,
-                                                         MatrixStrides{.channel = 2, .sample = 8}));
+    reader.read(ids, range, MatrixView<std::int32_t>::row_major(rows, ids.size(), samples));
+    reader.read(ids, range, MatrixView<double>::column_major(columns, ids.size(), samples));
+    reader.read(ids, range,
+                MatrixView<float>::strided(std::span(padded).subspan(1), ids.size(), samples,
+                                           MatrixStrides{.channel = 2, .sample = 8}));
     for (std::size_t c = 0; c < ids.size(); ++c) {
         ASSERT_EQ(reference[c].size(), samples);
         for (std::size_t s = 0; s < samples; ++s) {
@@ -200,9 +200,9 @@ TEST_P(ClassicFormats, ReadsHalfOpenMixedRateWindows)
     Reader file(path);
     auto ids = file.select_unique({"Temp", "EEG"});
     std::vector<std::vector<std::int32_t>> data;
-    file.read_digital_into(ids, {250ms, 1s}, data);
+    file.read(ids, {250ms, 1s}, data);
     EXPECT_EQ(data, (std::vector<std::vector<std::int32_t>>{{21}, {0, 1, 9, 10}})) << "half-open mixed-rate window";
-    file.read_digital_into(ids, {500ms, 500ms}, data);
+    file.read(ids, {500ms, 500ms}, data);
     EXPECT_EQ(data, std::vector<std::vector<std::int32_t>>(2)) << "empty window";
 }
 
@@ -235,7 +235,7 @@ TEST_P(ClassicFormats, RejectsInvalidChannelAndWindow)
     EXPECT_THROW(file.select_unique("absent"), Error);
     EXPECT_THROW(file.read_at(2, 0, x), Error);
     std::vector<std::vector<std::int32_t>> rows;
-    EXPECT_THROW(file.read_digital_into(ids, {2s, 1s}, rows), Error);
+    EXPECT_THROW(file.read(ids, {2s, 1s}, rows), Error);
 }
 
 TEST_P(ClassicFormats, SupportsConcurrentReads)
@@ -329,7 +329,7 @@ TEST_F(NativeTest, LongRecording)
     EXPECT_EQ(start, info.record_duration * last_in_range) << "last representable start";
     EXPECT_THROW(reader.record_start(last_in_range + 1), Error);
     std::vector<std::vector<std::int32_t>> rows;
-    reader.read_digital_into(std::array<std::size_t, 1>{0}, {start, (std::chrono::nanoseconds::max)()}, rows);
+    reader.read(std::array<std::size_t, 1>{0}, {start, (std::chrono::nanoseconds::max)()}, rows);
     EXPECT_EQ(rows, std::vector<std::vector<std::int32_t>>{{static_cast<std::int32_t>(last_in_range)}})
         << "window at nanosecond limit";
 
@@ -438,7 +438,7 @@ TEST_F(NativeTest, WriteSamples)
 
     Reader reader(path);
     std::vector<std::vector<std::int32_t>> rows;
-    reader.read_digital_into(reader.select_unique({"A", "B"}), {0s, 2s}, rows);
+    reader.read(reader.select_unique({"A", "B"}), {0s, 2s}, rows);
     EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{-20, 30, -50, 50}, {-100, 100, 50, -50}}))
         << "typed channel writes";
 }
@@ -605,10 +605,10 @@ TEST_F(NativeTest, RoundTripsLargeRecordsAndReadsShortAndFullWindows)
         EXPECT_EQ(edge[0], 42);
         EXPECT_EQ(edge[1], -23);
         std::vector<std::vector<std::int32_t>> rows;
-        reader.read_digital_into(reader.select_unique({"A", "B"}), {1s, 1s + 1ns}, rows);
+        reader.read(reader.select_unique({"A", "B"}), {1s, 1s + 1ns}, rows);
         EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{17}, {-23}}));
 
-        reader.read_digital_into(reader.select_unique({"A", "B"}), {0s, 2s}, rows);
+        reader.read(reader.select_unique({"A", "B"}), {0s, 2s}, rows);
         for (std::size_t channel = 0; channel < 2; ++channel) {
             const auto expected = std::span(data).subspan(channel * rate, rate);
             ASSERT_EQ(rows[channel].size(), 2 * rate);
@@ -804,7 +804,7 @@ TEST_F(NativeTest, ResolvesDigitalRangesFromFinalFormat)
         EXPECT_EQ(limited.min, -100);
         EXPECT_EQ(limited.max, 100);
         std::vector<std::vector<std::int32_t>> rows;
-        reader.read_digital_into(reader.select_unique({"full", "limited"}), {0s, 1s}, rows);
+        reader.read(reader.select_unique({"full", "limited"}), {0s, 1s}, rows);
         EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{full.max}, {limited.min}}));
     }
 }

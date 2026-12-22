@@ -51,15 +51,6 @@ auto owned_array(std::unique_ptr<T[]> data, std::size_t size)
     return nb::ndarray<Framework, T, nb::ndim<1>, nb::c_contig, nb::device::cpu>(data.release(), {size}, owner);
 }
 
-template<class T, class Output>
-void fill_window(const Reader& reader, const std::vector<std::size_t>& ids, TimeRange range, Output& out)
-{
-    if constexpr (PhysicalSample<T>)
-        reader.read_physical_into(ids, range, out);
-    else
-        reader.read_digital_into(ids, range, out);
-}
-
 std::chrono::nanoseconds nanoseconds_from_seconds(double seconds)
 {
     const auto rounded = std::round(static_cast<long double>(seconds) * 1'000'000'000);
@@ -188,7 +179,7 @@ public:
 
         auto matrix = MatrixView<T>::row_major({out.data(), out.size()}, out.shape(0), out.shape(1));
         nb::gil_scoped_release release;
-        fill_window<T>(*reader, channels, range, matrix);
+        reader->read(channels, range, matrix);
     }
 
     const std::vector<size_t>& channel_ids(const std::vector<size_t>& ids) const { return ids; }
@@ -223,8 +214,7 @@ public:
             }
             if (mixed_rates)
                 throw nb::value_error("Selected channels have different sampling rates; pass as_list=True");
-            columns = reader->sample_index_at_or_after(channels.front(), range.end) -
-                      reader->sample_index_at_or_after(channels.front(), range.begin);
+            columns = reader->sample_count(channels.front(), range);
         }
         if (out.is_none()) {
             if (columns && channels.size() > std::vector<T>{}.max_size() / columns)
@@ -236,7 +226,7 @@ public:
                 nb::gil_scoped_release release;
                 data = std::make_unique_for_overwrite<T[]>(size ? size : 1);
                 auto matrix = MatrixView<T>::row_major({data.get(), size}, channels.size(), samples);
-                fill_window<T>(*reader, channels, range, matrix);
+                reader->read(channels, range, matrix);
             }
             nb::capsule owner(data.get(), [](void* p) noexcept { delete[] static_cast<T*>(p); });
             return Matrix<T>(data.release(), {channels.size(), samples}, owner).cast();
@@ -263,9 +253,7 @@ public:
         {
             nb::gil_scoped_release release;
             for (auto channel : channels) {
-                const auto first = reader->sample_index_at_or_after(channel, range.begin);
-                const auto last = reader->sample_index_at_or_after(channel, range.end);
-                const auto count = last - first;
+                const auto count = reader->sample_count(channel, range);
                 if (count > std::vector<T>{}.max_size()) throw Error("Requested window too large");
 
                 // Give empty arrays a valid address too. Each row has its own lifetime in Python.
@@ -273,7 +261,7 @@ public:
                 rows.emplace_back(data.get(), static_cast<size_t>(count));
                 storage.push_back(std::move(data));
             }
-            fill_window<T>(*reader, channels, range, rows);
+            reader->read(channels, range, rows);
         }
 
         return arrays.views(storage, rows);
@@ -333,7 +321,7 @@ void bind_windows(nb::class_<PythonReader>& cls, nb::arg selection, nb::arg star
                 self.window_into(self.channel_ids(channels), window_range(begin, end), out);
             },
             selection, kw..., start, stop, "out"_a.noconvert(),
-            "Fill a writable C-contiguous matrix in request order. Each selected channel must have "
+            "Fill a writable C-contiguous matrix in request order. Channels must share a sampling rate and have "
             "out.shape[1] native samples in [start, stop).");
     };
     bind_into.template operator()<Sample>();
