@@ -179,7 +179,7 @@ int main()
 }
 ```
 
-C++ 的 `read` 将标定后的物理值写入 `float` 或 `double` 缓冲区，将数字码写入 `std::int32_t` 缓冲区。单通道传入索引，多通道传入索引序列。vector 会自动调整大小。复用固定存储时，可以传入互不重叠的 span，每行长度须为 `reader.sample_count(channel, window)`。
+C++ 的 `read` 将标定后的物理值写入 `float` 或 `double` 缓冲区，将数字码写入 `std::int32_t` 缓冲区。EDF 和 EDF+ 还支持 `std::int16_t` 数字输出。BDF 和 BDF+ 的 24 位数字码须用 `std::int32_t` 接收。单通道传入索引，多通道传入索引序列。vector 会自动调整大小。复用固定存储时，可以传入互不重叠的 span，每行长度须为 `reader.sample_count(channel, window)`。
 
 当各通道采样率相同，可向 `read` 直接传入 `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)`。按采样点交错存储时用 `column_major`，有填充或需要写入子矩阵时用 `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})`。两个步长均以元素为单位。混合采样率使用逐通道输出。
 

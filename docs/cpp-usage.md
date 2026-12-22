@@ -2,7 +2,7 @@
 
 ## 读取单通道时间窗
 
-`reader.read(channel, window, out)` 按相对于记录起点的左闭右开时间窗读取。通道索引从 0 开始，跳过注释通道。传入 `std::vector` 时自动调整长度，传入数组或 `std::span` 时长度必须等于 `reader.sample_count(channel, window)`。整数输出为按文件头数字范围限幅的 `std::int32_t` 数字码，浮点输出为文件单位下的物理值。
+`reader.read(channel, window, out)` 按相对于记录起点的左闭右开时间窗读取。通道索引从 0 开始，跳过注释通道。传入 `std::vector` 时自动调整长度，传入数组或 `std::span` 时长度必须等于 `reader.sample_count(channel, window)`。整数输出为按文件头数字范围限幅的数字码，浮点输出为文件单位下的物理值。
 
 ```cpp
 #include <chrono>
@@ -17,6 +17,8 @@ fastbdf::TimeRange window{30s, 40s};
 std::vector<float> samples;
 reader.read(channel, window, samples);
 ```
+
+所有格式都可以用 `std::int32_t` 接收数字码。EDF 和 EDF+ 的 `read`、`read_at` 及游标读取还支持 `std::int16_t`，每个样本占 2 字节。BDF 和 BDF+ 的数字码为 24 位，即使标定范围较窄或请求为空，传入 `std::int16_t` 也会抛出 `fastbdf::Error`，保持输出和游标位置不变。
 
 窗口会跳过采集间断，在文件尾截短。样本数量无法证明时间连续。需要恢复实际时间时，先用 `sample_index_at_or_after(channel, window.begin)` 找到首个样本下标，再用 `sample_time` 查询各点时间。按样本下标读取并允许短读时使用 `read_at`。
 
@@ -45,7 +47,7 @@ file.read(ids, {40s, 50s}, values);
 
 `values[i]` 对应 `ids[i]`，各通道保留自己的样本数。时间相对于实际记录起点，窗口包含起点并排除终点。窗口跨过文件尾时只写入剩余样本，完全在文件尾之后时各行为空。通道 ID 从 0 开始，仅计入普通信号。标签有重名时可以遍历 `signals()` 选择 ID。
 
-用 `read(ids, range, out)` 读取多个通道。输出行的元素类型决定数值含义。`std::int32_t` 接收数字码，`double` 和 `float` 接收物理值，单精度输出先用双精度标定。
+用 `read(ids, range, out)` 读取多个通道。输出行的元素类型决定数值含义。`std::int32_t` 接收所有格式的数字码，EDF 和 EDF+ 还可用 `std::int16_t`。`double` 和 `float` 接收物理值，单精度输出先用双精度标定。
 
 二维 vector 会自动调整行数和行长。也可以用 `std::span<const std::span<T>>` 借用已有的各行存储。每行长度须为 `file.sample_count(id, range)`，不同输出行的样本存储不得重叠。重复请求同一通道时也须提供独立的输出行。Reader 在写入样本前检查所有行，长度不符或存储重叠时抛出 `fastbdf::Error`。
 
@@ -63,7 +65,7 @@ file.read(ids, {0s, 1s}, rows);
 
 `file.signals()` 按文件顺序列出波形通道，`file.signals()[id].label` 就是该 ID 的标签。跨多条记录读取少数通道时，优先按 ID 升序请求物理相邻的通道。例如，显示顺序为 `[3, 2, 1, 0]` 时，可以按 `[0, 1, 2, 3]` 读取，再反向遍历结果。EDF+/BDF+ 的注释通道不占波形 ID，所以相邻 ID 在文件中也可能隔着注释区。
 
-EDF 和 BDF 共用编译期 SIMD 开关。x86-64 默认使用 SSE2。EDF 在 16 位通道中限幅后扩展，BDF 先解包 24 位样本再限幅。AVX2 编译目标还能每次标定四个双精度物理量。对于 BDF，目标支持 SSSE3 时可用字节重排指令解包，例如 GCC 或 Clang 的 `-mssse3`。支持 `/arch:SSE4.2` 的 MSVC 可用该选项启用字节重排。部署机器须支持构建时指定的目标。其他架构使用普通 C++ 实现。要关闭显式 SIMD，可在配置 fastbdf 时设置 CMake 选项 `-DFASTBDF_USE_SIMD=OFF`，或在直接使用头文件时定义 `FASTBDF_USE_SIMD=0`。由于 fastbdf 是纯头文件库，同一程序中包含它的翻译单元应使用一致的 SIMD 设置和目标指令集。
+EDF 和 BDF 共用编译期 SIMD 开关。x86-64 默认使用 SSE2。EDF 在 16 位通道中限幅，输出为 `std::int16_t` 时省去扩展步骤，BDF 先解包 24 位样本再限幅。AVX2 编译目标还能每次标定四个双精度物理量。对于 BDF，目标支持 SSSE3 时可用字节重排指令解包，例如 GCC 或 Clang 的 `-mssse3`。支持 `/arch:SSE4.2` 的 MSVC 可用该选项启用字节重排。部署机器须支持构建时指定的目标。其他架构使用普通 C++ 实现。要关闭显式 SIMD，可在配置 fastbdf 时设置 CMake 选项 `-DFASTBDF_USE_SIMD=OFF`，或在直接使用头文件时定义 `FASTBDF_USE_SIMD=0`。由于 fastbdf 是纯头文件库，同一程序中包含它的翻译单元应使用一致的 SIMD 设置和目标指令集。
 
 对于已有的样本，`file.sample_time(id, index)` 返回相对于第一条记录的精确采样时间，包含记录间断。结果由 `std::chrono::nanoseconds` 类型的 `whole_nanoseconds` 和额外的 `numerator / denominator` 纳秒组成。例如，1 秒记录内有 3 个样本时，下标 1 对应 333,333,333 个整纳秒加 1/3 纳秒。
 
@@ -78,7 +80,7 @@ auto n = cursor.read(chunk);    // 只使用 chunk 的前 n 个元素
 
 ## 读取到矩阵
 
-`MatrixView<T>` 借用调用方的存储，以 `(通道, 样本)` 为逻辑坐标。矩阵行数须等于请求的通道数，列数须等于窗口内每个通道的实际样本数。数字码使用 `std::int32_t`，物理值使用 `float` 或 `double`。下面从两个 512 Hz 的通道读取连续一秒，结果按采样点交错排列。
+`MatrixView<T>` 借用调用方的存储，以 `(通道, 样本)` 为逻辑坐标。矩阵行数须等于请求的通道数，列数须等于窗口内每个通道的实际样本数。数字码使用 `std::int32_t`（EDF 和 EDF+ 也可使用 `std::int16_t`），物理值使用 `float` 或 `double`。下面从两个 512 Hz 的通道读取连续一秒，结果按采样点交错排列。
 
 ```cpp
 std::array<double, 2 * 512> buffer;
