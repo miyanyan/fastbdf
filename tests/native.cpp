@@ -223,7 +223,7 @@ TEST_P(ClassicFormats, RepresentsFractionalSampleTimesExactly)
 TEST_P(ClassicFormats, ReadsHalfOpenMixedRateWindows)
 {
     Reader file(path);
-    auto ids = file.select_unique({"Temp", "EEG"});
+    auto ids = file.select({"Temp", "EEG"});
     std::vector<std::vector<std::int32_t>> data;
     file.read_digital(ids, {250ms, 1s}, data);
     EXPECT_EQ(data, (std::vector<std::vector<std::int32_t>>{{21}, {0, 1, 9, 10}})) << "half-open mixed-rate window";
@@ -256,9 +256,9 @@ TEST_P(ClassicFormats, RejectsInvalidChannelAndWindow)
 {
     Reader file(path);
     std::array<std::int32_t, 12> x{};
-    const auto ids = file.select_unique({"Temp", "EEG"});
-    EXPECT_THROW(file.select_unique("absent"), Error);
-    EXPECT_THROW(file.read_digital_at(2, 0, x), Error);
+    const auto ids = file.select({"Temp", "EEG"});
+    EXPECT_THROW(file.select("absent"), Error);
+    EXPECT_THROW((void)file.read_digital_at(2, 0, x), Error);
     std::vector<std::vector<std::int32_t>> rows;
     EXPECT_THROW(file.read_digital(ids, {2s, 1s}, rows), Error);
 }
@@ -463,7 +463,7 @@ TEST_F(NativeTest, WriteSamples)
 
     Reader reader(path);
     std::vector<std::vector<std::int32_t>> rows;
-    reader.read_digital(reader.select_unique({"A", "B"}), {0s, 2s}, rows);
+    reader.read_digital(reader.select({"A", "B"}), {0s, 2s}, rows);
     EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{-20, 30, -50, 50}, {-100, 100, 50, -50}}))
         << "typed channel writes";
 }
@@ -630,10 +630,10 @@ TEST_F(NativeTest, RoundTripsLargeRecordsAndReadsShortAndFullWindows)
         EXPECT_EQ(edge[0], 42);
         EXPECT_EQ(edge[1], -23);
         std::vector<std::vector<std::int32_t>> rows;
-        reader.read_digital(reader.select_unique({"A", "B"}), {1s, 1s + 1ns}, rows);
+        reader.read_digital(reader.select({"A", "B"}), {1s, 1s + 1ns}, rows);
         EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{17}, {-23}}));
 
-        reader.read_digital(reader.select_unique({"A", "B"}), {0s, 2s}, rows);
+        reader.read_digital(reader.select({"A", "B"}), {0s, 2s}, rows);
         for (std::size_t channel = 0; channel < 2; ++channel) {
             const auto expected = std::span(data).subspan(channel * rate, rate);
             ASSERT_EQ(rows[channel].size(), 2 * rate);
@@ -829,7 +829,7 @@ TEST_F(NativeTest, ResolvesDigitalRangesFromFinalFormat)
         EXPECT_EQ(limited.min, -100);
         EXPECT_EQ(limited.max, 100);
         std::vector<std::vector<std::int32_t>> rows;
-        reader.read_digital(reader.select_unique({"full", "limited"}), {0s, 1s}, rows);
+        reader.read_digital(reader.select({"full", "limited"}), {0s, 1s}, rows);
         EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{full.max}, {limited.min}}));
     }
 }
@@ -908,10 +908,10 @@ TEST_F(NativeTest, WritesCompleteDigitalChannelsAndEvents)
     EXPECT_EQ(reader.sample_rate(0), 3);
     EXPECT_EQ(reader.signals().at(1).unit, "uV");
     std::array<double, 3> values{};
-    ASSERT_EQ(reader.read_physical_at(reader.select_unique("A"), 0, values), 3);
+    ASSERT_EQ(reader.read_physical_at(reader.select("A"), 0, values), 3);
     EXPECT_EQ(values, (std::array<double, 3>{-8388608, 0, 8388607}));
     std::vector<std::int32_t> result(3);
-    ASSERT_EQ(reader.read_digital_at(reader.select_unique("B"), 0, result), 3);
+    ASSERT_EQ(reader.read_digital_at(reader.select("B"), 0, result), 3);
     EXPECT_EQ(result, codes[1]);
     ASSERT_EQ(reader.annotations().size(), 1);
     EXPECT_EQ(reader.annotations()[0].onset, 250ms);
@@ -940,10 +940,10 @@ TEST_F(NativeTest, WritesSingleChannelAndCalibratesRowsIndependently)
     EXPECT_LE(range.min, samples[0]);
     EXPECT_GE(range.max, samples[2]);
     std::array<double, 3> out{};
-    ASSERT_EQ(reader.read_physical_at(reader.select_unique("Ch1"), 0, out), 3);
+    ASSERT_EQ(reader.read_physical_at(reader.select("Ch1"), 0, out), 3);
     for (std::size_t i = 0; i < out.size(); ++i)
         EXPECT_NEAR(out[i], samples[i], (range.max - range.min) / 65535);
-    ASSERT_EQ(reader.read_physical_at(reader.select_unique("Ch2"), 0, out), 3);
+    ASSERT_EQ(reader.read_physical_at(reader.select("Ch2"), 0, out), 3);
     EXPECT_EQ(out, constant);
 }
 

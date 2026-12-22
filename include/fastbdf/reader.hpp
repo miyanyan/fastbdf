@@ -100,7 +100,7 @@ public:
 
         /// Read digital codes and advance by the number of samples copied.
         template<DigitalOutput R>
-        std::size_t read_digital(R&& out)
+        [[nodiscard]] std::size_t read_digital(R&& out)
         {
             auto n = reader_->read_digital_at(id_, position_, std::forward<R>(out));
             position_ += n;
@@ -109,7 +109,7 @@ public:
 
         /// Read calibrated values in the channel's unit and advance by the number copied.
         template<PhysicalOutput R>
-        std::size_t read_physical(R&& out)
+        [[nodiscard]] std::size_t read_physical(R&& out)
         {
             auto n = reader_->read_physical_at(id_, position_, std::forward<R>(out));
             position_ += n;
@@ -275,8 +275,8 @@ public:
     /// Native sampling frequency in Hz.
     double sample_rate(std::size_t id) const { return channel(id).spec.sample_rate_hz; }
 
-    /// Resolve a waveform label to its channel ID. Missing or ambiguous labels throw Error.
-    std::size_t select_unique(std::string_view label) const
+    /// Resolve a waveform label to its zero-based index in signals(). Missing or ambiguous labels throw Error.
+    std::size_t select(std::string_view label) const
     {
         std::size_t found = header_.info.signals.size();
         for (std::size_t i = 0; i < header_.info.signals.size(); ++i)
@@ -290,19 +290,19 @@ public:
     }
 
     /// Resolve each label in request order, preserving repetitions.
-    std::vector<std::size_t> select_unique(std::span<const std::string_view> labels) const
+    std::vector<std::size_t> select(std::span<const std::string_view> labels) const
     {
         std::vector<std::size_t> result;
         result.reserve(labels.size());
         for (auto label : labels)
-            result.push_back(select_unique(label));
+            result.push_back(select(label));
         return result;
     }
 
     /// Resolve a list of waveform labels in request order.
-    std::vector<std::size_t> select_unique(std::initializer_list<std::string_view> labels) const
+    std::vector<std::size_t> select(std::initializer_list<std::string_view> labels) const
     {
-        return select_unique(std::span<const std::string_view>(labels.begin(), labels.size()));
+        return select(std::span<const std::string_view>(labels.begin(), labels.size()));
     }
 
     /// Create a cursor at sample zero. Recreate it after moving this reader.
@@ -311,7 +311,7 @@ public:
     Cursor cursor(std::size_t) const&& = delete;
 
     /// Read EDF or EDF+ codes in their native integer width. BDF and BDF+ require int32_t.
-    std::size_t read_digital_at(std::size_t id, std::uint64_t first, std::span<std::int16_t> out) const
+    [[nodiscard]] std::size_t read_digital_at(std::size_t id, std::uint64_t first, std::span<std::int16_t> out) const
     {
         detail::validate_sample_output<std::int16_t>(header_.width);
         return read_at_impl(id, first, out);
@@ -319,19 +319,19 @@ public:
 
     /// Read digital codes from a zero-based sample index. Return the number copied, or zero at EOF.
     /// An index beyond EOF throws Error. A short read leaves the rest of the buffer untouched.
-    std::size_t read_digital_at(std::size_t id, std::uint64_t first, std::span<std::int32_t> out) const
+    [[nodiscard]] std::size_t read_digital_at(std::size_t id, std::uint64_t first, std::span<std::int32_t> out) const
     {
         return read_at_impl(id, first, out);
     }
 
     /// Read calibrated values in the channel's physical unit and return the number copied.
-    std::size_t read_physical_at(std::size_t id, std::uint64_t first, std::span<double> out) const
+    [[nodiscard]] std::size_t read_physical_at(std::size_t id, std::uint64_t first, std::span<double> out) const
     {
         return read_at_impl(id, first, out);
     }
 
     /// Read calibrated values into a single-precision buffer and return the number copied.
-    std::size_t read_physical_at(std::size_t id, std::uint64_t first, std::span<float> out) const
+    [[nodiscard]] std::size_t read_physical_at(std::size_t id, std::uint64_t first, std::span<float> out) const
     {
         return read_at_impl(id, first, out);
     }

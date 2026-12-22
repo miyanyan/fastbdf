@@ -181,7 +181,7 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
 
         std::vector<double> physical(digital.size());
         std::vector<double> reference_physical(digital.size());
-        reader.read_physical_at(id, 0, physical);
+        ASSERT_EQ(reader.read_physical_at(id, 0, physical), physical.size());
         ASSERT_EQ(edfseek(handle, id, 0, EDFSEEK_SET), 0) << "seek";
         ASSERT_EQ(edfread_physical_samples(handle, id, int(reference_physical.size()), reference_physical.data()),
                   int(reference_physical.size()))
@@ -191,7 +191,7 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
         }
 
         std::array<std::int32_t, 5> slice{};
-        reader.read_digital_at(id, fixture_samples(s) - 1, slice);
+        ASSERT_EQ(reader.read_digital_at(id, fixture_samples(s) - 1, slice), slice.size());
         ASSERT_TRUE(std::equal(slice.begin(), slice.end(), expected.begin() + fixture_samples(s) - 1))
             << "cross-record partial read";
     }
@@ -262,8 +262,8 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
     for (unsigned c = 0; c < 2; ++c) {
         std::vector<std::int32_t> x(a.signals()[c].samples_per_record);
         std::vector<std::int32_t> y(x.size());
-        a.read_digital_at(c, 0, x);
-        b.read_digital_at(c, 0, y);
+        ASSERT_EQ(a.read_digital_at(c, 0, x), x.size());
+        ASSERT_EQ(b.read_digital_at(c, 0, y), y.size());
         ASSERT_EQ(x, y) << "physical write clipping/truncation differential";
     }
     // Packed words preserve signed endpoints in their little-endian 16/24-bit
@@ -459,7 +459,7 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
                         for (std::size_t c = 0; c < reader.signals().size(); ++c) {
                             std::vector<std::int32_t> source(reader.sample_count(c));
                             std::vector<int> target(source.size());
-                            reader.read_digital_at(c, 0, source);
+                            ASSERT_EQ(reader.read_digital_at(c, 0, source), source.size());
                             {
                                 ASSERT_EQ(
                                     edfread_digital_samples(ref->handle, int(c), int(target.size()), target.data()),
