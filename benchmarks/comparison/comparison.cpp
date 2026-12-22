@@ -220,7 +220,7 @@ void measure(benchmark::State& state, const Fixture& input, const Reference& ref
             }
             else if (random) {
                 digital([&](int ch, int start, int32_t* out) {
-                    require(file.read_at(ch, start, std::span<int32_t>(out, 64)) == 64);
+                    require(file.read_digital_at(ch, start, std::span<int32_t>(out, 64)) == 64);
                 });
             }
             else if (metadata) {

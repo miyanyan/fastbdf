@@ -172,7 +172,7 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
 
         std::vector<std::int32_t> digital(expected.size());
         std::vector<int> reference_digital(expected.size());
-        ASSERT_EQ(reader.read_at(id, 0, digital), digital.size()) << "fast read count";
+        ASSERT_EQ(reader.read_digital_at(id, 0, digital), digital.size()) << "fast read count";
         ASSERT_EQ(edfread_digital_samples(handle, id, int(reference_digital.size()), reference_digital.data()),
                   int(reference_digital.size()))
             << "upstream read count";
@@ -181,7 +181,7 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
 
         std::vector<double> physical(digital.size());
         std::vector<double> reference_physical(digital.size());
-        reader.read_at(id, 0, physical);
+        reader.read_physical_at(id, 0, physical);
         ASSERT_EQ(edfseek(handle, id, 0, EDFSEEK_SET), 0) << "seek";
         ASSERT_EQ(edfread_physical_samples(handle, id, int(reference_physical.size()), reference_physical.data()),
                   int(reference_physical.size()))
@@ -191,7 +191,7 @@ static void verify(const std::filesystem::path& p, const RecordingInfo& h)
         }
 
         std::array<std::int32_t, 5> slice{};
-        reader.read_at(id, fixture_samples(s) - 1, slice);
+        reader.read_digital_at(id, fixture_samples(s) - 1, slice);
         ASSERT_TRUE(std::equal(slice.begin(), slice.end(), expected.begin() + fixture_samples(s) - 1))
             << "cross-record partial read";
     }
@@ -262,8 +262,8 @@ static void conversion_tests(const std::filesystem::path& dir, bool bdf)
     for (unsigned c = 0; c < 2; ++c) {
         std::vector<std::int32_t> x(a.signals()[c].samples_per_record);
         std::vector<std::int32_t> y(x.size());
-        a.read_at(c, 0, x);
-        b.read_at(c, 0, y);
+        a.read_digital_at(c, 0, x);
+        b.read_digital_at(c, 0, y);
         ASSERT_EQ(x, y) << "physical write clipping/truncation differential";
     }
     // Packed words preserve signed endpoints in their little-endian 16/24-bit
@@ -429,7 +429,7 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
                             for (std::size_t c = 0; c < reader.signals().size(); ++c) {
                                 auto n = reader.signals()[c].samples_per_record;
                                 std::vector<std::int32_t> samples(n);
-                                ASSERT_EQ(reader.read_at(c, r * n, samples), n) << "chain source samples";
+                                ASSERT_EQ(reader.read_digital_at(c, r * n, samples), n) << "chain source samples";
                                 record.insert(record.end(), samples.begin(), samples.end());
                             }
                             w.write_record(record);
@@ -459,7 +459,7 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
                         for (std::size_t c = 0; c < reader.signals().size(); ++c) {
                             std::vector<std::int32_t> source(reader.sample_count(c));
                             std::vector<int> target(source.size());
-                            reader.read_at(c, 0, source);
+                            reader.read_digital_at(c, 0, source);
                             {
                                 ASSERT_EQ(
                                     edfread_digital_samples(ref->handle, int(c), int(target.size()), target.data()),
@@ -576,7 +576,8 @@ static void verify_external(const std::filesystem::path& path)
         total += n;
         for (std::uint64_t offset = 0; offset < n;) {
             auto count = static_cast<std::size_t>(std::min<std::uint64_t>(fast.size(), n - offset));
-            ASSERT_EQ(reader.read_at(c, offset, std::span(fast).first(count)), count) << "external digital count";
+            ASSERT_EQ(reader.read_digital_at(c, offset, std::span(fast).first(count)), count)
+                << "external digital count";
             ASSERT_EQ(edfread_digital_samples(handle, c, int(count), up.data()), int(count))
                 << "external upstream count";
             ASSERT_TRUE(std::equal(fast.begin(), fast.begin() + count, up.begin())) << "external digital mismatch";
@@ -585,7 +586,8 @@ static void verify_external(const std::filesystem::path& path)
         ASSERT_EQ(edfseek(handle, c, 0, EDFSEEK_SET), 0) << "external seek";
         for (std::uint64_t offset = 0; offset < n;) {
             auto count = static_cast<std::size_t>(std::min<std::uint64_t>(pf.size(), n - offset));
-            ASSERT_EQ(reader.read_at(c, offset, std::span(pf).first(count)), count) << "external physical count";
+            ASSERT_EQ(reader.read_physical_at(c, offset, std::span(pf).first(count)), count)
+                << "external physical count";
             ASSERT_EQ(edfread_physical_samples(handle, c, int(count), pu.data()), int(count))
                 << "external upstream physical count";
             for (std::size_t k = 0; k < count; ++k)
@@ -689,7 +691,7 @@ TEST_P(Interop, PreservesScientificCalibration)
     for (std::size_t id = 0; id < header.signals.size(); ++id) {
         const auto range = header.signals[id].physical_range;
         std::array<double, 2> endpoints{};
-        ASSERT_EQ(reader.read_at(id, 0, endpoints), endpoints.size());
+        ASSERT_EQ(reader.read_physical_at(id, 0, endpoints), endpoints.size());
         EXPECT_EQ(endpoints[0], range.min);
         EXPECT_EQ(endpoints[1], range.max);
         EXPECT_DOUBLE_EQ(ref->signalparam[id].phys_min, range.min);
