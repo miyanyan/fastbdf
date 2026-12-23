@@ -499,7 +499,7 @@ PhysicalRange sample_range(std::span<const T> channel, Format format)
 } // namespace detail
 
 /// Metadata for write(). Use Writer for per-channel settings or streaming.
-struct WriteOptions
+struct WriteMetadata
 {
     std::vector<std::string> labels; ///< Empty selects Ch1, Ch2, ... in file order.
     std::string unit; ///< Physical unit shared by all channels.
@@ -514,26 +514,28 @@ struct WriteOptions
 /// Validate the input before opening the file and close it before returning. I/O errors
 /// can leave a partial file. No samples are padded or dropped.
 template<detail::SampleChannels R>
-void write(const std::filesystem::path& path, const R& channels, double sample_rate_hz, WriteOptions options = {})
+void write(const std::filesystem::path& path, const R& channels, double sample_rate_hz, WriteMetadata metadata = {})
 {
     using Channel = std::ranges::range_value_t<const R>;
     using T = std::ranges::range_value_t<const Channel>;
     const std::span<const Channel> rows{channels};
     if (rows.empty()) throw Error("Expected at least one channel");
-    if (!options.labels.empty() && options.labels.size() != rows.size()) throw Error("Expected one label per channel");
+    if (!metadata.labels.empty() && metadata.labels.size() != rows.size())
+        throw Error("Expected one label per channel");
 
     const auto samples = std::ranges::size(rows.front());
     if (!samples) throw Error("Expected at least one sample");
-    RecordingInfo info{.format = options.format ? *options.format : detail::format_from_path(path),
-                       .start = options.start};
+    RecordingInfo info{.format = metadata.format ? *metadata.format : detail::format_from_path(path),
+                       .start = metadata.start};
     info.signals.reserve(rows.size());
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const std::span<const T> channel{rows[i]};
         if (channel.size() != samples) throw Error("Expected the same sample count for every channel");
-        info.add_signal({.label = options.labels.empty() ? "Ch" + std::to_string(i + 1) : std::move(options.labels[i]),
-                         .unit = options.unit,
-                         .physical_range = detail::sample_range(channel, info.format),
-                         .sample_rate_hz = sample_rate_hz});
+        info.add_signal(
+            {.label = metadata.labels.empty() ? "Ch" + std::to_string(i + 1) : std::move(metadata.labels[i]),
+             .unit = metadata.unit,
+             .physical_range = detail::sample_range(channel, info.format),
+             .sample_rate_hz = sample_rate_hz});
     }
 
     // Use the same duration and event packing as Writer before truncating the destination.
@@ -545,18 +547,18 @@ void write(const std::filesystem::path& path, const R& channels, double sample_r
         throw Error("EDF record count exceeds eight digits");
     const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
     if (plus) detail::record_onset(info, records - 1);
-    if (!options.events.empty()) {
+    if (!metadata.events.empty()) {
         if (!plus) throw Error("Events require EDF+ or BDF+");
-        for (const auto& event : options.events) {
+        for (const auto& event : metadata.events) {
             if (event.duration && event.duration->count() < 0) throw Error("negative annotation duration");
             if (!std::ranges::all_of(event.text, detail::valid_annotation_byte))
                 throw Error("Event text contains a control character forbidden in EDF+ annotations");
         }
-        detail::plan_annotation_blocks(info, {}, options.events, records);
+        detail::plan_annotation_blocks(info, {}, metadata.events, records);
     }
 
     auto writer = Writer::create(path, std::move(info));
-    for (auto& event : options.events)
+    for (auto& event : metadata.events)
         writer.add_annotation(std::move(event));
     writer.write_signals(rows);
     writer.close();
@@ -564,10 +566,10 @@ void write(const std::filesystem::path& path, const R& channels, double sample_r
 
 /// Write a single channel of contiguous samples.
 template<SampleRange R>
-void write(const std::filesystem::path& path, const R& samples, double sample_rate_hz, WriteOptions options = {})
+void write(const std::filesystem::path& path, const R& samples, double sample_rate_hz, WriteMetadata metadata = {})
 {
     using T = std::ranges::range_value_t<const R>;
-    write(path, std::array{std::span<const T>{samples}}, sample_rate_hz, std::move(options));
+    write(path, std::array{std::span<const T>{samples}}, sample_rate_hz, std::move(metadata));
 }
 
 } // namespace fastbdf
