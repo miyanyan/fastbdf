@@ -31,15 +31,15 @@ namespace fastbdf
 
 /// A contiguous, sized range of digital codes or physical values.
 template<class R>
-concept SampleRange = std::ranges::contiguous_range<const R> && std::ranges::sized_range<const R> &&
-                      Sample<std::ranges::range_value_t<const R>> &&
-                      requires(const R& r) { std::span<const std::ranges::range_value_t<const R>>{r}; };
+concept SampleBuffer = std::ranges::contiguous_range<const R> && std::ranges::sized_range<const R> &&
+                       Sample<std::ranges::range_value_t<const R>> &&
+                       requires(const R& r) { std::span<const std::ranges::range_value_t<const R>>{r}; };
 
 namespace detail
 {
 template<class R>
 concept SampleChannels = std::ranges::contiguous_range<const R> && std::ranges::sized_range<const R> &&
-                         SampleRange<std::ranges::range_value_t<const R>>;
+                         SampleBuffer<std::ranges::range_value_t<const R>>;
 } // namespace detail
 
 /// Write a continuous EDF or BDF recording from a single thread.
@@ -82,14 +82,14 @@ public:
     bool is_open() const noexcept { return output_.is_open(); }
 
     /// Write the next channel of the current record. Supply exactly its samples_per_record values.
-    template<SampleRange R>
+    template<SampleBuffer R>
     void write_samples(const R& samples)
     {
         write_samples(next_signal_, samples);
     }
 
     /// Write one channel, checking that its ID matches the next channel in file order.
-    template<SampleRange R>
+    template<SampleBuffer R>
     void write_samples(std::size_t channel, const R& samples)
     {
         using T = std::ranges::range_value_t<const R>;
@@ -97,7 +97,7 @@ public:
     }
 
     /// Append one complete record with each waveform channel's samples grouped together.
-    template<SampleRange R>
+    template<SampleBuffer R>
     void write_record(const R& input)
     {
         using T = std::ranges::range_value_t<const R>;
@@ -584,7 +584,7 @@ void write(const std::filesystem::path& path, const R& channels, double sample_r
 }
 
 /// Write a single channel of contiguous samples.
-template<SampleRange R>
+template<SampleBuffer R>
 void write(const std::filesystem::path& path, const R& samples, double sample_rate_hz, WriteMetadata metadata = {})
 {
     using T = std::ranges::range_value_t<const R>;
