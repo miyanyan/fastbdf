@@ -132,7 +132,7 @@ with fastbdf.Reader("example.bdf") as reader:
     assert event.text == "stimulus"
 ```
 
-`read_digital` 返回整数数字码，`read_physical` 返回标定后的物理值。安装包自带类型提示，支持 IDE 补全、mypy 和 Pyright。例如，`read_physical("EEG", dtype=np.float32)` 的返回类型会推断为 `NDArray[np.float32]`。
+`read_digital` 默认返回 `int32` 数字码，EDF 和 EDF+ 还支持 `dtype=np.int16`。`read_physical` 返回标定后的物理值。安装包自带类型提示，支持 IDE 补全、mypy 和 Pyright。例如，`read_physical("EEG", dtype=np.float32)` 的返回类型会推断为 `NDArray[np.float32]`。
 
 关键字参数 `mapped` 决定本次打开文件后的读取方式。
 

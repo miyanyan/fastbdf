@@ -30,6 +30,17 @@ def check_reader(path: Path) -> None:
         samples = fastbdf.SampleRange(0, 32)
         assert_type(reader.sample_count(0, window), int)
         assert_type(reader.read_digital(0), NDArray[np.int32])
+        assert_type(reader.read_digital(0, dtype=np.int16), NDArray[np.int16])
+        assert_type(reader.read_digital(dtype="int32"), NDArray[np.int32])
+        assert_type(reader.read_digital(dtype=np.int32), NDArray[np.int32])
+        assert_type(reader.read_digital([0], samples, dtype="int16"), NDArray[np.int16])
+        assert_type(
+            reader.read_digital([0], window, dtype=np.dtype(np.int16), as_list=True),
+            list[NDArray[np.int16]],
+        )
+        narrow = np.empty(32, np.int16)
+        assert_type(reader.read_digital(0, out=narrow), NDArray[np.int16])
+        assert_type(reader.read_digital([0], out=[narrow]), list[NDArray[np.int16]])
         assert_type(reader.read_digital([0], window), NDArray[np.int32])
         assert_type(reader.read_physical(), NDArray[np.float64])
         assert_type(reader.read_physical("EEG"), NDArray[np.float64])
@@ -127,6 +138,9 @@ def check_rejections(
     writer.signals[0].samples_per_record = 4  # type: ignore[misc]
     writer.closed = True  # type: ignore[misc]
     reader.read_physical(0, dtype=np.int32)  # type: ignore[arg-type]
+    reader.read_digital(0, dtype=np.float32)  # type: ignore[arg-type]
+    wide: NDArray[np.int32] = np.empty(4, np.int32)
+    reader.read_digital(0, dtype=np.int16, out=wide)  # type: ignore[arg-type]
     reader.read_digital(["EEG"], 0, 100)  # type: ignore[call-overload]
     codes = np.empty((1, 4), dtype=np.int32)
     reader.read_digital([0], as_list=True, out=codes)  # type: ignore[call-overload]

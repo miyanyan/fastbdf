@@ -26,6 +26,8 @@
   channel, a sequence or all waveforms. Replace `*_window` and `*_into` calls
   with `TimeRange` or `SampleRange` and `out=`. Both ranges use an exclusive stop.
   A former `start, count` pair becomes `SampleRange(start, start + count)`.
+  EDF and EDF+ support `read_digital(dtype=np.int16)` or an `int16` output
+  array. The default remains `int32` for all formats.
 
 ## 0.0.2
 

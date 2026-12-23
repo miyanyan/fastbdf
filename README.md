@@ -132,7 +132,7 @@ with fastbdf.Reader("example.bdf") as reader:
     assert event.text == "stimulus"
 ```
 
-Use `read_digital` for integer sample codes and `read_physical` for calibrated values. The package includes type hints for IDEs, mypy and Pyright. For example, `read_physical("EEG", dtype=np.float32)` returns an `NDArray[np.float32]`.
+Use `read_digital` for integer sample codes and `read_physical` for calibrated values. Digital reads default to `int32`. EDF and EDF+ also accept `dtype=np.int16`. The package includes type hints for IDEs, mypy and Pyright. For example, `read_physical("EEG", dtype=np.float32)` returns an `NDArray[np.float32]`.
 
 The keyword-only `mapped` option selects file access for the lifetime of the reader.
 

@@ -77,7 +77,7 @@ with fastbdf.Reader("physical.edf") as reader:
     np.testing.assert_allclose(result_uv, samples_uv, rtol=0, atol=200 / 65535)
 ```
 
-`read_physical` 读取文件单位下的物理值，默认输出 `float64`。传入 `dtype=np.float32` 可在双精度标定后直接输出单精度样本。`read_digital` 输出 `int32` 数字码。
+`read_physical` 读取文件单位下的物理值，默认输出 `float64`。传入 `dtype=np.float32` 可在双精度标定后直接输出单精度样本。`read_digital` 默认输出 `int32` 数字码。EDF 和 EDF+ 可以用 `reader.read_digital(dtype=np.int16)`，每个样本占 2 字节。BDF 和 BDF+ 即使读取空范围也要求 `int32`。
 
 ```python
 with fastbdf.Reader("python-example.bdf") as reader:
@@ -93,7 +93,7 @@ with fastbdf.Reader("python-example.bdf") as reader:
 
 省略范围时读完整路。两种范围均左闭右开。`TimeRange(start_s, stop_s)` 使用相对第一条记录的秒数，四舍五入到纳秒。精确指定整数纳秒用 `TimeRange.from_ns(start_ns, stop_ns)`。时间窗跳过采集中断。`reader.record_start_ns(i)` 返回包含间断的相对记录起点。`SampleRange(start, stop)` 按各通道原生采样点计数，省略 `stop` 读到末尾。超过末尾的结束位置会截短，起点在末尾时返回空数组，越过末尾则报错。
 
-`out` 接受可写、对齐且 C 连续的数组或互不重叠的数组列表。每行须匹配实际长度，各行类型须相同。读取物理值时精度来自输出，显式指定的 `dtype` 须一致。读满时返回原对象。单通道 `SampleRange(start)` 使用输出容量作为读取上限，遇到文件尾返回有效前缀视图，尾部不变。关闭 Reader 后数组仍可使用。
+`out` 接受可写、对齐且 C 连续的数组或互不重叠的数组列表。每行须匹配实际长度，各行类型须相同。两种读取方法都从 `out` 推断输出类型，显式指定的 `dtype` 须与之匹配。读满时返回原对象。单通道 `SampleRange(start)` 使用输出容量作为读取上限，遇到文件尾返回有效前缀视图，尾部不变。关闭 Reader 后数组仍可使用。
 
 `header = reader.header` 保存一份独立的元数据副本，关闭 Reader 后仍可使用。`RecordingInfo` 默认采用当前 UTC 时间，`start` 接受 `datetime` 显示的日期时间，也接受从 1970-01-01 起算的整数纳秒。读取 `header.start_ns` 可取得同一尺度下的完整时间戳。`header.start` 返回文件中的日期和时间，为无时区的 `datetime`，精确到微秒。`header.subsecond_ns` 返回同一时间点的秒内纳秒数。EDF+/BDF+ 保留该小数部分，普通 EDF/BDF 保存整秒。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
 

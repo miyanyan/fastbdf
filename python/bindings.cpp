@@ -135,7 +135,8 @@ public:
         if (rows.empty()) return result;
         if (!from_buffer.is_valid()) from_buffer = nb::module_::import_("numpy").attr("frombuffer");
         nb::object dtype;
-        if constexpr (!std::is_same_v<T, double>) dtype = nb::str(std::is_same_v<T, float> ? "f4" : "i4");
+        if constexpr (std::same_as<T, float>) dtype = nb::str("f4");
+        if constexpr (DigitalSample<T>) dtype = nb::str(std::same_as<T, std::int16_t> ? "i2" : "i4");
         for (size_t i = 0; i < rows.size(); ++i) {
             // The typed memoryview retains the native allocation independently for each row.
             auto view = owned_array<nb::memview>(std::move(storage[i]), rows[i].size()).cast();
@@ -152,6 +153,7 @@ class PythonReader
 {
     std::shared_ptr<const Reader> reader_;
     mutable nb::object numpy_empty_;
+    mutable nb::object int16_dtype_;
     mutable nb::object int32_dtype_;
 
 public:
@@ -197,15 +199,17 @@ public:
             if (copied == target.size()) return out;
             return out[nb::slice(copied)];
         }
-        if constexpr (std::is_same_v<T, std::int32_t>) {
+        if constexpr (DigitalSample<T>) {
             // NumPy can request transparent huge pages for large arrays on Linux.
             // Cache np.empty and the resolved dtype to keep short reads cheap too.
-            if (!int32_dtype_.is_valid()) {
+            constexpr bool narrow = std::same_as<T, std::int16_t>;
+            auto& dtype = narrow ? int16_dtype_ : int32_dtype_;
+            if (!dtype.is_valid()) {
                 const auto numpy = nb::module_::import_("numpy");
                 numpy_empty_ = numpy.attr("empty");
-                int32_dtype_ = numpy.attr("dtype")("int32");
+                dtype = numpy.attr("dtype")(narrow ? "int16" : "int32");
             }
-            auto data = nb::cast<Array<T>>(numpy_empty_(size, int32_dtype_), false);
+            auto data = nb::cast<Array<T>>(numpy_empty_(size, dtype), false);
             fill({data.data(), data.size()});
             return data.cast();
         }
@@ -222,6 +226,8 @@ public:
     {
         // Keep the reader alive if another Python thread closes it while the GIL is released.
         auto reader = get();
+        // Reject narrow BDF reads before allocating arrays, even for an empty selection.
+        detail::validate_sample_output<T>(detail::format_spec(reader->header().format).sample_bytes);
         std::vector<std::size_t> ids;
         if (!channels) {
             ids.resize(reader->signals().size());
@@ -300,7 +306,8 @@ public:
 
 private:
     template<class T>
-    nb::list window_rows(const std::vector<size_t>& channels, const PythonRange& range, const WindowArrays& arrays) const
+    nb::list window_rows(const std::vector<size_t>& channels, const PythonRange& range,
+                         const WindowArrays& arrays) const
     {
         auto reader = get();
         std::vector<std::unique_ptr<T[]>> storage;
@@ -326,14 +333,21 @@ private:
     }
 };
 
-bool use_float32(nb::handle dtype)
+bool use_narrow_dtype(nb::object dtype, nb::handle out, const char* narrow, const char* wide)
 {
+    if (dtype.is_none() && !out.is_none()) {
+        if (nb::isinstance<nb::list>(out)) {
+            if (nb::len(out)) dtype = nb::getattr(out[0], "dtype", nb::none());
+        }
+        else
+            dtype = nb::getattr(out, "dtype", nb::none());
+    }
     if (dtype.is_none()) return false;
     const nb::object numpy_dtype = nb::module_::import_("numpy").attr("dtype");
     const auto requested = numpy_dtype(dtype);
-    if (requested.equal(numpy_dtype("float32"))) return true;
-    if (requested.equal(numpy_dtype("float64"))) return false;
-    throw nb::type_error("Physical output dtype must be native float32 or float64");
+    if (requested.equal(numpy_dtype(narrow))) return true;
+    if (requested.equal(numpy_dtype(wide))) return false;
+    throw nb::type_error((std::string("Output dtype must be native ") + narrow + " or " + wide).c_str());
 }
 
 } // namespace
@@ -499,14 +513,8 @@ NB_MODULE(fastbdf, m)
             "read_physical",
             [arrays = WindowArrays{}](const PythonReader& self, const Selection& channels, const PythonRange& range,
                                       nb::object dtype, bool as_list, nb::object out) {
-                if (dtype.is_none() && !out.is_none()) {
-                    if (nb::isinstance<nb::list>(out)) {
-                        if (nb::len(out)) dtype = nb::getattr(out[0], "dtype", nb::none());
-                    }
-                    else
-                        dtype = nb::getattr(out, "dtype", nb::none());
-                }
-                if (use_float32(dtype)) return self.read<float>(channels, range, arrays, as_list, out);
+                if (use_narrow_dtype(dtype, out, "float32", "float64"))
+                    return self.read<float>(channels, range, arrays, as_list, out);
                 return self.read<double>(channels, range, arrays, as_list, out);
             },
             "channels"_a = nb::none(), "range"_a = nb::none(), nb::kw_only(), "dtype"_a = nb::none(),
@@ -516,10 +524,14 @@ NB_MODULE(fastbdf, m)
         .def(
             "read_digital",
             [arrays = WindowArrays{}](const PythonReader& self, const Selection& channels, const PythonRange& range,
-                                      bool as_list, nb::object out) {
+                                      nb::object dtype, bool as_list, nb::object out) {
+                if (use_narrow_dtype(dtype, out, "int16", "int32"))
+                    return self.read<std::int16_t>(channels, range, arrays, as_list, out);
                 return self.read<std::int32_t>(channels, range, arrays, as_list, out);
             },
-            "channels"_a = nb::none(), "range"_a = nb::none(), nb::kw_only(), "as_list"_a = false, "out"_a = nb::none(),
-            "Read int32 codes for one channel, selected channels or all waveforms. "
+            "channels"_a = nb::none(), "range"_a = nb::none(), nb::kw_only(), "dtype"_a = nb::none(),
+            "as_list"_a = false, "out"_a = nb::none(),
+            "Read digital codes as int32 by default. EDF and EDF+ also support int16. "
+            "An output array supplies the dtype when omitted. "
             "Pass a TimeRange, a SampleRange or omit the range for a full read.");
 }

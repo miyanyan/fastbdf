@@ -77,7 +77,7 @@ with fastbdf.Reader("physical.edf") as reader:
     np.testing.assert_allclose(result_uv, samples_uv, rtol=0, atol=200 / 65535)
 ```
 
-`read_physical` returns calibrated values in each channel's file unit. Its default is `float64`. Pass `dtype=np.float32` for single-precision output after double-precision calibration. `read_digital` returns `int32` codes.
+`read_physical` returns calibrated values in each channel's file unit. Its default is `float64`. Pass `dtype=np.float32` for single-precision output after double-precision calibration. `read_digital` returns `int32` codes by default. For EDF and EDF+, use `reader.read_digital(dtype=np.int16)` to store each code in two bytes. BDF and BDF+ require `int32` even for an empty read.
 
 ```python
 with fastbdf.Reader("python-example.bdf") as reader:
@@ -93,7 +93,7 @@ Omit channels to read all waveforms. A single index or unique label gives a vect
 
 Omit the range for a full read. Both ranges include the start and exclude the stop. `TimeRange(start_s, stop_s)` uses seconds from the first record, rounded to nanoseconds. Use `TimeRange.from_ns(start_ns, stop_ns)` for integer nanoseconds. Windows skip gaps. `reader.record_start_ns(i)` includes gaps in the elapsed time. `SampleRange(start, stop)` uses native sample indices on each selected channel. Omit `stop` to read through EOF. Reads clip the stop at EOF. Starting at EOF returns an empty array and starting beyond it raises an error.
 
-Pass a writable, aligned, C-contiguous array or a list of non-overlapping arrays as `out`. Rows must share a dtype and match the actual sample counts. Physical precision follows the output unless you specify a matching `dtype`. A full fill returns the same object. For a single channel, `SampleRange(start)` reads up to the buffer capacity. A short read returns a view of the filled prefix and leaves the tail untouched. Arrays remain usable after closing the reader.
+Pass a writable, aligned, C-contiguous array or a list of non-overlapping arrays as `out`. Rows must share a dtype and match the actual sample counts. Both read methods infer the dtype from `out`. An explicit `dtype` must match. A full fill returns the same object. For a single channel, `SampleRange(start)` reads up to the buffer capacity. A short read returns a view of the filled prefix and leaves the tail untouched. Arrays remain usable after closing the reader.
 
 `header = reader.header` saves an independent copy of the metadata that remains available after closing the reader. `RecordingInfo` defaults to the current UTC time. Pass a `datetime` for its displayed date and time, or pass integer nanoseconds since 1970-01-01 as `start` for full precision. `header.start_ns` returns the full timestamp on that same scale. `header.start` returns the calendar fields in the file as a naive `datetime` truncated to microseconds. `header.subsecond_ns` gives the fractional part of the same timestamp in nanoseconds. EDF+/BDF+ preserve this fraction. Classic EDF/BDF store whole seconds. Inspect `format`, `record_duration_ns`, `record_count` and `discontinuous` for the recording layout. `patient` and `recording` contain the original identification text. Plus files also expose structured fields such as `patient_name` and `technician`.
 

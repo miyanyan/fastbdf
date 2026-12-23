@@ -6,6 +6,8 @@
     \import numpy
     _Path = str | bytes | PathLike[str] | PathLike[bytes]
     _Selection = int | str | Sequence[int | str] | None
+    _Int16 = type[numpy.int16] | numpy.dtype[numpy.int16] | Literal["int16", "i2", "h", "short"]
+    _Int32 = type[numpy.int32] | numpy.dtype[numpy.int32] | Literal["int32", "i4", "i", "intc"]
     _Float = TypeVar("_Float", numpy.float32, numpy.float64)
     _Float32 = Literal["float32", "f4", "f", "single"]
     _Float64 = type[float] | Literal["float64", "f8", "d", "double", "float"]
@@ -36,14 +38,37 @@
 ^fastbdf\.Reader\.read_digital$:
     @overload
     def read_digital(self, channels: _Selection = None, range: TimeRange | SampleRange | None = None, *,
-                     as_list: Literal[False] = False, out: NDArray[numpy.int32] | None = None) -> NDArray[numpy.int32]:
+                     dtype: _Int16, as_list: Literal[False] = False,
+                     out: None = None) -> NDArray[numpy.int16]:
         \doc
     @overload
-    def read_digital(self, channels: Sequence[int | str] | None = None, range: TimeRange | SampleRange | None = None, *,
-                     as_list: Literal[True], out: None = None) -> list[NDArray[numpy.int32]]: ...
+    def read_digital(self, channels: _Selection = None, range: TimeRange | SampleRange | None = None, *,
+                     dtype: _Int32 | None = None, as_list: Literal[False] = False,
+                     out: None = None) -> NDArray[numpy.int32]: ...
+    @overload
+    def read_digital(self, channels: _Selection = None, range: TimeRange | SampleRange | None = None, *,
+                     dtype: _Int16 | None = None, as_list: Literal[False] = False,
+                     out: NDArray[numpy.int16]) -> NDArray[numpy.int16]: ...
+    @overload
+    def read_digital(self, channels: _Selection = None, range: TimeRange | SampleRange | None = None, *,
+                     dtype: _Int32 | None = None, as_list: Literal[False] = False,
+                     out: NDArray[numpy.int32]) -> NDArray[numpy.int32]: ...
     @overload
     def read_digital(self, channels: Sequence[int | str] | None = None, range: TimeRange | SampleRange | None = None, *,
-                     as_list: bool = False, out: list[NDArray[numpy.int32]]) -> list[NDArray[numpy.int32]]: ...
+                     dtype: _Int16, as_list: Literal[True],
+                     out: None = None) -> list[NDArray[numpy.int16]]: ...
+    @overload
+    def read_digital(self, channels: Sequence[int | str] | None = None, range: TimeRange | SampleRange | None = None, *,
+                     dtype: _Int32 | None = None, as_list: Literal[True],
+                     out: None = None) -> list[NDArray[numpy.int32]]: ...
+    @overload
+    def read_digital(self, channels: Sequence[int | str] | None = None, range: TimeRange | SampleRange | None = None, *,
+                     dtype: _Int16 | None = None, as_list: bool = False,
+                     out: list[NDArray[numpy.int16]]) -> list[NDArray[numpy.int16]]: ...
+    @overload
+    def read_digital(self, channels: Sequence[int | str] | None = None, range: TimeRange | SampleRange | None = None, *,
+                     dtype: _Int32 | None = None, as_list: bool = False,
+                     out: list[NDArray[numpy.int32]]) -> list[NDArray[numpy.int32]]: ...
 
 ^fastbdf\.Reader\.read_physical$:
     @overload

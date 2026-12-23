@@ -129,7 +129,7 @@ def check_channel_samples(reader, path, signals, minimum):
             rejects(SampleRange, 2, 1)
             rejects(method, channel, SampleRange(0, 10), out=output)
             rejects(method, 2, out=output)
-            rejects(method, channel, SampleRange(), out=np.empty(8, dtype=np.int16))
+            rejects(method, channel, SampleRange(), out=np.empty(8, dtype=np.uint16))
             if dtype == np.int32:
                 rejects(
                     method, channel, SampleRange(), out=np.empty(8, dtype=np.float32)
@@ -382,7 +382,7 @@ def check_window_matrix(reader):
         rejects(read, [1, 1], TimeRange(0, 1), as_list=True, out=out)
         rejects(read, [1, 1], TimeRange(0, 1), out=out[:, :-1])
         rejects(read, [1, 1], TimeRange(0, 1), out=out[:1])
-        rejects(read, [1, 1], TimeRange(0, 1), out=out.astype(np.int16))
+        rejects(read, [1, 1], TimeRange(0, 1), out=out.astype(np.uint16))
         out.flags.writeable = False
         rejects(read, [1, 1], TimeRange(0, 1), out=out)
 
@@ -392,6 +392,59 @@ def check_window_matrix(reader):
         out, reader.read_physical([1], TimeRange(0, 1), dtype="float32")
     )
     rejects(reader.read_physical, [1], TimeRange(0, 1), dtype="float64", out=out)
+
+
+def check_digital_dtype(reader, is_edf):
+    read = reader.read_digital
+    for unsupported in (
+        np.float32,
+        np.uint16,
+        np.int64,
+        np.dtype("i2").newbyteorder("S"),
+    ):
+        rejects(read, 0, dtype=unsupported)
+    target = np.full(4, 123, dtype=np.int16)
+    if not is_edf:
+        for channels, window in (
+            (0, None),
+            ([0], TimeRange(0, 0)),
+            ([], SampleRange()),
+        ):
+            with np.testing.assert_raises_regex(RuntimeError, "BDF.*int32"):
+                read(channels, window, dtype=np.int16)
+        rejects(read, 0, SampleRange(), out=target)
+        rejects(read, [0], SampleRange(0, 4), out=[target])
+        np.testing.assert_array_equal(target, 123)
+        return
+
+    reference = read(0)
+    assert reference.dtype == np.int32
+    values = read("channel0", dtype=np.int16)
+    assert values.dtype == np.int16 and values.flags.owndata
+    np.testing.assert_array_equal(values, reference)
+    np.testing.assert_array_equal(read(0, dtype=np.int32), reference)
+    narrow = read([0, 0], SampleRange(15, 19), dtype=np.dtype("int16"))
+    assert narrow.dtype == np.int16
+    np.testing.assert_array_equal(narrow, np.tile(reference[15:19], (2, 1)))
+    matrix = np.empty_like(narrow)
+    assert read([0, 0], SampleRange(15, 19), out=matrix) is matrix
+    np.testing.assert_array_equal(matrix, narrow)
+    for interval in (None, TimeRange(0, 1), SampleRange(26, 40)):
+        rows = read(range=interval, dtype="int16", as_list=True)
+        assert all(row.dtype == np.int16 for row in rows)
+        targets = [np.empty_like(row) for row in rows]
+        assert read(range=interval, out=targets) is targets
+        for i, row in enumerate(rows):
+            np.testing.assert_array_equal(row, read(i, interval))
+            np.testing.assert_array_equal(row, targets[i])
+    rejects(read, 0, SampleRange(), dtype=np.int32, out=target)
+    rejects(read, [0, 1], SampleRange(0, 4), out=[target, np.empty(4, np.int32)])
+    rejects(read, [0, 0], SampleRange(0, 4), out=[target, target])
+    np.testing.assert_array_equal(target, 123)
+    prefix = read(0, SampleRange(len(reference) - 2), out=target)
+    assert np.shares_memory(prefix, target)
+    np.testing.assert_array_equal(prefix, reference[-2:])
+    np.testing.assert_array_equal(target[2:], 123)
 
 
 def check_file(path, **reader_options):
@@ -428,6 +481,7 @@ def check_file(path, **reader_options):
     check_physical_windows(reader, ids, expected_physical)
     check_window_buffers(reader, expected_physical)
     check_window_matrix(reader)
+    check_digital_dtype(reader, path.suffix == ".edf")
 
     retained = reader.read_physical(ids, TimeRange.from_ns(0, 2000000000), as_list=True)
     digital_view = reader.read_digital([0], TimeRange.from_ns(0, NS_PER_SECOND))[0][::2]
