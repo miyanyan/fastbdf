@@ -157,8 +157,14 @@ TEST_F(ReaderTest, WholeReadsPreserveNativeLengthsAcrossGapsAndChannelOrder)
     EXPECT_EQ(codes, (std::vector<std::vector<std::int16_t>>{{-10, 10, -10, 10}, {0, 0}}));
 
     std::vector<std::vector<double>> rows;
-    reader.read_physical(reader.select({"B", "A", "B"}), rows);
-    EXPECT_EQ(rows, (std::vector<std::vector<double>>{{0, 0}, {-1, 1, -1, 1}, {0, 0}}));
+    const auto ids = reader.select({"B", "A", "B"});
+    std::vector<std::vector<double>> expected;
+    reader.read_physical(ids, {0s, 3s}, expected);
+    reader.read_physical(ids, rows);
+    ASSERT_EQ(rows, expected);
+    ASSERT_EQ(rows.size(), 3u);
+    EXPECT_EQ(rows[1], (std::vector<double>{-1, 1, -1, 1}));
+    EXPECT_EQ(rows.front(), rows.back());
     reader.read_physical(std::span<const std::size_t>{}, rows);
     EXPECT_TRUE(rows.empty());
 
@@ -173,7 +179,8 @@ TEST_F(ReaderTest, WholeReadsPreserveNativeLengthsAcrossGapsAndChannelOrder)
     EXPECT_EQ(short_row.front(), 42);
     std::array<std::span<float>, 2> views{a, short_row};
     reader.read_physical(views);
-    EXPECT_EQ(short_row.back(), 0);
+    for (const auto value : short_row)
+        EXPECT_NEAR(value, 0.0f, std::numeric_limits<float>::epsilon());
     std::array<float, 8> storage{};
     auto matrix = MatrixView<float>::row_major(storage, 2, 4);
     EXPECT_THROW(reader.read_physical(matrix), Error);
