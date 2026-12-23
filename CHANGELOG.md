@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- C++ `read_digital` and `read_physical` accept a `SampleRange{start, stop}`
+  in native sample indices or a `TimeRange` in elapsed time. Omit the range
+  to read through the entire recording. The former `SampleRange` concept
+  for contiguous writer inputs is now called `SampleBuffer`.
+
 - Stream EDF+ and BDF+ annotations during recording in C++ and Python.
   A successful `flush()` makes all added events and complete records readable
   before `close()`. If events still need space, `flush()` reports an error
