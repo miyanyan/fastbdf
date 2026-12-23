@@ -35,6 +35,22 @@ concept DigitalOutput =
 template<class R>
 concept PhysicalOutput = std::convertible_to<R, std::span<float>> || std::convertible_to<R, std::span<double>>;
 
+namespace detail
+{
+template<class T>
+bool overlapping_rows(std::span<const std::span<T>> rows)
+{
+    std::vector<std::span<T>> sorted;
+    sorted.reserve(rows.size());
+    for (auto row : rows)
+        if (!row.empty()) sorted.push_back(row);
+
+    std::ranges::sort(sorted, std::less<>{}, &std::span<T>::data);
+    return std::ranges::adjacent_find(
+               sorted, [](auto a, auto b) { return std::less<>{}(b.data(), a.data() + a.size()); }) != sorted.end();
+}
+} // namespace detail
+
 /// Read waveform samples, metadata and annotations from an EDF or BDF file.
 ///
 /// Digital reads return codes clipped to the declared digital range. Physical reads return
@@ -766,20 +782,7 @@ private:
             const auto& [begin, end] = bounds[i];
             if (out[i].size() != end - begin) throw Error("Window output length differs from native sample count");
         }
-        if (overlapping_rows(out)) throw Error("Window output rows overlap");
-    }
-
-    template<class T>
-    static bool overlapping_rows(std::span<const std::span<T>> rows)
-    {
-        std::vector<std::span<T>> sorted;
-        sorted.reserve(rows.size());
-        for (auto row : rows)
-            if (!row.empty()) sorted.push_back(row);
-
-        std::ranges::sort(sorted, std::less<>{}, &std::span<T>::data);
-        return std::ranges::adjacent_find(
-                   sorted, [](auto a, auto b) { return std::less<>{}(b.data(), a.data() + a.size()); }) != sorted.end();
+        if (detail::overlapping_rows(out)) throw Error("Window output rows overlap");
     }
 
     template<class Row>

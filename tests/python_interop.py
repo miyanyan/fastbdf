@@ -229,7 +229,7 @@ def check_biosemi_excerpts():
             )
         with fastbdf.Reader(path) as reader:
             assert reader.header.record_count == 2
-            window = reader.read_digital_window(labels, start_s=0.75, stop_s=1.25)
+            window = reader.read_digital(labels, fastbdf.TimeRange(0.75, 1.25))
         np.testing.assert_array_equal(window, expected[:, 768:1280])
 
         triggers = window[2] & 0xFFFF

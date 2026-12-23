@@ -24,7 +24,9 @@ def timed(operation, *args, **kwargs):
 
 def open_window(path, ids, stop_ns):
     with fastbdf.Reader(path) as reader:
-        return reader.read_physical_window(ids, 0, stop_ns, as_list=True)
+        return reader.read_physical(
+            ids, fastbdf.TimeRange.from_ns(0, stop_ns), as_list=True
+        )
 
 
 def hash_rows(digest, rows):
@@ -44,7 +46,7 @@ def concurrent_reads(reader, ids, visible, jumps, scans):
         start = time.perf_counter_ns()
         try:
             for _ in range(scans):
-                reader.read_physical_window(ids, 0, 2**63 - 1, as_list=True)
+                reader.read_physical(ids, as_list=True)
             return (time.perf_counter_ns() - start) / 1e6 / scans
         finally:
             done.set()
@@ -56,10 +58,9 @@ def concurrent_reads(reader, ids, visible, jumps, scans):
         while not samples or not done.is_set():
             start = jumps[len(samples) % len(jumps)] * SECOND // 4
             elapsed, rows = timed(
-                reader.read_physical_window,
+                reader.read_physical,
                 visible,
-                start,
-                start + 8 * SECOND,
+                fastbdf.TimeRange.from_ns(start, start + 8 * SECOND),
                 as_list=True,
             )
             samples.append(elapsed)
@@ -134,13 +135,18 @@ def measure(path, repeats, windows, concurrent):
             for start, end in requests:
                 hash_rows(
                     digest,
-                    reader.read_physical_window(channels, start, end, as_list=True),
+                    reader.read_physical(
+                        channels, fastbdf.TimeRange.from_ns(start, end), as_list=True
+                    ),
                 )
             digests[name] = digest.hexdigest()
             samples = []
             for start, end in requests:
                 elapsed, rows = timed(
-                    reader.read_physical_window, channels, start, end, as_list=True
+                    reader.read_physical,
+                    channels,
+                    fastbdf.TimeRange.from_ns(start, end),
+                    as_list=True,
                 )
                 samples.append(elapsed)
                 del rows

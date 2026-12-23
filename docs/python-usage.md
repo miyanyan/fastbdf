@@ -49,8 +49,8 @@ with fastbdf.Writer("python-example.bdf", info) as writer:
     writer.add_annotation(250_000_000, "stimulus")
 
 with fastbdf.Reader("python-example.bdf") as reader:
-    fp1, temp = reader.read_physical_window(["Fp1", "Temp"], start_s=0, stop_s=1, as_list=True)
-    codes = reader.read_digital("Fp1", count=4)
+    fp1, temp = reader.read_physical(["Fp1", "Temp"], fastbdf.TimeRange(0, 1), as_list=True)
+    codes = reader.read_digital("Fp1", fastbdf.SampleRange(0, 4))
     np.testing.assert_array_equal(codes, [-200, 0, 200, 400])
     assert (len(fp1), len(temp)) == (4, 1)
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
@@ -77,13 +77,23 @@ with fastbdf.Reader("physical.edf") as reader:
     np.testing.assert_allclose(result_uv, samples_uv, rtol=0, atol=200 / 65535)
 ```
 
-`reader.read_physical("Fp1")` returns the whole channel as `float64` in file units. `reader.read_digital("Fp1", start=1, count=2)` returns two `int32` digital codes starting at sample index one. Both methods also accept a channel index. Omit `count` to read to the end. A request extending past the end returns the remaining samples. Starting at the end returns an empty array, and starting beyond it raises an error. The returned arrays remain usable after closing the reader.
+`read_physical` returns calibrated values in each channel's file unit. Its default is `float64`. Pass `dtype=np.float32` for single-precision output after double-precision calibration. `read_digital` returns `int32` codes.
 
-`read_physical_window` and `read_digital_window` return a writable C-contiguous NumPy matrix with shape `(channels, samples)` in the requested channel order. One channel gives `(1, samples)` and an empty selection gives `(0, 0)`. The selected channels must have the same sampling rate. Pass `as_list=True` to return a list of independent one-dimensional arrays at their native rates. To reuse a matrix, pass `out=matrix`; the call fills and returns that same array. Its dtype sets the precision unless you explicitly specify a matching `dtype` for physical values.
+```python
+with fastbdf.Reader("python-example.bdf") as reader:
+    rows = reader.read_physical(as_list=True)  # All waveforms at their native rates
+    codes = reader.read_digital("Fp1", fastbdf.SampleRange(1, 3))
+    window = fastbdf.TimeRange(0, 1)
+    ids = ["Fp1", "Temp"]
+    buffers = [np.empty(reader.sample_count(ch, window), np.float32) for ch in ids]
+    reader.read_physical(ids, window, out=buffers)
+```
 
-For a digital time window, use `reader.read_digital_window(["Fp1", "Temp"], start_s=0, stop_s=1, as_list=True)` to keep each channel on its native grid. Its `read_digital_window_into` counterpart fills a preallocated `int32` matrix. Both accept the same channel selectors and time bounds as physical windows. `reader.record_start_ns(i)` gives the elapsed nanoseconds from the first record, including acquisition gaps. Each signal exposes its transducer and prefilter descriptions as `signal.transducer` and `signal.prefilter`.
+Omit channels to read all waveforms. A single index or unique label gives a vector. A sequence gives a `(channels, samples)` matrix in request order, including repeated channels. An empty selection gives `(0, 0)`. Matrices require equal sampling rates. Pass `as_list=True` or supply a list of output arrays for mixed rates. Select duplicate labels by index.
 
-Both `read_physical_window` and `read_physical_window_into` accept channel indices (`channels=[0]`) or unique names (`labels=["EEG"]`). With either selection, use `start_s` and `stop_s` for seconds rounded to the nearest nanosecond, or `start_ns` and `stop_ns` for integer nanoseconds. The start is inclusive and the stop is exclusive. Positional time bounds with channel indices still use nanoseconds.
+Omit the range for a full read. Both ranges include the start and exclude the stop. `TimeRange(start_s, stop_s)` uses seconds from the first record, rounded to nanoseconds. Use `TimeRange.from_ns(start_ns, stop_ns)` for integer nanoseconds. Windows skip gaps. `reader.record_start_ns(i)` includes gaps in the elapsed time. `SampleRange(start, stop)` uses native sample indices on each selected channel. Omit `stop` to read through EOF. Reads clip the stop at EOF. Starting at EOF returns an empty array and starting beyond it raises an error.
+
+Pass a writable, aligned, C-contiguous array or a list of non-overlapping arrays as `out`. Rows must share a dtype and match the actual sample counts. Physical precision follows the output unless you specify a matching `dtype`. A full fill returns the same object. For a single channel, `SampleRange(start)` reads up to the buffer capacity. A short read returns a view of the filled prefix and leaves the tail untouched. Arrays remain usable after closing the reader.
 
 `header = reader.header` saves an independent copy of the metadata that remains available after closing the reader. `RecordingInfo` defaults to the current UTC time. Pass a `datetime` for its displayed date and time, or pass integer nanoseconds since 1970-01-01 as `start` for full precision. `header.start_ns` returns the full timestamp on that same scale. `header.start` returns the calendar fields in the file as a naive `datetime` truncated to microseconds. `header.subsecond_ns` gives the fractional part of the same timestamp in nanoseconds. EDF+/BDF+ preserve this fraction. Classic EDF/BDF store whole seconds. Inspect `format`, `record_duration_ns`, `record_count` and `discontinuous` for the recording layout. `patient` and `recording` contain the original identification text. Plus files also expose structured fields such as `patient_name` and `technician`.
 
@@ -98,10 +108,6 @@ Pass `write_record` a flat array in channel order or, when every channel has the
 By default, `fastbdf.NonFinitePolicy.reject` checks floating-point samples before encoding. If any sample is NaN or infinite, the writer raises an exception without writing any samples from that call.
 
 To keep recording despite non-finite samples, use `fastbdf.Writer(path, info, non_finite=fastbdf.NonFinitePolicy.clamp)`. This skips the pre-scan and maps NaN and negative infinity to the lower physical endpoint and positive infinity to the upper endpoint. These replacements are indistinguishable from saturated samples on readback. If your device uses NaN for missing data, record the affected intervals separately.
-
-`read_physical("EEG", dtype=np.float32)` and `read_physical_window(..., dtype=np.float32)` calibrate in double precision and write single-precision samples directly. Both EDF and BDF support this option. The default is `float64`.
-
-`read_digital_into` fills a writable, aligned, contiguous `int32` array. For physical samples, `read_physical_into` and `read_physical_window_into` take the precision from the output array (`float32` or `float64`). For channels with the same sampling rate, `read_physical_window_into` fills a channels × samples matrix. Select by index if a label occurs more than once.
 
 Use `enumerate(reader.signals)` to see waveform channel IDs and properties in file order. When reading a few channels across several records, requesting physically adjacent channels in ascending ID order can reduce I/O calls. Output rows always follow the requested order.
 

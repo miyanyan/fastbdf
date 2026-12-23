@@ -38,7 +38,7 @@ ctest --test-dir build/biosig --output-on-failure
 
 | 已打开的读取器 | 调用方式 |
 |---|---|
-| fastbdf | `reader.read_physical_window(labels, start_s=0.5, stop_s=1.5, as_list=True)`，一次提交有序的通道名和时间窗。 |
+| fastbdf | `reader.read_physical(labels, fastbdf.TimeRange(0.5, 1.5), as_list=True)`，一次提交有序的通道名和时间窗。 |
 | edfio | `[edf.get_signal(name).get_data_slice(0.5, 1.5) for name in labels]`，按名称取各通道后分别切片。 |
 | pyEDFlib | 从 `reader.getSignalLabels()` 确定通道索引，再按各自采样率把窗口换算为样本。此例分别调用 `reader.readSignal(1, start=7, n=14)` 和 `reader.readSignal(0, start=16, n=32)`。 |
 
@@ -51,7 +51,7 @@ ctest --test-dir build/biosig --output-on-failure
 | 任务 | fastbdf | edfio | pyEDFlib |
 |---|---|---|---|
 | 读完整数字码 | `reader.read_digital("channel0")` | `edf.get_signal("channel0").digital` | `reader.readSignal(0, digital=True)` |
-| 从样本 16 开始读 32 个物理值 | `reader.read_physical("channel0", start=16, count=32)` | `edf.get_signal("channel0").get_data_slice(0.5, 1.5)`（该通道为 32 Hz） | `reader.readSignal(0, start=16, n=32)` |
+| 从样本 16 开始读 32 个物理值 | `reader.read_physical("channel0", fastbdf.SampleRange(16, 48))` | `edf.get_signal("channel0").get_data_slice(0.5, 1.5)`（该通道为 32 Hz） | `reader.readSignal(0, start=16, n=32)` |
 
 ## 如何解读覆盖范围
 

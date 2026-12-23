@@ -11,6 +11,7 @@ import edfio
 import fastbdf
 import mne
 import numpy as np
+from fastbdf import SampleRange, TimeRange
 
 NS_PER_SECOND = 1_000_000_000
 
@@ -64,7 +65,9 @@ def check_channel_samples(reader, path, signals, minimum):
                     (count - 1, 100),
                     (count, 0),
                 ):
-                    data = read(selector, start=start, count=n)
+                    data = read(
+                        selector, SampleRange(start, None if n is None else start + n)
+                    )
                     assert data.dtype == expected.dtype and data.flags.writeable
                     if expected.dtype == np.int32:
                         assert data.flags.owndata
@@ -74,8 +77,7 @@ def check_channel_samples(reader, path, signals, minimum):
                     )
             for args in (
                 (channel, -1),
-                (channel, 0, -1),
-                (channel, count + 1),
+                (channel, SampleRange(count + 1)),
                 (2,),
                 ("missing",),
             ):
@@ -87,20 +89,22 @@ def check_channel_samples(reader, path, signals, minimum):
         assert single.dtype == np.float32
         np.testing.assert_array_equal(single, reference)
         rejects(reader.read_physical, channel, dtype=np.int32)
-        assert reader.read_digital_into(signal.label, 0, out_codes) == per_record
+        assert (
+            reader.read_digital(signal.label, SampleRange(), out=out_codes) is out_codes
+        )
         np.testing.assert_array_equal(out_codes, digital[:per_record])
         for method, dtype, expected in (
-            (reader.read_digital_into, np.int32, digital),
-            (reader.read_physical_into, np.float64, physical),
-            (reader.read_physical_into, np.float32, reference),
+            (reader.read_digital, np.int32, digital),
+            (reader.read_physical, np.float64, physical),
+            (reader.read_physical, np.float32, reference),
         ):
             output = np.full(count, 123, dtype=dtype)
-            assert method(channel, 0, output) == count
+            assert method(channel, out=output) is output
             np.testing.assert_allclose(output, expected, rtol=2e-12, atol=1e-13)
 
             # Cross a record boundary and preserve the unwritten EOF tail.
             output = np.full(9, 123, dtype=dtype)
-            assert method(channel, per_record - 2, output) == 9
+            assert method(channel, SampleRange(per_record - 2), out=output) is output
             np.testing.assert_allclose(
                 output,
                 expected[per_record - 2 : per_record + 7],
@@ -109,25 +113,32 @@ def check_channel_samples(reader, path, signals, minimum):
             )
 
             output.fill(123)
-            assert method(channel, count - 2, output) == 2
+            prefix = method(channel, SampleRange(count - 2), out=output)
+            assert prefix.size == 2 and np.shares_memory(prefix, output)
             np.testing.assert_allclose(
                 output[:2], expected[-2:], rtol=2e-12, atol=1e-13
             )
             np.testing.assert_array_equal(output[2:], 123)
-            assert method(channel, count, output) == 0
+            assert method(channel, SampleRange(count), out=output).size == 0
             np.testing.assert_array_equal(output[2:], 123)
-            assert method(channel, 0, np.empty(0, dtype=dtype)) == 0
+            assert (
+                method(channel, SampleRange(), out=np.empty(0, dtype=dtype)).size == 0
+            )
 
-            rejects(method, channel, -1, output)
-            rejects(method, 2, 0, output)
-            rejects(method, channel, 0, np.empty(8, dtype=np.int16))
+            rejects(SampleRange, -1)
+            rejects(SampleRange, 2, 1)
+            rejects(method, channel, SampleRange(0, 10), out=output)
+            rejects(method, 2, out=output)
+            rejects(method, channel, SampleRange(), out=np.empty(8, dtype=np.int16))
             if dtype == np.int32:
-                rejects(method, channel, 0, np.empty(8, dtype=np.float32))
-            rejects(method, channel, 0, np.empty(16, dtype=dtype)[::2])
-            rejects(method, channel, 0, np.empty((2, 4), dtype=dtype))
+                rejects(
+                    method, channel, SampleRange(), out=np.empty(8, dtype=np.float32)
+                )
+            rejects(method, channel, SampleRange(), out=np.empty(16, dtype=dtype)[::2])
+            rejects(method, channel, SampleRange(), out=np.empty((2, 4), dtype=dtype))
             readonly = np.empty(8, dtype=dtype)
             readonly.flags.writeable = False
-            rejects(method, channel, 0, readonly)
+            rejects(method, channel, SampleRange(), out=readonly)
 
         read = mne.io.read_raw_bdf if path.suffix == ".bdf" else mne.io.read_raw_edf
         with read(path, include=[signal.label], preload=False, verbose="ERROR") as raw:
@@ -143,28 +154,35 @@ def check_channel_samples(reader, path, signals, minimum):
 
 def check_digital_windows(reader, ids):
     labels = ["channel1", "channel0", "channel1"]
-    codes = reader.read_digital_window(labels, start_s=0.5, stop_s=1.5, as_list=True)
+    codes = reader.read_digital(labels, TimeRange(0.5, 1.5), as_list=True)
     for row, channel in zip(codes, ids, strict=True):
         rate = int(reader.sample_rate(channel))
         np.testing.assert_array_equal(
-            row, reader.read_digital(channel, rate // 2, rate)
+            row, reader.read_digital(channel, SampleRange(rate // 2, rate // 2 + rate))
         )
         assert row.dtype == np.int32
     assert not np.shares_memory(codes[0], codes[2])
 
+    window = TimeRange.from_ns(500_000_000, 1_500_000_000)
+    assert (window.start_ns, window.stop_ns) == (500_000_000, 1_500_000_000)
     matrix = np.empty((2, 14), dtype=np.int32)
-    reader.read_digital_window_into([1, 1], 500_000_000, 1_500_000_000, matrix)
+    assert reader.read_digital([1, 1], window, out=matrix) is matrix
     np.testing.assert_array_equal(matrix, [codes[0], codes[2]])
-    rejects(
-        reader.read_digital_window_into,
-        [1, 1],
-        0,
-        NS_PER_SECOND,
-        matrix.astype(np.float64),
-    )
+    rejects(reader.read_digital, [1, 1], window, out=matrix.astype(np.float64))
     matrix.flags.writeable = False
-    rejects(reader.read_digital_window_into, [1, 1], 0, NS_PER_SECOND, matrix)
-    assert reader.read_digital_window([], start_s=0, stop_s=1).shape == (0, 0)
+    rejects(reader.read_digital, [1, 1], window, out=matrix)
+    assert reader.read_digital([], TimeRange(0, 1)).shape == (0, 0)
+    assert reader.sample_count(1, window) == 14
+    assert reader.sample_count(1, SampleRange(27, 30)) == 1
+    assert reader.read_digital(1, window).shape == (14,)
+    out = [np.empty_like(row) for row in codes]
+    assert reader.read_digital(ids, window, out=out) is out
+    for row, expected in zip(out, codes, strict=True):
+        np.testing.assert_array_equal(row, expected)
+    np.testing.assert_array_equal(
+        reader.read_digital([1, "channel1"], SampleRange(7, 21)), matrix
+    )
+    np.testing.assert_array_equal(reader.read_digital(1, window), matrix[0])
 
 
 def check_physical_windows(reader, ids, expected_physical):
@@ -176,7 +194,7 @@ def check_physical_windows(reader, ids, expected_physical):
         (2000000000, 3000000000),
         (1900000000, 3000000000),
     ]:
-        result = reader.read_physical_window(ids, start, stop, as_list=True)
+        result = reader.read_physical(ids, TimeRange.from_ns(start, stop), as_list=True)
         assert isinstance(result, list) and len(result) == len(ids)
         for channel, output in zip(ids, result):
             rate = [32, 14][channel]
@@ -188,17 +206,20 @@ def check_physical_windows(reader, ids, expected_physical):
             np.testing.assert_allclose(
                 output, expected_physical[channel][first:last], rtol=2e-12, atol=1e-13
             )
-    assert reader.read_physical_window([], 0, 2000000000, as_list=True) == []
+    assert (
+        reader.read_physical([], TimeRange.from_ns(0, 2000000000), as_list=True) == []
+    )
 
-    named = reader.read_physical_window(
-        labels=["channel1", "channel0", "channel1"],
-        start_s=0.25,
-        stop_s=1.25,
+    named = reader.read_physical(
+        ["channel1", "channel0", "channel1"],
+        TimeRange(0.25, 1.25),
         as_list=True,
     )
     for actual, expected in zip(
         named,
-        reader.read_physical_window(ids, 250000000, 1250000000, as_list=True),
+        reader.read_physical(
+            ids, TimeRange.from_ns(250000000, 1250000000), as_list=True
+        ),
         strict=True,
     ):
         np.testing.assert_array_equal(actual, expected)
@@ -209,26 +230,49 @@ def check_physical_windows(reader, ids, expected_physical):
         (0.5, 0.5, 500000000, 500000000),
         (1.75, 3, 1750000000, 3000000000),
     ]:
-        expected = reader.read_physical_window([1], start_ns, stop_ns)[0]
-        for selection in ({"channels": [1]}, {"labels": ["channel1"]}):
-            for bounds in (
-                {"start_ns": start_ns, "stop_ns": stop_ns},
-                {"start_s": start_s, "stop_s": stop_s},
+        expected = reader.read_physical([1], TimeRange.from_ns(start_ns, stop_ns))[0]
+        for selection in ([1], ["channel1"]):
+            for interval in (
+                TimeRange.from_ns(start_ns, stop_ns),
+                TimeRange(start_s, stop_s),
             ):
-                actual = reader.read_physical_window(**selection, **bounds)
+                actual = reader.read_physical(selection, interval)
                 np.testing.assert_array_equal(actual[0], expected)
                 out = np.empty((1, len(expected)))
-                reader.read_physical_window_into(**selection, **bounds, out=out)
+                assert reader.read_physical(selection, interval, out=out) is out
                 np.testing.assert_array_equal(out[0], expected)
-                single = reader.read_physical_window(
-                    **selection, **bounds, dtype="float32"
-                )[0]
+                single = reader.read_physical(selection, interval, dtype="float32")[0]
                 assert single.dtype == np.float32
                 np.testing.assert_array_equal(single, expected.astype(np.float32))
                 out32 = np.empty((1, len(expected)), dtype=np.float32)
-                reader.read_physical_window_into(**selection, **bounds, out=out32)
+                reader.read_physical(selection, interval, out=out32)
                 np.testing.assert_array_equal(out32[0], single)
-    assert reader.read_physical_window([], start_s=0, stop_s=1).shape == (0, 0)
+    assert reader.read_physical([], TimeRange(0, 1)).shape == (0, 0)
+
+    full = reader.read_physical(as_list=True)
+    assert len(full) == len(expected_physical)
+    for actual, expected in zip(full, expected_physical, strict=True):
+        np.testing.assert_allclose(actual, expected, rtol=2e-12, atol=1e-13)
+    targets = [np.empty(row.size, np.float32) for row in full]
+    assert reader.read_physical(out=targets) is targets
+    for target, row in zip(targets, full, strict=True):
+        np.testing.assert_array_equal(target, row.astype(np.float32))
+    np.testing.assert_array_equal(
+        reader.read_physical(0, TimeRange(0, 1)), full[0][:32]
+    )
+    rejects(reader.read_physical, 0, as_list=True)
+    rejects(reader.read_physical, 0, out=targets[0][:1])
+    rejects(reader.read_physical, out=[targets[0]])
+    rejects(reader.read_physical, out=[targets[0], full[1]])
+    rejects(reader.read_physical, out=targets, dtype=np.float64)
+    for interval in (None, TimeRange(0, 2), SampleRange(0, 64)):
+        buf = np.full(64, 123, np.float64)
+        rejects(reader.read_physical, [0, 0], interval, out=[buf, buf])
+        rejects(reader.read_physical, [0, 0], interval, out=[buf, buf[:-1]])
+        np.testing.assert_array_equal(buf, 123)
+    views = [np.empty(4), np.empty(4)]
+    assert reader.read_physical([1, 0], SampleRange(1, 5), out=views) is views
+    np.testing.assert_array_equal(views[0], full[1][1:5])
 
     for start, stop in [
         (-1, 0),
@@ -237,19 +281,16 @@ def check_physical_windows(reader, ids, expected_physical):
         (0, float("inf")),
         (0, 1e10),
     ]:
-        rejects(reader.read_physical_window, ["channel0"], start_s=start, stop_s=stop)
-        rejects(reader.read_physical_window, [0], start_s=start, stop_s=stop)
-    rejects(reader.read_physical_window, ["channel0"], start_s=0, stop_ns=1)
-    rejects(reader.read_physical_window, [0], start_ns=0, stop_s=1)
-    rejects(reader.read_physical_window, ["channel1"], 0, 1)
+        rejects(TimeRange, start, stop)
+    rejects(TimeRange.from_ns, -1, 0)
+    rejects(TimeRange.from_ns, 3, 2)
+    rejects(reader.read_physical, ["channel1"], 0, 1)
     with np.testing.assert_raises_regex(RuntimeError, "not found.*no-such-channel"):
-        reader.read_physical_window(
-            ["channel1", "no-such-channel"], start_s=0, stop_s=1
-        )
+        reader.read_physical(["channel1", "no-such-channel"], TimeRange(0, 1))
 
     # Public keyword arguments carry explicit nanosecond units.
-    keyword_window = reader.read_physical_window(
-        channels=[0], start_ns=1, stop_ns=31250001
+    keyword_window = reader.read_physical(
+        channels=[0], range=TimeRange.from_ns(1, 31250001)
     )
     np.testing.assert_allclose(
         keyword_window[0], expected_physical[0][1:2], rtol=2e-12, atol=1e-13
@@ -257,9 +298,7 @@ def check_physical_windows(reader, ids, expected_physical):
     for channel in [-1, 2]:
         rejects(reader.sample_rate, channel)
         rejects(reader.sample_count, channel)
-        rejects(reader.read_physical_window, [channel], 0, 1)
-    rejects(reader.read_physical_window, [0], -1, 1)
-    rejects(reader.read_physical_window, [0], 2, 1)
+        rejects(reader.read_physical, [channel], TimeRange(0, 1))
 
 
 def check_window_buffers(reader, expected_physical):
@@ -268,10 +307,8 @@ def check_window_buffers(reader, expected_physical):
         rate = [32, 14][channel]
         rectangular = np.empty((2, rate), dtype=np.float64)
         assert (
-            reader.read_physical_window_into(
-                [channel, channel], 0, NS_PER_SECOND, rectangular
-            )
-            is None
+            reader.read_physical([channel, channel], TimeRange(0, 1), out=rectangular)
+            is rectangular
         )
         np.testing.assert_allclose(
             rectangular,
@@ -279,12 +316,8 @@ def check_window_buffers(reader, expected_physical):
             rtol=2e-12,
             atol=1e-13,
         )
-    assert (
-        reader.read_physical_window_into(
-            [], 0, NS_PER_SECOND, np.empty((0, 0), dtype=np.float64)
-        )
-        is None
-    )
+    empty = np.empty((0, 0), dtype=np.float64)
+    assert reader.read_physical([], TimeRange(0, 1), out=empty) is empty
 
     valid = np.empty((1, 32), dtype=np.float64)
     readonly = valid.copy()
@@ -303,20 +336,20 @@ def check_window_buffers(reader, expected_physical):
         ([0], 0, NS_PER_SECOND, unaligned),
         ([2], 0, NS_PER_SECOND, valid),
         ([-1], 0, NS_PER_SECOND, valid),
-        ([0], -1, NS_PER_SECOND, valid),
-        ([0], NS_PER_SECOND, 0, valid),
     ]:
-        rejects(reader.read_physical_window_into, channels, start, stop, output)
+        rejects(
+            reader.read_physical, channels, TimeRange.from_ns(start, stop), out=output
+        )
 
 
 def check_window_matrix(reader):
-    for read, read_into, dtype in (
-        (reader.read_digital_window, reader.read_digital_window_into, np.int32),
-        (reader.read_physical_window, reader.read_physical_window_into, np.float64),
+    for read, dtype in (
+        (reader.read_digital, np.int32),
+        (reader.read_physical, np.float64),
     ):
-        rows = read([1, 1], 0, NS_PER_SECOND, as_list=True)
+        rows = read([1, 1], TimeRange(0, 1), as_list=True)
         assert isinstance(rows, list) and not np.shares_memory(*rows)
-        matrix = read([1, 1], 0, NS_PER_SECOND)
+        matrix = read([1, 1], TimeRange(0, 1))
         assert isinstance(matrix, np.ndarray) and matrix.shape == (2, 14)
         assert (
             matrix.dtype == dtype
@@ -331,38 +364,34 @@ def check_window_matrix(reader):
             out = np.empty((len(ids), 1), dtype=dtype)
             for kwargs in ({}, {"as_list": True}, {"out": out}):
                 with np.testing.assert_raises_regex(RuntimeError, error):
-                    read(ids, 0, 1, **kwargs)
-            with np.testing.assert_raises_regex(RuntimeError, error):
-                read_into(ids, 0, 1, out)
+                    read(ids, TimeRange.from_ns(0, 1), **kwargs)
 
         out = np.empty_like(matrix)
-        assert read(["channel1", "channel1"], start_s=0, stop_s=1, out=out) is out
+        assert read(["channel1", "channel1"], TimeRange(0, 1), out=out) is out
         np.testing.assert_array_equal(out, rows)
-        assert read([1], 0, 0).shape == (1, 0)
-        assert read([], 0, 0).shape == (0, 0)
-        assert read([], 0, 0, as_list=True) == []
+        assert read([1], TimeRange(0, 0)).shape == (1, 0)
+        assert read([], TimeRange(0, 0)).shape == (0, 0)
+        assert read([], TimeRange(0, 0), as_list=True) == []
         # Even windows containing one sample per channel require a common grid.
         with np.testing.assert_raises_regex(ValueError, "as_list=True"):
-            read([0, 1], 0, 1)
+            read([0, 1], TimeRange.from_ns(0, 1))
         for stop, columns in [(1, 1), (0, 0)]:
             mixed = np.full((3, columns), 42, dtype=dtype)
-            rejects(read_into, [1, 0, 1], 0, stop, mixed)
+            rejects(read, [1, 0, 1], TimeRange.from_ns(0, stop), out=mixed)
             np.testing.assert_array_equal(mixed, 42)
-        rejects(read, [1, 1], 0, NS_PER_SECOND, as_list=True, out=out)
-        rejects(read, [1, 1], 0, NS_PER_SECOND, out=out[:, :-1])
-        rejects(read, [1, 1], 0, NS_PER_SECOND, out=out[:1])
-        rejects(read, [1, 1], 0, NS_PER_SECOND, out=out.astype(np.int16))
+        rejects(read, [1, 1], TimeRange(0, 1), as_list=True, out=out)
+        rejects(read, [1, 1], TimeRange(0, 1), out=out[:, :-1])
+        rejects(read, [1, 1], TimeRange(0, 1), out=out[:1])
+        rejects(read, [1, 1], TimeRange(0, 1), out=out.astype(np.int16))
         out.flags.writeable = False
-        rejects(read, [1, 1], 0, NS_PER_SECOND, out=out)
+        rejects(read, [1, 1], TimeRange(0, 1), out=out)
 
     out = np.empty((1, 14), dtype=np.float32)
-    assert reader.read_physical_window([1], 0, NS_PER_SECOND, out=out) is out
+    assert reader.read_physical([1], TimeRange(0, 1), out=out) is out
     np.testing.assert_array_equal(
-        out, reader.read_physical_window([1], 0, NS_PER_SECOND, dtype="float32")
+        out, reader.read_physical([1], TimeRange(0, 1), dtype="float32")
     )
-    rejects(
-        reader.read_physical_window, [1], 0, NS_PER_SECOND, dtype="float64", out=out
-    )
+    rejects(reader.read_physical, [1], TimeRange(0, 1), dtype="float64", out=out)
 
 
 def check_file(path, **reader_options):
@@ -400,13 +429,13 @@ def check_file(path, **reader_options):
     check_window_buffers(reader, expected_physical)
     check_window_matrix(reader)
 
-    retained = reader.read_physical_window(ids, 0, 2000000000, as_list=True)
-    digital_view = reader.read_digital_window([0], 0, NS_PER_SECOND)[0][::2]
-    digital_samples = reader.read_digital(0, 0, 2)[::2]
+    retained = reader.read_physical(ids, TimeRange.from_ns(0, 2000000000), as_list=True)
+    digital_view = reader.read_digital([0], TimeRange.from_ns(0, NS_PER_SECOND))[0][::2]
+    digital_samples = reader.read_digital(0, SampleRange(0, 2))[::2]
     expected_digital_samples = digital_samples.copy()
-    float_view = reader.read_physical_window([0], 0, NS_PER_SECOND, dtype=np.float32)[
-        0
-    ][::2]
+    float_view = reader.read_physical(
+        [0], TimeRange.from_ns(0, NS_PER_SECOND), dtype=np.float32
+    )[0][::2]
     retained_signal = reader.read_physical("channel1")
     reader.close()
     reader.close()  # Closing twice is harmless.
@@ -418,10 +447,10 @@ def check_file(path, **reader_options):
     rejects(getattr, reader, "signals")
     rejects(getattr, reader, "header")
     rejects(getattr, reader, "annotations")
-    rejects(reader.read_physical_into, 0, 0, np.empty(1))
-    rejects(reader.read_physical_window, [0], 0, 1)
-    rejects(reader.read_physical_window, ["channel0"], start_s=0, stop_s=1)
-    rejects(reader.read_physical_window_into, [0], 0, NS_PER_SECOND, np.empty((1, 32)))
+    rejects(reader.read_physical, 0, out=np.empty(1))
+    rejects(reader.read_physical, [0], TimeRange(0, 1))
+    rejects(reader.read_physical, ["channel0"], TimeRange(0, 1))
+    rejects(reader.read_physical, [0], TimeRange(0, 1), out=np.empty((1, 32)))
 
     del reader
     gc.collect()
@@ -642,7 +671,7 @@ def check_writer(path):
         assert reader.annotations == [(0, 0, b"zero")]
         output = np.empty(8, dtype=np.int32)
         for channel, values in enumerate(matrix):
-            assert reader.read_digital_into(channel, 0, output) == 8
+            assert reader.read_digital(channel, out=output) is output
             np.testing.assert_array_equal(output, np.tile(values, 4))
     with (
         np.testing.assert_raises_regex(RuntimeError, "partially written"),
@@ -738,9 +767,9 @@ def check_gap(path):
             reader.record_start_ns(i) for i in range(reader.header.record_count)
         ] == [0, 3_000_000_000]
         rejects(reader.record_start_ns, 2)
-        assert reader.read_digital_window(["EEG"], start_s=1, stop_s=3)[0].size == 0
+        assert reader.read_digital(["EEG"], TimeRange(1, 3))[0].size == 0
         np.testing.assert_array_equal(
-            reader.read_digital_window(["EEG"], start_s=0.5, stop_s=3.5)[0], [2, 3]
+            reader.read_digital(["EEG"], TimeRange(0.5, 3.5))[0], [2, 3]
         )
 
 
@@ -808,7 +837,7 @@ def check_write_signals(path, file_format):
             )
         ):
             actual = np.empty(reader.sample_count(i), dtype=np.int32)
-            assert reader.read_digital_into(i, 0, actual) == len(expected)
+            assert reader.read_digital(i, out=actual) is actual
             np.testing.assert_array_equal(actual, expected)
 
 
@@ -1122,7 +1151,7 @@ def check_large_layout(path):
         samples[-1] = 42
         writer.write_record(samples)
     with fastbdf.Reader(path) as reader:
-        assert reader.read_digital(0, start=5_999_999, count=1).item() == 42
+        assert reader.read_digital(0, SampleRange(5_999_999, 6_000_000)).item() == 42
 
 
 def check_editable_snapshots(path):
@@ -1306,8 +1335,8 @@ def main():
                 reader.read_digital("EEG")
             assert reader.read_physical(1)[1] > reader.read_physical(0)[1]
             with np.testing.assert_raises_regex(RuntimeError, "ambiguous.*EEG.*index"):
-                reader.read_physical_window(["EEG"], start_s=0, stop_s=1)
-            rows = reader.read_physical_window([1, 0], 0, NS_PER_SECOND)
+                reader.read_physical(["EEG"], TimeRange(0, 1))
+            rows = reader.read_physical([1, 0], TimeRange.from_ns(0, NS_PER_SECOND))
             assert rows[0][1] > rows[1][1]
 
         # Also consume an independently produced EDF+ fixture (edfio via MNE).
@@ -1321,7 +1350,7 @@ def main():
         )
         reader = fastbdf.Reader(str(exported))
         output = np.empty(64, dtype=np.float64)
-        assert reader.read_physical_into(0, 0, output) == 64
+        assert reader.read_physical(0, out=output) is output
         np.testing.assert_allclose(
             output * 1e-6, data[0], rtol=0, atol=100e-6 / 32767 + 1e-12
         )
