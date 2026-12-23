@@ -183,7 +183,9 @@ C++ `read_physical` fills `float` or `double` buffers in each channel’s file u
 
 When every selected channel has the same sampling rate, pass `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)` directly to `read_physical`. Use `column_major` for sample-interleaved storage or `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})` for a padded matrix or subview. Both strides are in elements. For mixed sampling rates, keep one output row per channel.
 
-In C++, `ReaderOptions::access` defaults to `fastbdf::FileAccess::positional`. To map a finished recording, use `fastbdf::Reader reader(path, {.access = fastbdf::FileAccess::mapped});`. A writer attempts to finalize the record count and events on destruction, even during stack unwinding. Call `close()` explicitly to catch any errors.
+In C++, `ReaderOptions::access` defaults to `fastbdf::FileAccess::positional`. To map a finished recording, use `fastbdf::Reader reader(path, {.access = fastbdf::FileAccess::mapped});`.
+
+During recording, call `writer.flush()` to make complete records and events readable. If events still need space, the writer raises an error and keeps them queued. Call `close()` explicitly to finalize the record count and catch errors. The C++ destructor also attempts to close the file during stack unwinding.
 
 </details>
 

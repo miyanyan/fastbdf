@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Stream EDF+ and BDF+ annotations during recording in C++ and Python.
+  A successful `flush()` makes all added events and complete records readable
+  before `close()`. If events still need space, `flush()` reports an error
+  and keeps them queued for later records.
+
 - C++ `Reader(path, options)` takes a `ReaderOptions` aggregate in place of
   positional policy arguments. For example, `Reader(path, {.access = FileAccess::mapped})`
   keeps lazy annotation loading and strict record counts.
