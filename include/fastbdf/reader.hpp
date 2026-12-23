@@ -11,7 +11,6 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -35,27 +34,15 @@ concept DigitalOutput =
 template<class R>
 concept PhysicalOutput = std::convertible_to<R, std::span<float>> || std::convertible_to<R, std::span<double>>;
 
-namespace detail
-{
-template<class T>
-bool overlapping_rows(std::span<const std::span<T>> rows)
-{
-    std::vector<std::span<T>> sorted;
-    sorted.reserve(rows.size());
-    for (auto row : rows)
-        if (!row.empty()) sorted.push_back(row);
-
-    std::ranges::sort(sorted, std::less<>{}, &std::span<T>::data);
-    return std::ranges::adjacent_find(
-               sorted, [](auto a, auto b) { return std::less<>{}(b.data(), a.data() + a.size()); }) != sorted.end();
-}
-} // namespace detail
+/// Select a window by elapsed time or by native sample indices.
+template<class R>
+concept ReadRange = std::same_as<R, TimeRange> || std::same_as<R, SampleRange>;
 
 /// Read waveform samples, metadata and annotations from an EDF or BDF file.
 ///
 /// Digital reads return codes clipped to the declared digital range. Physical reads return
 /// calibrated values in signals()[id].unit without converting units.
-/// Index-based reads and cursors return the count copied and leave the rest of the buffer untouched.
+/// The read_*_at methods and cursors return the count copied and leave the rest of the buffer untouched.
 /// Position-independent reads and independent cursors may run concurrently.
 /// Keep the reader alive and at the same address while using its cursors.
 class Reader
@@ -222,8 +209,9 @@ public:
         return detail::product(header_.records, channel(id).spec.samples_per_record);
     }
 
-    /// Number of samples in [begin, end), excluding gaps and time beyond EOF.
-    std::uint64_t sample_count(std::size_t channel, TimeRange range) const
+    /// Samples in a half-open time or index window, excluding gaps and clipping the stop at EOF.
+    template<ReadRange Range = TimeRange>
+    std::uint64_t sample_count(std::size_t channel, Range range) const
     {
         const auto [first, end] = sample_bounds(channel, range);
         return end - first;
@@ -355,169 +343,148 @@ public:
     }
 
     /// Fill an exact-size window with native EDF or EDF+ codes.
-    void read_digital(std::size_t channel, TimeRange range, std::span<std::int16_t> out) const
+    template<ReadRange Range = TimeRange>
+    void read_digital(std::size_t channel, Range range, std::span<std::int16_t> out) const
     {
         read_channel(channel, range, out);
     }
 
     /// Fill exactly one channel's window with digital codes. The buffer must match sample_count(channel, range).
-    void read_digital(std::size_t channel, TimeRange range, std::span<std::int32_t> out) const
+    template<ReadRange Range = TimeRange>
+    void read_digital(std::size_t channel, Range range, std::span<std::int32_t> out) const
     {
         read_channel(channel, range, out);
     }
 
     /// Fill an exact-size window with single-precision calibrated values.
-    void read_physical(std::size_t channel, TimeRange range, std::span<float> out) const
+    template<ReadRange Range = TimeRange>
+    void read_physical(std::size_t channel, Range range, std::span<float> out) const
     {
         read_channel(channel, range, out);
     }
 
     /// Fill an exact-size window with double-precision calibrated values.
-    void read_physical(std::size_t channel, TimeRange range, std::span<double> out) const
+    template<ReadRange Range = TimeRange>
+    void read_physical(std::size_t channel, Range range, std::span<double> out) const
     {
         read_channel(channel, range, out);
     }
 
     /// Resize a vector to the actual window length and fill it with digital codes.
-    template<DigitalSample T>
-    void read_digital(std::size_t channel, TimeRange range, std::vector<T>& out) const
+    template<DigitalSample T, ReadRange Range = TimeRange>
+    void read_digital(std::size_t channel, Range range, std::vector<T>& out) const
     {
         read_channel(channel, range, out);
     }
 
     /// Resize a vector to the actual window length and fill it in the channel's physical unit.
-    template<PhysicalSample T>
-    void read_physical(std::size_t channel, TimeRange range, std::vector<T>& out) const
+    template<PhysicalSample T, ReadRange Range = TimeRange>
+    void read_physical(std::size_t channel, Range range, std::vector<T>& out) const
     {
         read_channel(channel, range, out);
     }
 
     /// Fill one row of digital codes per channel, resizing each to its own sample count.
-    template<DigitalSample T>
-    void read_digital(std::span<const std::size_t> channels, TimeRange range, std::vector<std::vector<T>>& out) const
+    template<DigitalSample T, ReadRange Range = TimeRange>
+    void read_digital(std::span<const std::size_t> channels, Range range, std::vector<std::vector<T>>& out) const
     {
         window_into(channels, range, out);
     }
 
     /// Fill each row in its channel's physical unit, resizing it to the channel's sample count.
-    template<PhysicalSample T>
-    void read_physical(std::span<const std::size_t> channels, TimeRange range, std::vector<std::vector<T>>& out) const
+    template<PhysicalSample T, ReadRange Range = TimeRange>
+    void read_physical(std::span<const std::size_t> channels, Range range, std::vector<std::vector<T>>& out) const
     {
         window_into(channels, range, out);
     }
 
     /// Fill non-overlapping rows of native EDF or EDF+ codes.
-    void read_digital(std::span<const std::size_t> channels, TimeRange range,
+    template<ReadRange Range = TimeRange>
+    void read_digital(std::span<const std::size_t> channels, Range range,
                       std::span<const std::span<std::int16_t>> out) const
     {
         window_into(channels, range, out);
     }
 
     /// Fill non-overlapping rows of digital codes. Each row must fit its channel's window exactly.
-    void read_digital(std::span<const std::size_t> channels, TimeRange range,
+    template<ReadRange Range = TimeRange>
+    void read_digital(std::span<const std::size_t> channels, Range range,
                       std::span<const std::span<std::int32_t>> out) const
     {
         window_into(channels, range, out);
     }
 
     /// Fill non-overlapping, exact-size rows of calibrated single-precision samples.
-    void read_physical(std::span<const std::size_t> channels, TimeRange range,
-                       std::span<const std::span<float>> out) const
+    template<ReadRange Range = TimeRange>
+    void read_physical(std::span<const std::size_t> channels, Range range, std::span<const std::span<float>> out) const
     {
         window_into(channels, range, out);
     }
 
     /// Fill non-overlapping, exact-size rows of calibrated double-precision samples.
-    void read_physical(std::span<const std::size_t> channels, TimeRange range,
-                       std::span<const std::span<double>> out) const
+    template<ReadRange Range = TimeRange>
+    void read_physical(std::span<const std::size_t> channels, Range range, std::span<const std::span<double>> out) const
     {
         window_into(channels, range, out);
     }
 
     /// Fill a digital matrix on a shared sample grid. Use separate rows for mixed rates.
-    template<DigitalSample T>
-    void read_digital(std::span<const std::size_t> channels, TimeRange range, MatrixView<T> out) const
+    template<DigitalSample T, ReadRange Range = TimeRange>
+    void read_digital(std::span<const std::size_t> channels, Range range, MatrixView<T> out) const
     {
         window_into(channels, range, out);
     }
 
     /// Fill a matrix on a shared sample grid, preserving each channel's physical unit.
-    template<PhysicalSample T>
-    void read_physical(std::span<const std::size_t> channels, TimeRange range, MatrixView<T> out) const
+    template<PhysicalSample T, ReadRange Range = TimeRange>
+    void read_physical(std::span<const std::size_t> channels, Range range, MatrixView<T> out) const
     {
         window_into(channels, range, out);
     }
 
-    /// Omit the time range to read every native sample, including records after gaps.
+    /// Apply a window to all waveform channels in file order.
+    template<ReadRange Range, class Rows>
+    void read_digital(Range range, Rows&& out) const
+        requires requires(std::span<const std::size_t> ids) { read_digital(ids, range, std::forward<Rows>(out)); }
+    {
+        read_digital(all_channels(), range, std::forward<Rows>(out));
+    }
+
+    template<ReadRange Range, class Rows>
+    void read_physical(Range range, Rows&& out) const
+        requires requires(std::span<const std::size_t> ids) { read_physical(ids, range, std::forward<Rows>(out)); }
+    {
+        read_physical(all_channels(), range, std::forward<Rows>(out));
+    }
+
+    /// Omit the range to read every native sample, including records after gaps.
     /// Vectors resize automatically. Fixed outputs must match the complete channel lengths.
-    void read_digital(std::size_t channel, std::span<std::int16_t> out) const
+    template<class Output>
+    void read_digital(std::size_t channel, Output&& out) const
+        requires requires { read_digital(channel, SampleRange{}, std::forward<Output>(out)); }
     {
-        read_channel(channel, std::nullopt, out);
+        read_digital(channel, SampleRange{}, std::forward<Output>(out));
     }
 
-    void read_digital(std::size_t channel, std::span<std::int32_t> out) const
+    template<class Output>
+    void read_physical(std::size_t channel, Output&& out) const
+        requires requires { read_physical(channel, SampleRange{}, std::forward<Output>(out)); }
     {
-        read_channel(channel, std::nullopt, out);
+        read_physical(channel, SampleRange{}, std::forward<Output>(out));
     }
 
-    void read_physical(std::size_t channel, std::span<float> out) const { read_channel(channel, std::nullopt, out); }
-
-    void read_physical(std::size_t channel, std::span<double> out) const { read_channel(channel, std::nullopt, out); }
-
-    template<DigitalSample T>
-    void read_digital(std::size_t channel, std::vector<T>& out) const
+    template<class Rows>
+    void read_digital(std::span<const std::size_t> channels, Rows&& out) const
+        requires requires { read_digital(channels, SampleRange{}, std::forward<Rows>(out)); }
     {
-        read_channel(channel, std::nullopt, out);
+        read_digital(channels, SampleRange{}, std::forward<Rows>(out));
     }
 
-    template<PhysicalSample T>
-    void read_physical(std::size_t channel, std::vector<T>& out) const
+    template<class Rows>
+    void read_physical(std::span<const std::size_t> channels, Rows&& out) const
+        requires requires { read_physical(channels, SampleRange{}, std::forward<Rows>(out)); }
     {
-        read_channel(channel, std::nullopt, out);
-    }
-
-    template<DigitalSample T>
-    void read_digital(std::span<const std::size_t> channels, std::vector<std::vector<T>>& out) const
-    {
-        window_into(channels, std::nullopt, out);
-    }
-
-    template<PhysicalSample T>
-    void read_physical(std::span<const std::size_t> channels, std::vector<std::vector<T>>& out) const
-    {
-        window_into(channels, std::nullopt, out);
-    }
-
-    void read_digital(std::span<const std::size_t> channels, std::span<const std::span<std::int16_t>> out) const
-    {
-        window_into(channels, std::nullopt, out);
-    }
-
-    void read_digital(std::span<const std::size_t> channels, std::span<const std::span<std::int32_t>> out) const
-    {
-        window_into(channels, std::nullopt, out);
-    }
-
-    void read_physical(std::span<const std::size_t> channels, std::span<const std::span<float>> out) const
-    {
-        window_into(channels, std::nullopt, out);
-    }
-
-    void read_physical(std::span<const std::size_t> channels, std::span<const std::span<double>> out) const
-    {
-        window_into(channels, std::nullopt, out);
-    }
-
-    template<DigitalSample T>
-    void read_digital(std::span<const std::size_t> channels, MatrixView<T> out) const
-    {
-        window_into(channels, std::nullopt, out);
-    }
-
-    template<PhysicalSample T>
-    void read_physical(std::span<const std::size_t> channels, MatrixView<T> out) const
-    {
-        window_into(channels, std::nullopt, out);
+        read_physical(channels, SampleRange{}, std::forward<Rows>(out));
     }
 
     /// Read all waveform channels in file order, excluding annotation tracks.
@@ -717,15 +684,27 @@ private:
         if (range.begin.count() < 0 || range.end < range.begin) throw Error("Invalid time range");
     }
 
-    SampleBounds sample_bounds(std::size_t channel, std::optional<TimeRange> range) const
+    static void validate_range(SampleRange range)
     {
-        if (!range) return {0, sample_count(channel)};
-        validate_range(*range);
-        return {sample_index_at_or_after(channel, range->begin), sample_index_at_or_after(channel, range->end)};
+        if (range.stop && *range.stop < range.start) throw Error("Invalid sample range");
+    }
+
+    SampleBounds sample_bounds(std::size_t channel, TimeRange range) const
+    {
+        validate_range(range);
+        return {sample_index_at_or_after(channel, range.begin), sample_index_at_or_after(channel, range.end)};
+    }
+
+    SampleBounds sample_bounds(std::size_t channel, SampleRange range) const
+    {
+        validate_range(range);
+        const auto total = sample_count(channel);
+        if (range.start > total) throw Error("Sample offset out of range");
+        return {range.start, (std::min)(range.stop.value_or(total), total)};
     }
 
     template<Sample T>
-    void read_channel(std::size_t channel, std::optional<TimeRange> range, std::vector<T>& out) const
+    void read_channel(std::size_t channel, ReadRange auto range, std::vector<T>& out) const
     {
         detail::validate_sample_output<T>(header_.width);
         const auto [first, end] = sample_bounds(channel, range);
@@ -735,7 +714,7 @@ private:
     }
 
     template<Sample T>
-    void read_channel(std::size_t channel, std::optional<TimeRange> range, std::span<T> out) const
+    void read_channel(std::size_t channel, ReadRange auto range, std::span<T> out) const
     {
         detail::validate_sample_output<T>(header_.width);
         const auto [first, end] = sample_bounds(channel, range);
@@ -782,7 +761,20 @@ private:
             const auto& [begin, end] = bounds[i];
             if (out[i].size() != end - begin) throw Error("Window output length differs from native sample count");
         }
-        if (detail::overlapping_rows(out)) throw Error("Window output rows overlap");
+        if (overlapping_rows(out)) throw Error("Window output rows overlap");
+    }
+
+    template<class T>
+    static bool overlapping_rows(std::span<const std::span<T>> rows)
+    {
+        std::vector<std::span<T>> sorted;
+        sorted.reserve(rows.size());
+        for (auto row : rows)
+            if (!row.empty()) sorted.push_back(row);
+
+        std::ranges::sort(sorted, std::less<>{}, &std::span<T>::data);
+        return std::ranges::adjacent_find(
+                   sorted, [](auto a, auto b) { return std::less<>{}(b.data(), a.data() + a.size()); }) != sorted.end();
     }
 
     template<class Row>
@@ -888,11 +880,11 @@ private:
     }
 
     template<class Rows>
-    void window_into(std::span<const std::size_t> signals, std::optional<TimeRange> range, Rows& result) const
+    void window_into(std::span<const std::size_t> signals, ReadRange auto range, Rows& result) const
     {
         using T = typename decltype(window_row(result, 0))::value_type;
         detail::validate_sample_output<T>(header_.width);
-        if (signals.empty() && range) validate_range(*range);
+        if (signals.empty()) validate_range(range);
 
         std::vector<SampleBounds> bounds;
         bounds.reserve(signals.size());
@@ -927,7 +919,12 @@ private:
         prepare_window(result, bounds);
         if (first_record >= end_record) return;
 
-        const auto strategy = choose_window_read(signals, selected_bytes, end_record - first_record);
+        // The same indices can span widely separated records at different sample rates.
+        bool separate = false;
+        if constexpr (std::same_as<decltype(range), SampleRange>)
+            separate = mixed_rates && (range.start != 0 || range.stop.has_value());
+        const auto strategy =
+            separate ? WindowRead::per_channel : choose_window_read(signals, selected_bytes, end_record - first_record);
         if (strategy == WindowRead::per_channel) {
             for (std::size_t i = 0; i < signals.size(); ++i)
                 read_at_impl(signals[i], bounds[i].first, window_row(result, i));

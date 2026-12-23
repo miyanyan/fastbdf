@@ -62,53 +62,28 @@ std::size_t read_samples_at(const Reader& reader, std::size_t id, std::uint64_t 
         return reader.read_digital_at(id, start, out);
 }
 
-struct SampleSlice
-{
-    std::uint64_t start;
-    std::optional<std::uint64_t> stop;
-};
-
 using Selection = std::optional<std::variant<std::size_t, std::string, std::vector<Channel>>>;
-using ReadRange = std::optional<std::variant<TimeRange, SampleSlice>>;
+using PythonRange = std::optional<std::variant<TimeRange, SampleRange>>;
 
-std::uint64_t range_size(const Reader& reader, std::size_t id, const ReadRange& range)
+std::uint64_t range_size(const Reader& reader, std::size_t id, const PythonRange& range)
 {
     if (!range) return reader.sample_count(id);
-    if (auto time = std::get_if<TimeRange>(&*range)) return reader.sample_count(id, *time);
-    const auto& slice = std::get<SampleSlice>(*range);
-    const auto total = reader.sample_count(id);
-    if (slice.start > total) throw Error("Sample offset out of range");
-    return (std::min)(slice.stop.value_or(total), total) - slice.start;
+    return std::visit([&](auto window) { return reader.sample_count(id, window); }, *range);
 }
 
 template<Sample T, class Output>
-void fill_window(const Reader& reader, const std::vector<std::size_t>& ids, const ReadRange& range, Output& out)
+void fill_window(const Reader& reader, const std::vector<std::size_t>& ids, const PythonRange& range, Output& out)
 {
-    if (range && std::holds_alternative<SampleSlice>(*range)) {
-        const auto first = std::get<SampleSlice>(*range).start;
-        for (std::size_t i = 0; i < ids.size(); ++i) {
-            std::span<T> row;
-            if constexpr (std::is_same_v<Output, MatrixView<T>>)
-                row = out.storage().subspan(i * out.samples(), out.samples());
-            else
-                row = out[i];
-            if (read_samples_at(reader, ids[i], first, row) != row.size())
-                throw Error("Incomplete channel read", Errc::io);
-        }
-        return;
-    }
-    if constexpr (PhysicalSample<T>) {
-        if (range)
-            reader.read_physical(ids, std::get<TimeRange>(*range), out);
+    auto fill = [&](auto window) {
+        if constexpr (PhysicalSample<T>)
+            reader.read_physical(ids, window, out);
         else
-            reader.read_physical(ids, out);
-    }
-    else {
-        if (range)
-            reader.read_digital(ids, std::get<TimeRange>(*range), out);
-        else
-            reader.read_digital(ids, out);
-    }
+            reader.read_digital(ids, window, out);
+    };
+    if (range)
+        std::visit(fill, *range);
+    else
+        fill(SampleRange{});
 }
 
 template<class T, class Buffer>
@@ -196,13 +171,13 @@ public:
     void close() { reader_.reset(); }
 
     template<class T>
-    nb::object read_channel(const Reader& reader, std::size_t id, const ReadRange& range, nb::object out) const
+    nb::object read_channel(const Reader& reader, std::size_t id, const PythonRange& range, nb::object out) const
     {
         const auto length = range_size(reader, id, range);
         if (length > std::vector<T>{}.max_size()) throw Error("Requested sample array too large");
 
         const auto size = static_cast<std::size_t>(length);
-        const auto slice = range ? std::get_if<SampleSlice>(&*range) : nullptr;
+        const auto slice = range ? std::get_if<SampleRange>(&*range) : nullptr;
         const auto first = slice   ? slice->start
                            : range ? reader.sample_index_at_or_after(id, std::get<TimeRange>(*range).begin)
                                    : 0;
@@ -242,7 +217,7 @@ public:
     }
 
     template<class T>
-    nb::object read(const Selection& channels, const ReadRange& range, const WindowArrays& arrays, bool as_list,
+    nb::object read(const Selection& channels, const PythonRange& range, const WindowArrays& arrays, bool as_list,
                     nb::object out) const
     {
         // Keep the reader alive if another Python thread closes it while the GIL is released.
@@ -277,8 +252,6 @@ public:
             }
             {
                 nb::gil_scoped_release release;
-                if (range && std::holds_alternative<SampleSlice>(*range) && detail::overlapping_rows<T>(rows))
-                    throw Error("Window output rows overlap");
                 fill_window<T>(*reader, ids, range, rows);
             }
             return out;
@@ -327,7 +300,7 @@ public:
 
 private:
     template<class T>
-    nb::list window_rows(const std::vector<size_t>& channels, const ReadRange& range, const WindowArrays& arrays) const
+    nb::list window_rows(const std::vector<size_t>& channels, const PythonRange& range, const WindowArrays& arrays) const
     {
         auto reader = get();
         std::vector<std::unique_ptr<T[]>> storage;
@@ -376,14 +349,14 @@ NB_MODULE(fastbdf, m)
         .def_prop_ro("start_ns", [](TimeRange value) { return value.begin.count(); })
         .def_prop_ro("stop_ns", [](TimeRange value) { return value.end.count(); });
 
-    nb::class_<SampleSlice>(m, "SampleRange", "Half-open native sample indices. Omit stop to read through EOF.")
+    nb::class_<SampleRange>(m, "SampleRange", "Half-open native sample indices. Omit stop to read through EOF.")
         .def(nb::new_([](std::uint64_t start, std::optional<std::uint64_t> stop) {
                  if (stop && *stop < start) throw nb::value_error("stop must be at or after start");
-                 return SampleSlice{start, stop};
+                 return SampleRange{start, stop};
              }),
              "start"_a = 0, "stop"_a = nb::none())
-        .def_ro("start", &SampleSlice::start)
-        .def_ro("stop", &SampleSlice::stop);
+        .def_ro("start", &SampleRange::start)
+        .def_ro("stop", &SampleRange::stop);
 
     nb::enum_<AnnotationMode>(m, "AnnotationMode")
         .value("none", AnnotationMode::none)
@@ -513,7 +486,7 @@ NB_MODULE(fastbdf, m)
             "channel"_a)
         .def(
             "sample_count",
-            [](const PythonReader& self, const Channel& channel, const ReadRange& range) {
+            [](const PythonReader& self, const Channel& channel, const PythonRange& range) {
                 auto r = self.get();
                 return range_size(*r, channel_id(*r, channel), range);
             },
@@ -524,7 +497,7 @@ NB_MODULE(fastbdf, m)
             "record"_a, "Elapsed nanoseconds from the first record, including recording gaps.")
         .def(
             "read_physical",
-            [arrays = WindowArrays{}](const PythonReader& self, const Selection& channels, const ReadRange& range,
+            [arrays = WindowArrays{}](const PythonReader& self, const Selection& channels, const PythonRange& range,
                                       nb::object dtype, bool as_list, nb::object out) {
                 if (dtype.is_none() && !out.is_none()) {
                     if (nb::isinstance<nb::list>(out)) {
@@ -542,7 +515,7 @@ NB_MODULE(fastbdf, m)
             "Omit channels to read all waveforms. Pass as_list=True or a list of output arrays for mixed rates.")
         .def(
             "read_digital",
-            [arrays = WindowArrays{}](const PythonReader& self, const Selection& channels, const ReadRange& range,
+            [arrays = WindowArrays{}](const PythonReader& self, const Selection& channels, const PythonRange& range,
                                       bool as_list, nb::object out) {
                 return self.read<std::int32_t>(channels, range, arrays, as_list, out);
             },

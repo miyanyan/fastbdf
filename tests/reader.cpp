@@ -188,6 +188,54 @@ TEST_F(ReaderTest, WholeReadsPreserveNativeLengthsAcrossGapsAndChannelOrder)
     EXPECT_EQ(storage.back(), 1);
 }
 
+TEST_F(ReaderTest, NativeSampleRangesClipPerChannelAcrossGaps)
+{
+    fixture(path);
+    const Reader reader(path);
+    const SampleRange range{1, 3};
+    EXPECT_EQ(reader.sample_count(0, range), 2u);
+    EXPECT_EQ(reader.sample_count(1, range), 1u);
+    std::vector<std::vector<std::int16_t>> rows;
+    reader.read_digital(range, rows);
+    EXPECT_EQ(rows, (std::vector<std::vector<std::int16_t>>{{10, -10}, {0}}));
+    reader.read_digital(reader.select({"B", "A", "B"}), SampleRange{1}, rows);
+    EXPECT_EQ(rows, (std::vector<std::vector<std::int16_t>>{{0}, {10, -10, 10}, {0}}));
+    reader.read_digital(SampleRange{2, (std::numeric_limits<std::uint64_t>::max)()}, rows);
+    EXPECT_EQ(rows, (std::vector<std::vector<std::int16_t>>{{-10, 10}, {}}));
+
+    std::vector<float> samples;
+    reader.read_physical(0, range, samples);
+    EXPECT_EQ(samples, (std::vector<float>{1, -1}));
+    reader.read_physical(0, SampleRange{4}, samples);
+    EXPECT_TRUE(samples.empty());
+    std::array<double, 4> data{};
+    auto matrix = MatrixView<double>::column_major(data, 2, 2);
+    reader.read_physical(reader.select({"A", "A"}), range, matrix);
+    EXPECT_EQ(data, (std::array<double, 4>{1, 1, -1, -1}));
+    std::array<std::int32_t, 2> codes{};
+    reader.read_digital(0, range, codes);
+    EXPECT_EQ(codes, (std::array<std::int32_t, 2>{10, -10}));
+    std::array<std::span<std::int32_t>, 2> views{std::span(codes).first(1), std::span(codes).last(1)};
+    reader.read_digital(SampleRange{0, 1}, views);
+    EXPECT_EQ(codes, (std::array<std::int32_t, 2>{-10, 0}));
+}
+
+TEST_F(ReaderTest, InvalidSampleRangesLeaveAllOutputsUnchanged)
+{
+    fixture(path);
+    const Reader reader(path);
+    std::vector<std::vector<float>> rows{{42}};
+    EXPECT_THROW(reader.read_physical(SampleRange{3}, rows), Error);
+    EXPECT_THROW(reader.read_physical(std::span<const std::size_t>{}, SampleRange{2, 1}, rows), Error);
+    EXPECT_EQ(rows, (std::vector<std::vector<float>>{{42}}));
+    std::array<std::int16_t, 2> out{42, 43};
+    EXPECT_THROW(reader.read_digital(0, SampleRange{3}, out), Error);
+    EXPECT_THROW(reader.read_digital(0, SampleRange{2, 1}, out), Error);
+    EXPECT_THROW(reader.sample_count(0, SampleRange{5}), Error);
+    EXPECT_THROW(reader.sample_count(0, SampleRange{3, 2}), Error);
+    EXPECT_EQ(out, (std::array<std::int16_t, 2>{42, 43}));
+}
+
 TEST_F(ReaderTest, SingleChannelWindowMatchesNativeRowsAcrossGapsAndEof)
 {
     fixture(path);

@@ -18,6 +18,16 @@ reader.read_digital(reader.select("Status"), codes);
 
 ## 读取单通道时间窗
 
+`TimeRange` 按时间选取样本，`SampleRange` 按每个通道从 0 开始的原生样本下标选取。两者均包含起点、不含终点，可用于单通道、指定通道和全部通道。采样率不同时，相同下标可能对应不同的时间。
+
+```cpp
+std::vector<std::vector<std::int32_t>> rows;
+reader.read_digital(fastbdf::SampleRange{100, 200}, rows);
+reader.read_digital(reader.select({"Fp1", "Fp2"}), fastbdf::SampleRange{100}, rows);
+```
+
+`SampleRange{start, stop}` 将终点截到各通道末尾，省略 `stop` 时读到末尾。起点等于样本总数时返回空结果，超过总数或终点早于起点时抛出 `fastbdf::Error`。用 `reader.sample_count(id, range)` 查询所需长度。需要按缓冲区容量短读时，使用 `read_digital_at` 或 `read_physical_at`。
+
 `reader.read_physical(channel, window, out)` 和 `reader.read_digital(channel, window, out)` 按相对于记录起点的左闭右开时间窗读取。`reader.select("Fp1")` 返回该标签在 `signals()` 中从 0 开始的波形通道索引，跳过注释通道。`reader.select({"Fp1", "Temp"})` 返回一组索引，保留请求顺序和重复项。标签缺失或重名会抛出 `fastbdf::Error`，可直接按索引选择重名通道。传入 `std::vector` 时自动调整长度，传入数组或 `std::span` 时长度必须等于 `reader.sample_count(channel, window)`。
 
 ```cpp
@@ -218,15 +228,17 @@ const std::vector<std::vector<std::int32_t>> channels{
 writer.write_signals(channels);
 ```
 
-`close()` 检查最后一条记录是否完整，写回事件和记录数，刷新缓冲区并关闭文件。成功后可以重复调用。需要提前刷出完整记录时可调用 `flush()`，此时事件和记录数仍待写回。
+`add_annotation()` 按添加顺序将事件写入已有完整记录的注释区。空间不足时，事件排队等候，随后续完整记录一起写入。
+
+`flush()` 刷新完整记录及事件，保留尚未写完的波形记录。若仍有事件排队，`flush()` 会抛出 `fastbdf::Error` 并保留这些事件。若只是缺少记录，可补写波形后重试。刷新成功后，暂停写入并重新打开 `Reader` 即可读取事件。文件头记录数仍为 `-1`，直到 `close()` 检查最后一条记录和待写事件、回填记录数并关闭文件。关闭成功后可以重复调用。
 
 已配置波形通道但没有写入样本或事件时，`close()` 只保留文件头，记录数为 0。没有首条记录存放秒内时间，起始时间只能保留到整秒。若已有待写入的事件，需要先写入至少一条完整的波形记录。
 
-纯注释 EDF+ 和 BDF+ 文件的记录时长默认为 `0ns`。关闭时 Writer 会按需生成记录，即使没有事件也会生成一条计时记录。
+纯注释 EDF+ 和 BDF+ 文件的记录时长默认为 `0ns`。添加事件时 Writer 会按需生成记录。没有事件时，关闭空文件会生成一条计时记录。
 
 Writer 析构时会尝试调用 `close()`，即使正在因异常展开栈也会尝试收尾。析构函数不会抛出异常。若最后一条记录只写了部分通道，收尾仍会失败。要确认收尾成功，请显式调用 `close()` 并处理异常。`is_open()` 仅表示文件是否仍打开。
 
-写入期间内存保存尚待写回的事件。EDF+ 和 BDF+ 默认每条记录预留一个 120 字节的注释通道。需要更多空间时，在创建 Writer 前调大 `WriterOptions::annotation_bytes_per_signal`，例如设为 240；EDF+ 取 2 的倍数，BDF+ 取 3 的倍数。
+EDF+ 和 BDF+ 默认每条记录预留一个 120 字节的注释通道。需要更多空间时，在创建 Writer 前调大 `WriterOptions::annotation_bytes_per_signal`，例如设为 240。EDF+ 取 2 的倍数，BDF+ 取 3 的倍数。
 
 ## 格式与兼容行为
 
@@ -254,7 +266,7 @@ EDFlib 的 `*_hr` 注释写函数接收微秒，旧函数接收 100 微秒单位
 
 - 空描述事件保留起点、时长和顺序。每条记录开头专门用于计时的空描述不会计入事件数。
 - 事件时间的小数部分保留至纳秒，超过 9 位的小数向零截断。fastbdf 解析完整的 TAL 时间字段，不采用 EDFlib 持续时间的前 15 字符限制；与 EDFlib 交换文件时应注意其时间精度及解析范围。
-- 调用方提供 UTF-8 事件正文，fastbdf 保留全文及 TAB、LF、CR。每条带时间戳的注释列表（TAL）须完整放入一条记录的一个注释通道，容量包含时间戳、分隔符和结束字节。首个注释通道还要给记录计时 TAL 留出空间。容量不足时 `close()` 报错。写入遇到 NUL 提前结束，其余禁止的 ASCII 控制字符替换为句点。读取不校验 UTF-8 编码，但会拒绝正文中禁止的 ASCII 控制字符。
+- 调用方提供 UTF-8 事件正文，fastbdf 保留全文及 TAB、LF、CR。每条带时间戳的注释列表（TAL）须完整放入一条记录的一个注释通道，容量包含时间戳、分隔符和结束字节。首个注释通道还要给记录计时 TAL 留出空间。容量不足时 `flush()` 和 `close()` 都会报错。写入遇到 NUL 提前结束，其余禁止的 ASCII 控制字符替换为句点。读取不校验 UTF-8 编码，但会拒绝正文中禁止的 ASCII 控制字符。
 - 交给 EDFlib 1.27 读取时，调用方须将每条正文控制在 512 个 UTF-8 字节以内才能完整读回；若还需用 EDFlib 1.27 的写入接口重新导出，上限为 40 字节。多字节字符按编码后的字节数计算。
 - 结构化患者和记录字段中的附加说明保留原有下划线及内部空格。
 - fastbdf 可以读取零记录文件，EDFlib 1.27 会拒绝打开这类文件。
