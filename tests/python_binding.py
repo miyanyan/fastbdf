@@ -949,6 +949,28 @@ def check_non_finite_policy(path, file_format):
             np.testing.assert_array_equal(reader.read_digital(0), np.tile(expected, 3))
 
 
+def check_default_annotation_mode(path, file_format):
+    fastbdf.write(
+        path,
+        np.array([42], np.int32),
+        sample_rate_hz=1,
+        format=file_format,
+        start=1_704_067_200_000_000_000,
+        events=[(0, "marker")],
+    )
+    # Corrupt just the event onset, preserving the record's timekeeping TAL.
+    data = path.read_bytes()
+    onset = data.index(b"+0\x14marker")
+    path.write_bytes(data[:onset] + b"?" + data[onset + 1 :])
+    with fastbdf.Reader(path) as reader:
+        assert reader.read_digital(0).item() == 42
+        for attr in ("annotations", "events"):
+            with np.testing.assert_raises_regex(RuntimeError, "annotation onset"):
+                getattr(reader, attr)
+    with np.testing.assert_raises_regex(RuntimeError, "annotation onset"):
+        fastbdf.Reader(path, annotation_mode=fastbdf.AnnotationMode.all)
+
+
 def check_long_annotation(path, file_format):
     # The timekeeping TAL and event framing use five bytes each.
     info = fastbdf.RecordingInfo(
@@ -1318,6 +1340,9 @@ def main():
         ):
             check_live_annotations(Path(directory) / f"live.{suffix}", file_format)
             check_annotation_only(Path(directory) / f"events.{suffix}", file_format)
+            check_default_annotation_mode(
+                Path(directory) / f"lazy.{suffix}", file_format
+            )
             check_long_annotation(Path(directory) / f"long.{suffix}", file_format)
             check_rates_and_events(Path(directory) / f"rates.{suffix}", file_format)
         subprocess.run([str(executable), "generate", directory], check=True)

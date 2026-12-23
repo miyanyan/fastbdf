@@ -9,7 +9,9 @@
 
 - C++ `Reader(path, options)` takes a `ReaderOptions` aggregate in place of
   positional policy arguments. For example, `Reader(path, {.access = FileAccess::mapped})`
-  keeps lazy annotation loading and strict record counts.
+  keeps lazy annotation loading and strict record counts. Python now also
+  defaults to `AnnotationMode.lazy`. Use `annotation_mode=fastbdf.AnnotationMode.all`
+  to validate events when opening a file.
 
 - Write equal-rate channels in one call with `fastbdf::write()` in C++ or
   `fastbdf.write()` in Python. The helper uses the default record duration

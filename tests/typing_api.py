@@ -10,6 +10,9 @@ from typing_extensions import assert_type
 
 
 def check_reader(path: Path) -> None:
+    assert_type(
+        fastbdf.Reader(path, annotation_mode=fastbdf.AnnotationMode.all), fastbdf.Reader
+    )
     with fastbdf.Reader(
         path, record_count_policy=fastbdf.RecordCountPolicy.infer
     ) as reader:

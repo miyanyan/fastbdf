@@ -26,6 +26,8 @@ Use `Writer` for custom record durations, more annotation space, streaming, diff
 
 ## Read recordings and write mixed rates
 
+`Reader(path)` defaults to `fastbdf.AnnotationMode.lazy`. It parses and caches events on the first access to `reader.events` or `reader.annotations`. Malformed event data can raise an error at that point. Pass `annotation_mode=fastbdf.AnnotationMode.all` to parse events when opening the file.
+
 `Reader(path)` and `Reader(path, mapped=False)` use positional I/O for every read. To opt in to a read-only memory mapping, use `with fastbdf.Reader(path, mapped=True) as reader:`. The reader maps the file at open and the operating system loads pages on demand. This can speed up repeated short reads from a finished recording. Keep the file unchanged until the reader closes. If the mapping cannot be created, opening raises an error.
 
 If your code passed `mapped=None` for automatic access, omit the argument or pass `mapped=False`.
