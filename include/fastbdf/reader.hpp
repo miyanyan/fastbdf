@@ -10,6 +10,8 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numeric>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -430,6 +432,94 @@ public:
         window_into(channels, range, out);
     }
 
+    /// Omit the time range to read every native sample, including records after gaps.
+    /// Vectors resize automatically. Fixed outputs must match the complete channel lengths.
+    void read_digital(std::size_t channel, std::span<std::int16_t> out) const
+    {
+        read_channel(channel, std::nullopt, out);
+    }
+
+    void read_digital(std::size_t channel, std::span<std::int32_t> out) const
+    {
+        read_channel(channel, std::nullopt, out);
+    }
+
+    void read_physical(std::size_t channel, std::span<float> out) const { read_channel(channel, std::nullopt, out); }
+
+    void read_physical(std::size_t channel, std::span<double> out) const { read_channel(channel, std::nullopt, out); }
+
+    template<DigitalSample T>
+    void read_digital(std::size_t channel, std::vector<T>& out) const
+    {
+        read_channel(channel, std::nullopt, out);
+    }
+
+    template<PhysicalSample T>
+    void read_physical(std::size_t channel, std::vector<T>& out) const
+    {
+        read_channel(channel, std::nullopt, out);
+    }
+
+    template<DigitalSample T>
+    void read_digital(std::span<const std::size_t> channels, std::vector<std::vector<T>>& out) const
+    {
+        window_into(channels, std::nullopt, out);
+    }
+
+    template<PhysicalSample T>
+    void read_physical(std::span<const std::size_t> channels, std::vector<std::vector<T>>& out) const
+    {
+        window_into(channels, std::nullopt, out);
+    }
+
+    void read_digital(std::span<const std::size_t> channels, std::span<const std::span<std::int16_t>> out) const
+    {
+        window_into(channels, std::nullopt, out);
+    }
+
+    void read_digital(std::span<const std::size_t> channels, std::span<const std::span<std::int32_t>> out) const
+    {
+        window_into(channels, std::nullopt, out);
+    }
+
+    void read_physical(std::span<const std::size_t> channels, std::span<const std::span<float>> out) const
+    {
+        window_into(channels, std::nullopt, out);
+    }
+
+    void read_physical(std::span<const std::size_t> channels, std::span<const std::span<double>> out) const
+    {
+        window_into(channels, std::nullopt, out);
+    }
+
+    template<DigitalSample T>
+    void read_digital(std::span<const std::size_t> channels, MatrixView<T> out) const
+    {
+        window_into(channels, std::nullopt, out);
+    }
+
+    template<PhysicalSample T>
+    void read_physical(std::span<const std::size_t> channels, MatrixView<T> out) const
+    {
+        window_into(channels, std::nullopt, out);
+    }
+
+    /// Read all waveform channels in file order, excluding annotation tracks.
+    template<class Rows>
+    void read_digital(Rows&& out) const
+        requires requires(std::span<const std::size_t> ids) { read_digital(ids, std::forward<Rows>(out)); }
+    {
+        read_digital(all_channels(), std::forward<Rows>(out));
+    }
+
+    /// Read all waveform channels in file order, each in its own physical unit.
+    template<class Rows>
+    void read_physical(Rows&& out) const
+        requires requires(std::span<const std::size_t> ids) { read_physical(ids, std::forward<Rows>(out)); }
+    {
+        read_physical(all_channels(), std::forward<Rows>(out));
+    }
+
 private:
     // Prefer per-channel reads when the requested data occupies under roughly
     // one quarter of a record. Otherwise amortize I/O across whole records.
@@ -599,19 +689,27 @@ private:
 
     using SampleBounds = std::pair<std::uint64_t, std::uint64_t>;
 
+    std::vector<std::size_t> all_channels() const
+    {
+        std::vector<std::size_t> ids(signals().size());
+        std::iota(ids.begin(), ids.end(), std::size_t{0});
+        return ids;
+    }
+
     static void validate_range(TimeRange range)
     {
         if (range.begin.count() < 0 || range.end < range.begin) throw Error("Invalid time range");
     }
 
-    SampleBounds sample_bounds(std::size_t channel, TimeRange range) const
+    SampleBounds sample_bounds(std::size_t channel, std::optional<TimeRange> range) const
     {
-        validate_range(range);
-        return {sample_index_at_or_after(channel, range.begin), sample_index_at_or_after(channel, range.end)};
+        if (!range) return {0, sample_count(channel)};
+        validate_range(*range);
+        return {sample_index_at_or_after(channel, range->begin), sample_index_at_or_after(channel, range->end)};
     }
 
     template<Sample T>
-    void read_channel(std::size_t channel, TimeRange range, std::vector<T>& out) const
+    void read_channel(std::size_t channel, std::optional<TimeRange> range, std::vector<T>& out) const
     {
         detail::validate_sample_output<T>(header_.width);
         const auto [first, end] = sample_bounds(channel, range);
@@ -621,7 +719,7 @@ private:
     }
 
     template<Sample T>
-    void read_channel(std::size_t channel, TimeRange range, std::span<T> out) const
+    void read_channel(std::size_t channel, std::optional<TimeRange> range, std::span<T> out) const
     {
         detail::validate_sample_output<T>(header_.width);
         const auto [first, end] = sample_bounds(channel, range);
@@ -787,11 +885,11 @@ private:
     }
 
     template<class Rows>
-    void window_into(std::span<const std::size_t> signals, TimeRange range, Rows& result) const
+    void window_into(std::span<const std::size_t> signals, std::optional<TimeRange> range, Rows& result) const
     {
         using T = typename decltype(window_row(result, 0))::value_type;
         detail::validate_sample_output<T>(header_.width);
-        if (signals.empty()) validate_range(range);
+        if (signals.empty() && range) validate_range(*range);
 
         std::vector<SampleBounds> bounds;
         bounds.reserve(signals.size());

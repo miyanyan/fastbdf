@@ -148,6 +148,39 @@ TEST_F(ReaderTest, ReadsDiscontinuousMetadataAndWindows)
     EXPECT_EQ(rows, std::vector<std::vector<std::int32_t>>(2)) << "gap window";
 }
 
+TEST_F(ReaderTest, WholeReadsPreserveNativeLengthsAcrossGapsAndChannelOrder)
+{
+    fixture(path);
+    const Reader reader(path);
+    std::vector<std::vector<std::int16_t>> codes;
+    reader.read_digital(codes);
+    EXPECT_EQ(codes, (std::vector<std::vector<std::int16_t>>{{-10, 10, -10, 10}, {0, 0}}));
+
+    std::vector<std::vector<double>> rows;
+    reader.read_physical(reader.select({"B", "A", "B"}), rows);
+    EXPECT_EQ(rows, (std::vector<std::vector<double>>{{0, 0}, {-1, 1, -1, 1}, {0, 0}}));
+    reader.read_physical(std::span<const std::size_t>{}, rows);
+    EXPECT_TRUE(rows.empty());
+
+    std::vector<float> a;
+    reader.read_physical(0, a);
+    EXPECT_EQ(a, (std::vector<float>{-1, 1, -1, 1}));
+    std::int32_t b[2]{42, 42};
+    reader.read_digital(1, b);
+    EXPECT_EQ(b[1], 0);
+    std::array<float, 2> short_row{42, 42};
+    EXPECT_THROW(reader.read_physical(0, short_row), Error);
+    EXPECT_EQ(short_row.front(), 42);
+    std::array<std::span<float>, 2> views{a, short_row};
+    reader.read_physical(views);
+    EXPECT_EQ(short_row.back(), 0);
+    std::array<float, 8> storage{};
+    auto matrix = MatrixView<float>::row_major(storage, 2, 4);
+    EXPECT_THROW(reader.read_physical(matrix), Error);
+    reader.read_physical(reader.select({"A", "A"}), matrix);
+    EXPECT_EQ(storage.back(), 1);
+}
+
 TEST_F(ReaderTest, SingleChannelWindowMatchesNativeRowsAcrossGapsAndEof)
 {
     fixture(path);
