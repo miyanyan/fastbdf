@@ -356,9 +356,12 @@ void bind_writer(nb::module_& m)
             "__exit__", [](PythonWriter& self, nb::handle type, nb::handle, nb::handle) { self.exit(type); },
             "exc_type"_a.none(), "exc_value"_a.none(), "traceback"_a.none())
         .def("close", &PythonWriter::close,
-             "Finalize annotations and record count, then close. Safe to repeat. "
+             "Check for pending events and finalize the record count, then close. Safe to repeat. "
              "A waveform recording with no samples or events closes with zero records.")
-        .def("flush", [](PythonWriter& self) { self.get().flush(); })
+        .def(
+            "flush", [](PythonWriter& self) { self.get().flush(); },
+            "Flush complete records and events. The header count stays unknown until close(). "
+            "If events still need space, raise RuntimeError and keep them for subsequent records.")
         .def_prop_ro(
             "info",
             [](PythonWriter& self) {
