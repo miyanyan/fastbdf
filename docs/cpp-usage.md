@@ -31,7 +31,7 @@ reader.read_digital(channel, window, codes);
 
 ## 读取混合采样率的波形
 
-`Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。第三个参数选择文件访问方式，第二个参数独立控制注释的加载时机。映射模式在构造时建立只读内存映射，若失败会抛出异常。请在 Reader 存续期间保持文件内容和长度不变。
+`Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。第三个参数选择文件访问方式，第二个参数独立控制注释的加载时机。映射模式在构造时建立只读内存映射，若失败会抛出异常。读取波形时从经过边界检查的映射区直接解码到输出，无需先复制原始字节。输出由调用方持有，在 Reader 销毁后仍然有效。请在 Reader 存续期间保持文件内容和长度不变。
 
 第四个参数 `fastbdf::RecordCountPolicy` 控制记录数校验。默认的 `strict` 要求文件在完整记录边界结束，且完整记录数与文件头声明值一致。声明为 `-1` 表示数量未知，此时按文件长度推算。
 

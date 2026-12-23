@@ -111,16 +111,33 @@ public:
         view_ = static_cast<char*>(address);
     }
 
+    // The returned bytes borrow either this file's mapping or the supplied buffer.
+    // Consume them before closing the file or reusing the buffer.
+    std::span<const char> read_view(std::uint64_t offset, std::size_t size, std::span<char> buffer,
+                                    std::uint64_t skipped_prefix = 0) const
+    {
+        check_bounds(offset, size);
+        if (view_) return {view_ + offset, size};
+        if (size > buffer.size()) buffer_too_small();
+        auto output = buffer.first(size);
+        read_positional(offset, output, skipped_prefix);
+        return output;
+    }
+
     void read_at(std::uint64_t offset, std::span<char> output, std::uint64_t skipped_prefix = 0) const
     {
-        if (offset > size_ || output.size() > size_ - offset)
-            throw Error("Read exceeds file length at byte " + std::to_string(offset), Errc::invalid_file);
+        check_bounds(offset, output.size());
 
         if (view_) {
             if (!output.empty()) std::memcpy(output.data(), view_ + offset, output.size());
             return;
         }
+        read_positional(offset, output, skipped_prefix);
+    }
 
+private:
+    void read_positional(std::uint64_t offset, std::span<char> output, std::uint64_t skipped_prefix) const
+    {
         while (!output.empty()) {
             const auto count = (std::min)(output.size(), std::size_t{1} << 30);
 #ifdef _WIN32
@@ -164,7 +181,18 @@ public:
         }
     }
 
-private:
+    void check_bounds(std::uint64_t offset, std::size_t size) const
+    {
+        if (offset > size_ || size > size_ - offset) out_of_bounds(offset);
+    }
+
+    [[noreturn]] static void buffer_too_small() { throw Error("Read buffer too small", Errc::invalid_state); }
+
+    [[noreturn]] static void out_of_bounds(std::uint64_t offset)
+    {
+        throw Error("Read exceeds file length at byte " + std::to_string(offset), Errc::invalid_file);
+    }
+
     [[noreturn]] void unexpected_eof(std::uint64_t offset, [[maybe_unused]] std::uint64_t skipped_prefix) const
     {
         // Windows reports EOF as an I/O error without a byte offset. POSIX pread
