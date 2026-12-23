@@ -183,7 +183,7 @@ C++ 的 `read_physical` 将标定后的物理值写入 `float` 或 `double` 缓�
 
 当各通道采样率相同，可向 `read_physical` 直接传入 `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)`。按采样点交错存储时用 `column_major`，有填充或需要写入子矩阵时用 `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})`。两个步长均以元素为单位。混合采样率使用逐通道输出。
 
-在 C++ 中，第三个构造参数默认为 `fastbdf::FileAccess::positional`。要映射已录完的文件，使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。Writer 析构时会尝试回填记录数和事件，包括因异常退出作用域时。显式调用 `close()` 可以捕获收尾错误。
+在 C++ 中，`ReaderOptions::access` 默认为 `fastbdf::FileAccess::positional`。要映射已录完的文件，使用 `fastbdf::Reader reader(path, {.access = fastbdf::FileAccess::mapped});`。Writer 析构时会尝试回填记录数和事件，包括因异常退出作用域时。显式调用 `close()` 可以捕获收尾错误。
 
 </details>
 

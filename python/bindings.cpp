@@ -131,7 +131,9 @@ public:
     {
         nb::gil_scoped_release release;
         reader_ =
-            std::make_shared<Reader>(path, mode, mapped ? FileAccess::mapped : FileAccess::positional, count_policy);
+            std::make_shared<Reader>(path, ReaderOptions{.annotations = mode,
+                                                         .access = mapped ? FileAccess::mapped : FileAccess::positional,
+                                                         .record_count_policy = count_policy});
     }
 
     std::shared_ptr<const Reader> get() const

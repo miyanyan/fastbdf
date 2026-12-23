@@ -8,7 +8,7 @@
 
 | EDFlib 入口 | fastbdf 用法 | 已有证据或差异 |
 |---|---|---|
-| `edfopen_file_readonly` | `Reader(path, mode)`，通过 `header()`、`signals()`、`record_count()` 和 `sample_count(id)` 取头部与计数 | **互验**。连续 EDF+/BDF+ 两个写入方向、经典 EDF/BDF 的 fastbdf 写 → EDFlib 读、注释读取模式。见 `verify`、`verify_writer_formats`、`annotation_modes`。fastbdf 另提供延迟加载。 |
+| `edfopen_file_readonly` | `Reader(path, {.annotations = mode})`，通过 `header()`、`signals()`、`record_count()` 和 `sample_count(id)` 取头部与计数 | **互验**。连续 EDF+/BDF+ 两个写入方向、经典 EDF/BDF 的 fastbdf 写 → EDFlib 读、注释读取模式。见 `verify`、`verify_writer_formats`、`annotation_modes`。fastbdf 另提供延迟加载。 |
 | `edfopen_file_writeonly` | 准备 `RecordingInfo` 及其通道，然后 `Writer::create(path, info)` | **互验**。上游写 EDF+/BDF+，fastbdf 还可写经典格式。 |
 | `edfopen_file_writeonly_with_params` | 对每个通道调用 `info.add_signal(SignalSpec{...})`，设置相同单位和对称物理范围后创建 Writer | **待验**。上游会生成从 `chan. 1` 起的标签；C++ 调用方显式给出标签。尚无两种创建方式的头部对照。 |
 | `edfclose_file` | Reader 随对象销毁关闭，Writer 提供 `close()` | **互验**正常文件收尾。Writer 在析构时尝试收尾，显式调用 `close()` 可捕获错误。 |
