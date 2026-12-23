@@ -1,14 +1,15 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include <fastbdf/detail/header_layout.hpp>
 #include <fastbdf/detail/time.hpp>
 
 namespace fastbdf::detail
@@ -132,45 +133,48 @@ inline std::string annotation_tal(const RecordingInfo& info, const Annotation& a
     return s;
 }
 
-// Slots are filled in file order. Plan them before emitting or patching
-// records.
-inline std::vector<std::string> plan_annotation_blocks(const RecordingInfo& info, const WriterOptions& options,
-                                                       std::span<const Annotation> annotations, std::uint64_t records)
+// Pack whole TALs in file order. Only the first channel of each record
+// reserves space for timekeeping. Never revisit a gap after advancing.
+struct AnnotationCursor
 {
-    const bool generate_records = info.signals.empty() && records == 0;
-    std::vector<std::string> blocks;
-    const auto block_bytes = options.annotation_bytes_per_signal;
-    const auto capacity_error = [&](std::string reason) {
-        return Error(std::move(reason) + "; increase annotation_bytes_per_signal when creating the writer " +
-                     "(currently " + std::to_string(block_bytes) + " bytes, use a multiple of " +
-                     std::to_string(format_spec(info.format).sample_bytes) + ")");
-    };
+    std::uint64_t record{};
+    std::size_t offset{};
 
-    for (const auto& annotation : annotations) {
-        auto tal = detail::annotation_tal(info, annotation);
-        if (tal.size() > block_bytes)
-            throw capacity_error("annotation requires " + std::to_string(tal.size()) +
-                                 " bytes and exceeds channel capacity");
-
-        while (blocks.empty() || blocks.back().size() + tal.size() > block_bytes) {
-            const auto slot = blocks.size();
-            const auto record = slot / options.annotation_signals;
-            if (!generate_records && record >= records)
-                throw capacity_error("annotation capacity exhausted across available records and channels");
-            if (record >= detail::max_decimal_count(detail::fixed_header::record_count))
-                throw Error("EDF record count exceeds eight digits");
-
-            auto& block = blocks.emplace_back();
-            if (slot % options.annotation_signals == 0) {
-                block = detail::timekeeping(info, record);
-                if (generate_records && options.annotation_signals == 1 && record > 0 &&
-                    block.size() + tal.size() > block_bytes)
-                    throw capacity_error("annotation exceeds timekeeping channel capacity");
-            }
+    std::optional<std::size_t> reserve_in_record(const WriterOptions& options, std::size_t timekeeping_bytes,
+                                                 std::size_t bytes)
+    {
+        const auto width = options.annotation_bytes_per_signal;
+        if (!offset) offset = timekeeping_bytes;
+        const auto remaining = width - offset % width;
+        if (bytes > remaining) offset += remaining;
+        if (bytes > width || offset == options.annotation_signals * width) {
+            ++record;
+            offset = 0;
+            return std::nullopt;
         }
-        blocks.back() += tal;
+        return std::exchange(offset, offset + bytes);
     }
-    return blocks;
+
+    std::optional<std::size_t> reserve(const RecordingInfo& info, const WriterOptions& options, std::uint64_t records,
+                                       std::size_t bytes)
+    {
+        if (bytes > options.annotation_bytes_per_signal) return std::nullopt;
+        while (record < records) {
+            const auto prefix = offset ? 0 : timekeeping(info, record).size();
+            if (auto pos = reserve_in_record(options, prefix, bytes)) return pos;
+        }
+        return std::nullopt;
+    }
+};
+
+inline Error annotation_capacity_error(const RecordingInfo& info, const WriterOptions& options, std::size_t bytes)
+{
+    const auto width = options.annotation_bytes_per_signal;
+    auto reason = bytes > width ? "annotation requires " + std::to_string(bytes) + " bytes and exceeds channel capacity"
+                                : "annotation capacity exhausted across available records and channels";
+    return Error(std::move(reason) + "; increase annotation_bytes_per_signal when creating the writer " +
+                 "(currently " + std::to_string(width) + " bytes, use a multiple of " +
+                 std::to_string(format_spec(info.format).sample_bytes) + ")");
 }
 
 } // namespace fastbdf::detail

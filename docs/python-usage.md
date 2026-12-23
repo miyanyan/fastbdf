@@ -87,11 +87,13 @@ Both `read_physical_window` and `read_physical_window_into` accept channel indic
 
 `header = reader.header` saves an independent copy of the metadata that remains available after closing the reader. `RecordingInfo` defaults to the current UTC time. Pass a `datetime` for its displayed date and time, or pass integer nanoseconds since 1970-01-01 as `start` for full precision. `header.start_ns` returns the full timestamp on that same scale. `header.start` returns the calendar fields in the file as a naive `datetime` truncated to microseconds. `header.subsecond_ns` gives the fractional part of the same timestamp in nanoseconds. EDF+/BDF+ preserve this fraction. Classic EDF/BDF store whole seconds. Inspect `format`, `record_duration_ns`, `record_count` and `discontinuous` for the recording layout. `patient` and `recording` contain the original identification text. Plus files also expose structured fields such as `patient_name` and `technician`.
 
-`Writer` creates or overwrites the given path. A successful `with` block calls `close()` to write the record count and events. If the block raises an exception, the writer still attempts to finalize the file and preserves the original exception. A partial record can prevent finalization. Outside a `with` block, call `close()` explicitly to catch errors. You can repeat a successful `close()`. The read-only `writer.closed` property reports whether the file is closed, even after an interrupted write.
+`Writer` creates or overwrites the given path. A successful `with` block calls `close()` to check for pending events and write the record count. If the block raises an exception, the writer still attempts to finalize the file and preserves the original exception. A partial record can prevent finalization. Outside a `with` block, call `close()` explicitly to catch errors. You can repeat a successful `close()`. The read-only `writer.closed` property reports whether the file is closed, even after an interrupted write.
+
+`add_event()` and `add_annotation()` fill available space in complete records in insertion order. Remaining events are written with subsequent records. Call `writer.flush()` to make complete records and events readable. If events are still queued, `flush()` raises `RuntimeError` and retains them. If you just need more records, write them and retry. After a successful flush, pause writing and open a fresh `Reader` to see the events. The header count stays at `-1` until `close()`.
 
 If you configure waveform channels and write no samples or events, closing leaves just the header with zero records and a whole-second start time. fastbdf can read these files, but some other readers reject them. If you queue events, write at least one complete waveform record to store them.
 
-For annotation-only EDF+ and BDF+ files, the writer automatically selects zero for `record_duration_ns`. Closing generates enough records for the events, including one timekeeping record even when there are no events.
+For annotation-only EDF+ and BDF+ files, the writer defaults to zero for `record_duration_ns` and creates records as you add events. Closing an empty file generates one timekeeping record.
 
 Pass `write_record` a flat array in channel order or, when every channel has the same sample count per record, a `(channels, samples_per_channel)` matrix. Inputs must be aligned and C-contiguous. Use `int16` or `int32` for digital codes and `float32` or `float64` for physical values in the file’s units. To write channel by channel, call `write_samples(samples)` in file order with one channel’s full record of samples each time.
 
@@ -144,7 +146,7 @@ For 2.5 Hz, automatic selection gives five samples in two seconds. Explicitly re
 
 `add_event()` takes seconds relative to the recording start and rounds to the nearest nanosecond. Omit `duration_s` for an unknown duration or pass zero for an explicit zero duration. `reader.events` decodes UTF-8 strictly and raises `UnicodeDecodeError` on invalid bytes. Use the existing `reader.annotations` and `writer.add_annotation()` for raw bytes or exact integer nanoseconds.
 
-EDF+ and BDF+ reserve 120 bytes per annotation channel in each record by default, including event text, timing and separators. For longer annotations, increase the capacity when creating the file, for example with `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`. If events do not fit, `close()` or normal exit from `with` raises an error.
+EDF+ and BDF+ reserve 120 bytes per annotation channel in each record by default, including event text, timing and separators. Each event must fit in one channel of one record. For longer annotations, increase the capacity when creating the file, for example with `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`. If events do not fit, `flush()`, `close()` or normal exit from `with` raises an error.
 
 ## BDF Status channel
 
