@@ -105,7 +105,7 @@ long long native_write(const char* path, int use_edflib, int bdf, double* input,
                              .sample_rate_hz = rate});
         auto writer = fastbdf::Writer::create(path, info);
         for (std::size_t i = 0; i < size; i += count)
-            writer.write_record(std::span<const double>{input + i, count});
+            writer.write_physical_record(std::span<const double>{input + i, count});
         writer.close();
         return elapsed(begin);
     }

@@ -100,10 +100,16 @@ def check_writer(path: Path) -> None:
         assert_type(writer.signals[0], fastbdf.Signal)
         assert_type(writer.signals[0].samples_per_record, int)
         channels = [np.zeros(4, np.float32), np.ones(4, np.float32)]
-        assert_type(writer.write_signals(signals=channels), None)
-        assert_type(writer.write_signals(signals=np.zeros((2, 8), np.float32)), None)
-        assert_type(writer.write_signals(np.zeros((2, 8), np.int32)), None)
-        writer.write_signals([np.zeros(4, np.float32), np.zeros(4, np.int32)])
+        assert_type(writer.write_physical(samples=channels), None)
+        assert_type(writer.write_physical(samples=np.zeros((2, 8), np.float32)), None)
+        assert_type(writer.write_digital(np.zeros((2, 8), np.int32)), None)
+        writer.write_mixed([np.zeros(4, np.float32), np.zeros(4, np.int32)])
+        writer.write_physical_record(np.zeros(8, np.float64))
+        writer.write_digital(np.zeros(4, np.int16), channel=0)
+        codes: NDArray[np.int32] = np.zeros(4, np.int32)
+        values: NDArray[np.float32] = np.zeros(4, np.float32)
+        writer.write_physical(codes)  # type: ignore[arg-type]
+        writer.write_digital(values)  # type: ignore[arg-type]
         writer.add_annotation(0, b"start")
         writer.add_event(0.25, "stimulus", duration_s=0.5)
         assert_type(writer.records_written, int)
@@ -141,5 +147,5 @@ def check_rejections(
     fastbdf.write("bad.edf", unsupported, sample_rate_hz=4)  # type: ignore[arg-type]
     fastbdf.write("bad.edf", codes)  # type: ignore[call-arg]
     fastbdf.write("bad.edf", codes, sample_rate_hz=4, events=[(0, b"x")])  # type: ignore[list-item]
-    writer.write_signals([unsupported])  # type: ignore[list-item]
-    writer.write_signals(unsupported.reshape(2, 2))  # type: ignore[arg-type]
+    writer.write_digital([unsupported])  # type: ignore[list-item]
+    writer.write_digital(unsupported.reshape(2, 2))  # type: ignore[arg-type]

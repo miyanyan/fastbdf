@@ -119,7 +119,7 @@ signals = [
 ]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
 with fastbdf.Writer("example.bdf", info) as writer:
-    writer.write_signals(
+    writer.write_digital(
         [np.array([-200, 0, 200, 400], np.int32), np.array([20], np.int16)]
     )
     writer.add_event(0.25, "stimulus")
@@ -167,7 +167,7 @@ int main()
     info.add_signal({.label = "Temp", .unit = "C", .sample_rate_hz = 1});
 
     auto writer = fastbdf::Writer::create("example.bdf", info);
-    writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
+    writer.write_digital_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
     writer.add_annotation({250ms, std::nullopt, "stimulus"});
     writer.close();
 

@@ -176,8 +176,8 @@ def write_fastbdf(path, kind, headers, codes, events):
     with fastbdf.Writer(path, info) as writer:
         records = [channel.reshape(4, -1) for channel in codes]
         for channel, values in enumerate(records):
-            writer.write_samples(values[0], channel=channel)
-        writer.write_record(np.concatenate([values[1] for values in records]))
+            writer.write_digital(values[0], channel=channel)
+        writer.write_digital_record(np.concatenate([values[1] for values in records]))
 
         width = 3 if path.suffix == ".bdf" else 2
         packed = b"".join(

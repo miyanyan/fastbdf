@@ -328,7 +328,7 @@ struct Dataset
         if (fast) {
             auto writer = fastbdf::Writer::create(path, info);
             for (unsigned r = 0; r < records; ++r)
-                writer.write_record(record);
+                writer.write_digital_record(record);
             writer.close();
         }
         else {
@@ -586,8 +586,8 @@ void ShortReadAcrossRecords(benchmark::State& state)
                                 .record_duration = std::chrono::seconds{1}};
     info.add_signal({.label = "EEG", .sample_rate_hz = static_cast<double>(samples)});
     auto writer = fastbdf::Writer::create(path, info);
-    writer.write_record(std::vector<std::int16_t>(samples, 1));
-    writer.write_record(std::vector<std::int16_t>(samples, 2));
+    writer.write_digital_record(std::vector<std::int16_t>(samples, 1));
+    writer.write_digital_record(std::vector<std::int16_t>(samples, 2));
     writer.close();
 
     fastbdf::Reader reader(path);

@@ -56,7 +56,7 @@ TEST_F(WriterTest, WriteHelperMatchesDirectWriter)
     RecordingInfo recording;
     recording.add_signal({.label = "Ch1", .sample_rate_hz = 3});
     auto writer = Writer::create(direct, recording);
-    writer.write_record(samples);
+    writer.write_physical_record(samples);
     writer.close();
 
     fastbdf::write(path, samples, 3, {.start = recording.start});
@@ -71,20 +71,20 @@ TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)
     auto w = Writer::create(path, info, options);
     EXPECT_TRUE(w.is_open());
     std::int32_t digital[] = {-101, 0, 101};
-    w.write_samples(digital);
+    w.write_digital(digital);
     EXPECT_THROW(w.close(), Error);
     EXPECT_TRUE(w.is_open());
     double bad[] = {0, std::numeric_limits<double>::quiet_NaN(), 1};
-    EXPECT_THROW(w.write_samples(bad), Error);
+    EXPECT_THROW(w.write_physical(bad), Error);
     double physical[] = {-1e300, 0, 1e300};
-    w.write_samples(physical);
+    w.write_physical(physical);
     w.add_annotation({std::chrono::nanoseconds{1}, {}, "late \xc3\xa9"});
     w.flush();
     w.close();
     EXPECT_FALSE(w.is_open());
     w.close();
     EXPECT_THROW(w.flush(), Error);
-    EXPECT_THROW(w.write_record(digital), Error);
+    EXPECT_THROW(w.write_digital_record(digital), Error);
 
     auto bytes = contents(path);
     EXPECT_EQ(bytes.substr(236, 8), "1       ");
@@ -118,12 +118,12 @@ void check_nonfinite_batch(const std::filesystem::path& path, RecordingInfo info
     samples[0] = -(Limits::max)();
     samples[1] = (Limits::max)();
     samples[2] = Limits::denorm_min();
-    writer.write_signals(batch);
+    writer.write_mixed(batch);
     for (const auto invalid : {Limits::infinity(), -Limits::infinity(), Limits::quiet_NaN(), Limits::signaling_NaN()}) {
         for (auto& value : samples) {
             const auto saved = std::exchange(value, invalid);
             try {
-                writer.write_signals(batch);
+                writer.write_mixed(batch);
                 FAIL() << "Accepted a non-finite sample";
             }
             catch (const Error& e) {
@@ -134,7 +134,7 @@ void check_nonfinite_batch(const std::filesystem::path& path, RecordingInfo info
             value = saved;
         }
     }
-    writer.write_signals(batch);
+    writer.write_mixed(batch);
     EXPECT_EQ(writer.records_written(), 6u);
     writer.close();
 }
@@ -153,8 +153,8 @@ TEST_F(WriterTest, ClampsNonFiniteSamplesToPhysicalEndpoints)
     using Limits = std::numeric_limits<double>;
     const std::array values{Limits::quiet_NaN(), -Limits::infinity(), Limits::infinity()};
     auto writer = Writer::create(path, info, {.non_finite = NonFinitePolicy::clamp});
-    writer.write_samples(values);
-    writer.write_samples(values);
+    writer.write_physical(values);
+    writer.write_physical(values);
     writer.close();
 
     const auto bytes = contents(path);
@@ -175,12 +175,12 @@ TEST_F(WriterTest, PacksEdfDigitalBlocksAndTailInChannelRange)
     for (auto range : {DigitalRange{-32768, 32767}, DigitalRange{-100, 100}, DigitalRange{5, 123}}) {
         info.signals.front().digital_range = range;
         auto writer = Writer::create(path, info);
-        writer.write_record(codes);
+        writer.write_digital_record(codes);
         std::array<std::int16_t, codes.size()> narrow;
         std::ranges::transform(codes, narrow.begin(), [](std::int32_t code) {
             return static_cast<std::int16_t>(std::clamp(code, -32768, 32767));
         });
-        writer.write_record(narrow);
+        writer.write_digital_record(narrow);
         writer.close();
         const auto bytes = contents(path);
         for (std::size_t i = 0; i < codes.size(); ++i) {
@@ -203,13 +203,13 @@ TEST_F(WriterTest, FlushesCompleteRecordsAfterMove)
     EXPECT_FALSE(source.is_open());
     EXPECT_TRUE(writer.is_open());
     const std::array<std::int16_t, 3> channel{1, 2, 3};
-    writer.write_samples(channel);
+    writer.write_digital(channel);
     writer.flush();
     const auto flushed = contents(path);
     EXPECT_EQ(flushed.substr(236, 8), "-1      ");
     EXPECT_EQ(flushed.substr(768), std::string(12, '\x17'));
 
-    writer.write_samples(channel);
+    writer.write_digital(channel);
     writer.close();
     const auto finished = contents(path);
     EXPECT_EQ(finished.substr(236, 8), "2       ");
@@ -224,7 +224,7 @@ TEST_F(WriterTest, ClosesCompleteRecordsOnDestruction)
     {
         auto writer = Writer::create(path, info);
         const std::array<std::int16_t, 6> record{1, 2, 3, 4, 5, 6};
-        writer.write_record(record);
+        writer.write_digital_record(record);
     }
 
     const auto bytes = contents(path);
@@ -238,7 +238,7 @@ TEST_F(WriterTest, FinalizesAnnotationsOnDestructionAfterMove)
     {
         auto source = Writer::create(path, info);
         const std::int32_t data[6]{};
-        source.write_record(data);
+        source.write_digital_record(data);
         source.add_annotation({{}, {}, "last event"});
         Writer writer(std::move(source));
     }
@@ -252,7 +252,7 @@ TEST_F(WriterTest, LeavesPartialRecordUnfinishedOnDestruction)
     {
         auto writer = Writer::create(path, info);
         const std::int32_t channel[3]{};
-        writer.write_samples(channel);
+        writer.write_digital(channel);
     }
     EXPECT_EQ(contents(path).substr(236, 8), "-1      ");
 }
@@ -266,7 +266,7 @@ TEST_F(WriterTest, FinalizesCompleteRecordsAndEventsDuringStackUnwinding)
     const auto interrupted = [&] {
         auto writer = Writer::create(path, info);
         const std::int32_t data[6]{};
-        writer.write_record(data);
+        writer.write_digital_record(data);
         writer.add_annotation({{}, {}, "pending event"});
         throw Interrupted{};
     };
@@ -327,11 +327,11 @@ TEST_P(WriterFormats, SignalBatchesMatchIndividualWritesAcrossChunksAndCalls)
         auto single = Writer::create(reference, info, options);
         auto batch = Writer::create(path, info, options);
         const auto write_one = [&](Writer& writer, std::size_t i) {
-            writer.write_samples(std::span{fast}.subspan(i * fast_rate, fast_rate));
-            writer.write_samples(std::span{slow}.subspan(i * slow_rate, slow_rate));
+            writer.write_digital(std::span{fast}.subspan(i * fast_rate, fast_rate));
+            writer.write_physical(std::span{slow}.subspan(i * slow_rate, slow_rate));
         };
         const auto write_batch = [&](std::size_t i, std::size_t count) {
-            batch.write_signals(
+            batch.write_mixed(
                 std::array<Writer::SignalSamples, 2>{std::span{fast}.subspan(i * fast_rate, count * fast_rate),
                                                      std::span{slow}.subspan(i * slow_rate, count * slow_rate)});
             ASSERT_EQ(batch.records_written(), i + count);
@@ -407,11 +407,11 @@ TEST_F(WriterTest, RejectsInvalidPackedBatchBeforeWriting)
     EXPECT_THROW(writer.write_packed_records(std::span{pair}.first(23)), Error);
     EXPECT_THROW(writer.write_packed_record(pair), Error);
     const std::array<std::int16_t, 3> channel{};
-    writer.write_samples(channel);
+    writer.write_digital(channel);
     EXPECT_THROW(writer.write_packed_records(pair), Error);
     EXPECT_EQ(writer.records_written(), 0);
 
-    writer.write_samples(channel);
+    writer.write_digital(channel);
     writer.write_packed_records(pair);
     writer.close();
     EXPECT_EQ(writer.records_written(), 3);
@@ -426,18 +426,18 @@ TEST_P(WriterFormats, HomogeneousBatchesMatchVariantInputsAtDifferentRates)
     const std::array views{std::span{channels[0]}, std::span{channels[1]}};
     auto writer = Writer::create(path, info);
     const std::array incomplete{views[0], views[1].first(1)};
-    EXPECT_THROW(writer.write_signals(incomplete), Error);
+    EXPECT_THROW(writer.write_digital(incomplete), Error);
     EXPECT_EQ(writer.records_written(), 0u);
-    writer.write_signals(channels);
-    writer.write_signals(views);
+    writer.write_digital(channels);
+    writer.write_digital(views);
     EXPECT_EQ(writer.records_written(), 4u);
     writer.close();
 
     const auto reference = temp.path() / "reference";
     auto mixed = Writer::create(reference, info);
     const std::array<Writer::SignalSamples, 2> batch{views[0], views[1]};
-    mixed.write_signals(batch);
-    mixed.write_signals(batch);
+    mixed.write_mixed(batch);
+    mixed.write_mixed(batch);
     mixed.close();
     EXPECT_EQ(contents(path), contents(reference));
 }
@@ -453,16 +453,16 @@ TEST_F(WriterTest, ValidatesSignalBatchBeforeWritingOversizedRecords)
     const std::array channels{std::span{data}};
     auto writer = Writer::create(path, info);
     data.back() = std::numeric_limits<double>::quiet_NaN();
-    EXPECT_THROW(writer.write_signals(channels), Error);
+    EXPECT_THROW(writer.write_physical(channels), Error);
     EXPECT_EQ(writer.records_written(), 0u);
     data.back() = -0.5;
-    writer.write_signals(channels);
+    writer.write_physical(channels);
     EXPECT_EQ(writer.records_written(), 2u);
     writer.close();
     const auto reference = temp.path() / "reference";
     auto single = Writer::create(reference, info);
-    single.write_record(std::span{data}.first(samples));
-    single.write_record(std::span{data}.last(samples));
+    single.write_physical_record(std::span{data}.first(samples));
+    single.write_physical_record(std::span{data}.last(samples));
     single.close();
     EXPECT_EQ(contents(path), contents(reference));
 }
@@ -505,7 +505,7 @@ TEST_P(WriterFormats, FinalizesEmptyRecordingsWithZeroRecords)
                 EXPECT_FALSE(writer.is_open());
                 EXPECT_EQ(writer.records_written(), 0);
                 writer.close();
-                EXPECT_THROW(writer.write_record(std::array<std::int16_t, 6>{}), Error);
+                EXPECT_THROW(writer.write_digital_record(std::array<std::int16_t, 6>{}), Error);
             }
         }
         const auto bytes = contents(path);
@@ -523,7 +523,7 @@ TEST_F(WriterTest, PreservesPendingAnnotationsUntilAWaveformRecordIsAvailable)
     EXPECT_THROW(w.close(), Error);
     EXPECT_TRUE(w.is_open());
     std::int32_t data[6]{};
-    w.write_record(data);
+    w.write_digital_record(data);
     w.close();
     EXPECT_NE(contents(path).find("pending event"), std::string::npos);
 }
@@ -547,7 +547,7 @@ TEST_F(WriterTest, WritesExtendedAnnotationCapacity)
     opts.annotation_bytes_per_signal = 600;
     auto w = Writer::create(path, info, opts);
     std::int32_t data[6]{};
-    w.write_record(data);
+    w.write_digital_record(data);
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(512, 'a')});
     w.close();
     EXPECT_NE(contents(path).find(std::string(512, 'a') + '\x14'), std::string::npos);
@@ -559,7 +559,7 @@ TEST_F(WriterTest, FormatsAncientBirthdate)
     young.birthdate = "0001-01-01";
     auto w = Writer::create(path, young);
     std::int32_t data[6]{};
-    w.write_record(data);
+    w.write_digital_record(data);
     w.close();
     EXPECT_NE(contents(path).find("01-JAN-0001"), std::string::npos);
 }
@@ -592,7 +592,7 @@ TEST_F(WriterTest, PreservesSmallNonzeroLimitsWhenReducingHeaderPrecision)
     const auto range = writer.info().signals[0].physical_range;
     EXPECT_NEAR(range.min, -1.234567891e-12, 5e-14);
     EXPECT_EQ(range.max, 123.0);
-    writer.write_record(std::array<double, 6>{range.min, 0, range.max, 0, 0, 0});
+    writer.write_physical_record(std::array<double, 6>{range.min, 0, range.max, 0, 0, 0});
     writer.close();
     const auto bytes = contents(path);
     EXPECT_EQ(sample(bytes, 1024), -100);
@@ -642,12 +642,12 @@ TEST_F(WriterTest, RecoversFromInsufficientAnnotationCapacity)
     info.start = std::chrono::floor<std::chrono::seconds>(info.start);
     auto w = Writer::create(path, info, opts);
     std::int32_t data[6]{};
-    w.write_record(data);
+    w.write_digital_record(data);
     w.add_annotation({std::chrono::nanoseconds{}, {}, std::string(22, 'a')});
     w.add_annotation({std::chrono::nanoseconds{}, {}, "later"});
     EXPECT_THROW(w.close(), Error);
     EXPECT_EQ(w.records_written(), 1);
-    w.write_record(data);
+    w.write_digital_record(data);
     w.close();
     EXPECT_EQ(w.records_written(), 2);
     EXPECT_NE(contents(path).find("later"), std::string::npos);
@@ -676,7 +676,7 @@ TEST_F(WriterTest, WritesTinyPhysicalRange)
     tiny.signals[0].physical_range = {1e-9, 2e-9};
     auto w = Writer::create(path, tiny);
     std::int32_t data[6]{};
-    w.write_record(data);
+    w.write_digital_record(data);
     w.close();
 }
 
@@ -688,7 +688,7 @@ TEST_F(WriterTest, InterpolatesHugePhysicalRange)
     }
     auto w = Writer::create(path, huge);
     double data[] = {-1e308, 0, 1e308, -1e308, 0, 1e308};
-    w.write_record(data);
+    w.write_physical_record(data);
     w.close();
 
     auto b = contents(path);
@@ -720,7 +720,7 @@ TEST_F(WriterTest, WritesPackedAndShortBdfRecords)
                                 std::byte{4},    std::byte{0},    std::byte{0}};
     w.write_packed_record(packed);
     std::int16_t short_data[] = {-101, 0, 101, -101, 0, 101};
-    w.write_record(short_data);
+    w.write_digital_record(short_data);
     w.close();
 
     const auto b = contents(path);

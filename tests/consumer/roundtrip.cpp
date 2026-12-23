@@ -12,7 +12,7 @@ int main()
     info.add_signal({.label = "EEG", .unit = "uV", .sample_rate_hz = 3});
     auto writer = fastbdf::Writer::create("consumer.bdf", info);
     const std::array<std::int32_t, 3> samples{-8388608, 0, 8388607};
-    writer.write_record(samples);
+    writer.write_digital_record(samples);
     writer.close();
 
     fastbdf::write("complete.bdf", samples, 3, {.labels = {"EEG"}});
