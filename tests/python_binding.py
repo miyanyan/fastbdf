@@ -701,11 +701,46 @@ def check_empty_recording(path, file_format):
         assert reader.annotations == []
 
 
+def check_live_annotations(path, file_format):
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal("EEG", sample_rate_hz=2)],
+        format=file_format,
+        start=datetime(2024, 1, 1, microsecond=125000),
+    )
+    with fastbdf.Writer(path, info) as writer:
+        writer.add_annotation(1, b"early", duration_ns=0)
+        with np.testing.assert_raises_regex(RuntimeError, "complete waveform record"):
+            writer.flush()
+        writer.write_digital_record(np.array([1, 2], dtype=np.int16))
+        writer.flush()
+        with fastbdf.Reader(path) as reader:
+            assert reader.header.declared_record_count == -1
+            assert reader.annotations == [(1, 0, b"early")]
+
+        writer.add_event(0.5, "刺激", duration_s=0.25)
+        writer.flush()
+        expected = [(1, 0, b"early"), (500_000_000, 250_000_000, "刺激".encode())]
+        with fastbdf.Reader(path) as reader:
+            assert reader.annotations == expected
+        writer.write_digital_record(np.array([3, 4], dtype=np.int32))
+        writer.flush()
+        writer.flush()
+        with fastbdf.Reader(path) as reader:
+            assert reader.annotations == expected
+            np.testing.assert_array_equal(reader.read_digital(0), [1, 2, 3, 4])
+    with fastbdf.Reader(path) as reader:
+        assert reader.header.declared_record_count == 2
+        assert reader.annotations == expected
+
+
 def check_annotation_only(path, file_format):
     info = fastbdf.RecordingInfo([], format=file_format)
     with fastbdf.Writer(path, info) as writer:
         assert writer.record_duration_ns == 0
         writer.add_annotation(NS_PER_SECOND, b"mark")
+        writer.flush()
+        with fastbdf.Reader(path) as reader:
+            assert reader.annotations == [(NS_PER_SECOND, None, b"mark")]
     assert info.record_duration_ns == fastbdf.AUTO_RECORD_DURATION
     with fastbdf.Reader(path) as reader:
         assert reader.header.record_duration_ns == 0
@@ -1303,6 +1338,7 @@ def main():
             ("edf", fastbdf.Format.edf_plus),
             ("bdf", fastbdf.Format.bdf_plus),
         ):
+            check_live_annotations(Path(directory) / f"live.{suffix}", file_format)
             check_annotation_only(Path(directory) / f"events.{suffix}", file_format)
             check_long_annotation(Path(directory) / f"long.{suffix}", file_format)
             check_rates_and_events(Path(directory) / f"rates.{suffix}", file_format)

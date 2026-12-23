@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Stream EDF+ and BDF+ annotations during recording in C++ and Python.
+  A successful `flush()` makes all added events and complete records readable
+  before `close()`. If events still need space, `flush()` reports an error
+  and keeps them queued for later records.
+
 - Write equal-rate channels in one call with `fastbdf::write()` in C++ or
   `fastbdf.write()` in Python. The helper uses the default record duration
   and annotation capacity of `Writer` and requires whole records.

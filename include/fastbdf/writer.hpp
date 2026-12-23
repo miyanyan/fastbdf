@@ -9,6 +9,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -193,8 +194,8 @@ public:
         }
     }
 
-    /// Supply UTF-8 text. close() must fit each complete TAL into one annotation channel of one record,
-    /// including any timekeeping already in that channel, or it throws Error.
+    /// Write a UTF-8 event into the first available space, or queue it for the next complete record.
+    /// Each TAL must fit in one annotation channel, including any timekeeping already in that channel.
     /// For EDFlib 1.27 interoperability, callers must limit descriptions to 512 UTF-8 bytes for its reader
     /// and to 40 UTF-8 bytes if the text will be written again with its writer.
     void add_annotation(Annotation annotation)
@@ -207,18 +208,36 @@ public:
         if (auto end = text.find('\0'); end != text.npos) text.resize(end);
         for (char& c : text)
             if (!detail::valid_annotation_byte(c)) c = '.';
-        annotations_.push_back(std::move(annotation));
+        auto tal = detail::annotation_tal(info_, annotation);
+        if (pending_.empty()) {
+            if (auto pos = cursor_.reserve(info_, options_, records_, tal.size())) {
+                // Late event. Patch only unused bytes and restore the waveform append position.
+                output_.seekp(static_cast<std::streamoff>(layout_.header_bytes + cursor_.record * layout_.record_bytes +
+                                                          layout_.annotation_offset + *pos));
+                write_bytes(tal.data(), tal.size());
+                output_.seekp(0, std::ios::end);
+                check_io();
+                return;
+            }
+        }
+        pending_.push_back(std::move(tal));
+        if (info_.signals.empty() && pending_.size() == 1) {
+            const auto prefix = options_.annotation_signals == 1 ? detail::timekeeping(info_, records_).size() : 0;
+            if (pending_.front().size() <= options_.annotation_bytes_per_signal - prefix) emit_record(nullptr);
+        }
     }
 
-    /// Flush complete records to the output stream. Annotations and the record count remain pending.
+    /// Flush complete records and events. The header count stays unknown until close().
+    /// If events still need space, throw Error and keep them for subsequent records.
     void flush()
     {
         ensure_open();
         output_.flush();
         check_io();
+        check_pending_annotations();
     }
 
-    /// Write queued annotations, update the header and close the file. Safe to repeat after success.
+    /// Finalize the record count and close the file. Safe to repeat after success.
     /// A waveform recording with no samples or annotations closes with zero records.
     /// Throws Error for a partial record, insufficient annotation space or a failed write.
     void close()
@@ -226,27 +245,8 @@ public:
         check_io();
         if (!is_open()) return;
         if (next_signal_) throw Error("cannot close a partially written data record");
-        const bool generate_records = info_.signals.empty() && records_ == 0;
-        if (!records_ && !generate_records && !annotations_.empty())
-            throw Error("pending annotations require at least one complete waveform record");
-
-        auto blocks = detail::plan_annotation_blocks(info_, options_, annotations_, records_);
-        if (generate_records) {
-            const auto count = blocks.empty() ? 1 : (blocks.size() - 1) / options_.annotation_signals + 1;
-            while (records_ < count)
-                emit_record(nullptr);
-        }
-
-        for (std::size_t slot = 0; slot < blocks.size(); ++slot) {
-            const auto record = slot / options_.annotation_signals;
-            const auto channel = slot % options_.annotation_signals;
-            output_.seekp(static_cast<std::streamoff>(
-                layout_.header_bytes + static_cast<std::uint64_t>(record) * layout_.record_bytes +
-                layout_.annotation_offset + channel * options_.annotation_bytes_per_signal));
-            auto& block = blocks[slot];
-            block.resize(options_.annotation_bytes_per_signal, '\0');
-            output_.write(block.data(), static_cast<std::streamsize>(block.size()));
-        }
+        check_pending_annotations();
+        if (info_.signals.empty() && !records_) emit_record(nullptr);
 
         constexpr auto record_count = detail::fixed_header::record_count;
         output_.seekp(record_count.offset);
@@ -265,12 +265,21 @@ private:
     RecordingInfo info_;
     WriterOptions options_;
     std::ofstream output_;
-    std::vector<Annotation> annotations_;
+    detail::AnnotationCursor cursor_;
+    std::deque<std::string> pending_;
     std::vector<char> record_buffer_;
     std::size_t channel_offset_{};
     detail::WriteLayout layout_;
     std::size_t next_signal_{};
     std::uint64_t records_ = 0;
+
+    void check_pending_annotations() const
+    {
+        if (pending_.empty()) return;
+        if (!records_ && !info_.signals.empty())
+            throw Error("pending annotations require at least one complete waveform record");
+        throw detail::annotation_capacity_error(info_, options_, pending_.front().size());
+    }
 
     void ensure_open() const
     {
@@ -345,10 +354,18 @@ private:
 
     void write_bytes(const char* data, std::size_t size) { output_.write(data, static_cast<std::streamsize>(size)); }
 
-    std::string annotation_block(std::uint64_t record) const
+    std::string annotation_block(std::uint64_t record)
     {
         auto block = detail::timekeeping(info_, record);
+        const auto prefix = block.size();
         block.resize(layout_.record_bytes - layout_.data_bytes, '\0');
+        while (!pending_.empty()) {
+            const auto& tal = pending_.front();
+            auto pos = cursor_.reserve_in_record(options_, prefix, tal.size());
+            if (!pos) break;
+            std::ranges::copy(tal, block.data() + *pos);
+            pending_.pop_front();
+        }
         return block;
     }
 
@@ -430,7 +447,7 @@ private:
     }
 
     template<class Append>
-    void write_record_parts(const char* data, std::uint64_t record, Append append) const
+    void write_record_parts(const char* data, std::uint64_t record, Append append)
     {
         auto block = layout_.plus ? annotation_block(record) : std::string{};
 
@@ -591,12 +608,14 @@ void write(const std::filesystem::path& path, const R& channels, double sample_r
     if (plus) detail::record_onset(info, records - 1);
     if (!options.events.empty()) {
         if (!plus) throw Error("Events require EDF+ or BDF+");
+        detail::AnnotationCursor cursor;
         for (const auto& event : options.events) {
             if (event.duration && event.duration->count() < 0) throw Error("negative annotation duration");
             if (!std::ranges::all_of(event.text, detail::valid_annotation_byte))
                 throw Error("Event text contains a control character forbidden in EDF+ annotations");
+            const auto bytes = detail::annotation_tal(info, event).size();
+            if (!cursor.reserve(info, {}, records, bytes)) throw detail::annotation_capacity_error(info, {}, bytes);
         }
-        detail::plan_annotation_blocks(info, {}, options.events, records);
     }
 
     auto writer = Writer::create(path, std::move(info));

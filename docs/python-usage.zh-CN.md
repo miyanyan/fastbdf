@@ -87,11 +87,13 @@ with fastbdf.Reader("physical.edf") as reader:
 
 `header = reader.header` 保存一份独立的元数据副本，关闭 Reader 后仍可使用。`RecordingInfo` 默认采用当前 UTC 时间，`start` 接受 `datetime` 显示的日期时间，也接受从 1970-01-01 起算的整数纳秒。读取 `header.start_ns` 可取得同一尺度下的完整时间戳。`header.start` 返回文件中的日期和时间，为无时区的 `datetime`，精确到微秒。`header.subsecond_ns` 返回同一时间点的秒内纳秒数。EDF+/BDF+ 保留该小数部分，普通 EDF/BDF 保存整秒。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
 
-`Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `close()` 写回记录数和事件。若代码块抛出异常，Writer 仍会尝试写回记录数和事件，并保留原始异常。若最后一条记录只写了部分通道，收尾会失败。在 `with` 之外，请显式调用 `close()` 以捕获错误。关闭成功后可以重复调用。只读属性 `writer.closed` 表示文件是否已关闭，写入中断后也可能为 `True`。
+`Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `close()` 检查待写事件并回填记录数。若代码块抛出异常，Writer 仍会尝试关闭文件，并保留原始异常。若最后一条记录只写了部分通道，收尾会失败。在 `with` 之外，请显式调用 `close()` 以捕获错误。关闭成功后可以重复调用。只读属性 `writer.closed` 表示文件是否已关闭，写入中断后也可能为 `True`。
+
+`add_event()` 和 `add_annotation()` 按添加顺序将事件写入已有完整记录的注释区。空间不足时，事件随后续完整记录一起写入。调用 `writer.flush()` 可以刷新完整记录和事件。若仍有事件排队，`flush()` 会抛出 `RuntimeError` 并保留这些事件。若只是缺少记录，可补写波形后重试。刷新成功后，暂停写入并重新打开 `Reader` 即可读取事件。文件头记录数在 `close()` 前保持为 `-1`。
 
 已配置波形通道但没有写入样本或事件时，关闭后文件只包含文件头，记录数为 0，起始时间保留到整秒。fastbdf 可以读取这种文件，部分第三方读取器会拒绝打开。若已有待写入的事件，需要先写入至少一条完整的波形记录。
 
-纯注释 EDF+ 和 BDF+ 文件的 `record_duration_ns` 默认为 0。关闭时 Writer 会按需生成记录，即使没有事件也会生成一条计时记录。
+纯注释 EDF+ 和 BDF+ 文件的 `record_duration_ns` 默认为 0。添加事件时 Writer 会按需生成记录。没有事件时，关闭空文件会生成一条计时记录。
 
 `write_physical_record` 或 `write_digital_record` 接受按通道依次拼接的一维数组；各通道每条记录的样本数相同时，也可传入形状为 `(通道数, 每通道样本数)` 的二维数组。输入须按 C 顺序连续且对齐。`int16`、`int32` 表示数字码，`float32`、`float64` 表示文件单位下的物理值。逐通道写入可按文件顺序调用 `write_physical(samples)` 或 `write_digital(samples)`，每次提交该通道在当前记录中的全部样本。
 
@@ -144,7 +146,7 @@ with fastbdf.Reader("events.edf") as reader:
 
 `add_event()` 接受相对录制起点的秒数，写入时取最近的纳秒；省略 `duration_s` 表示时长未知，`duration_s=0` 表示零时长。`reader.events` 严格按 UTF-8 解码，遇到无效字节会抛出 `UnicodeDecodeError`。需要原始字节或精确整数纳秒时，使用原有的 `reader.annotations` 和 `writer.add_annotation()`。
 
-EDF+ 和 BDF+ 默认在每条记录中为每个注释通道预留 120 字节，包含事件正文、时间信息和分隔符。写长注释时可以调大容量，例如 `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`。事件放不下时，`close()` 或正常退出 `with` 会报错。
+EDF+ 和 BDF+ 默认在每条记录中为每个注释通道预留 120 字节，包含事件正文、时间信息和分隔符。每条事件都须完整放入一条记录的一个注释通道。写长注释时可以调大容量，例如 `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`。事件放不下时，`flush()`、`close()` 或正常退出 `with` 都会报错。
 
 ## BDF 的 Status 触发通道
 
