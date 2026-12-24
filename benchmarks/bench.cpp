@@ -147,7 +147,6 @@ void public_reads(const std::filesystem::path& path)
     fastbdf::Reader source(path);
     std::vector<std::size_t> ids(source.signals().size());
     std::iota(ids.begin(), ids.end(), 0);
-    const auto end = source.header().record_duration * static_cast<std::int64_t>(source.record_count());
     using Block = std::array<std::int32_t, 64>;
     std::vector<Block> codes(count);
     std::vector<std::vector<double>> reference(ids.size());
@@ -223,11 +222,11 @@ void public_reads(const std::filesystem::path& path)
                     return;
                 }
                 const bool open_only = work == "open";
-                const fastbdf::TimeRange range{{}, work == "full" ? end : std::chrono::seconds{10}};
+                const fastbdf::TimeRange range{{}, std::chrono::seconds{10}};
                 if (!open_only && rows.empty()) {
                     std::vector<std::size_t> sizes;
                     for (auto ch : ids)
-                        sizes.push_back(source.sample_index_at_or_after(ch, range.end));
+                        sizes.push_back(work == "full" ? source.sample_count(ch) : source.sample_count(ch, range));
                     // BioSig reads complete records on a shared sampling grid.
                     std::size_t stride = 0;
 #ifdef WITH_BIOSIG
@@ -269,7 +268,10 @@ void public_reads(const std::filesystem::path& path)
                     else {
                         fastbdf::Reader reader(path, {.access = access});
                         if (open_only) continue;
-                        reader.read_physical(ids, range, rows);
+                        if (work == "full")
+                            reader.read_physical(ids, rows);
+                        else
+                            reader.read_physical(ids, range, rows);
                     }
                 }
                 for (std::size_t ch = 0; ch < rows.size(); ++ch) {

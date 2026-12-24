@@ -361,6 +361,10 @@ TEST_F(NativeTest, LongRecording)
     std::array<std::int32_t, 1> sample{};
     EXPECT_EQ(reader.read_digital_at(0, last_in_range + 1, sample), 1) << "sample beyond nanosecond limit";
     EXPECT_EQ(sample[0], last_in_range + 1) << "sample beyond nanosecond limit";
+    reader.read_digital(rows);
+    ASSERT_EQ(rows.size(), 1u);
+    ASSERT_EQ(rows.front().size(), reader.sample_count(0));
+    EXPECT_EQ(rows.front().back(), last_in_range + 1);
 }
 
 TEST_F(NativeTest, RecordingStartPrecision)

@@ -1,6 +1,32 @@
 # C++ 读写与格式细节
 
-## 读取单通道时间窗
+## 读取整份录制
+
+省略时间窗可读取全部原生采样点。无须根据记录数计算结束时间。即使文件含采集中断，也会读到最后一条记录，间断处不补零。省略通道列表时按文件顺序读取全部波形通道，注释仍通过 `annotations()` 获取。
+
+```cpp
+fastbdf::Reader reader("night.bdf");
+std::vector<std::vector<float>> rows;
+reader.read_physical(rows);
+reader.read_physical(reader.select({"Fp1", "Fp2"}), rows);
+
+std::vector<std::int32_t> codes;
+reader.read_digital(reader.select("Status"), codes);
+```
+
+`read_physical` 与 `read_digital` 都支持单通道、指定通道和全部波形通道。各行长度由 `sample_count(id)` 决定。使用固定存储时每行长度须精确匹配，矩阵要求所有通道采样率相同。
+
+## 按采样点或时间范围读取
+
+`TimeRange` 按时间选取样本，`SampleRange` 按每个通道从 0 开始的原生样本下标选取。两者均包含起点、不含终点，可用于单通道、指定通道和全部通道。采样率不同时，相同下标可能对应不同的时间。
+
+```cpp
+std::vector<std::vector<std::int32_t>> digital;
+reader.read_digital(fastbdf::SampleRange{100, 200}, digital);
+reader.read_digital(reader.select({"Fp1", "Fp2"}), fastbdf::SampleRange{100}, digital);
+```
+
+`SampleRange{start, stop}` 将终点截到各通道末尾，省略 `stop` 时读到末尾。起点等于样本总数时返回空结果，超过总数或终点早于起点时抛出 `fastbdf::Error`。用 `reader.sample_count(id, range)` 查询所需长度。需要按缓冲区容量短读时，使用 `read_digital_at` 或 `read_physical_at`。
 
 `reader.read_physical(channel, window, out)` 和 `reader.read_digital(channel, window, out)` 按相对于记录起点的左闭右开时间窗读取。`reader.select("Fp1")` 返回该标签在 `signals()` 中从 0 开始的波形通道索引，跳过注释通道。`reader.select({"Fp1", "Temp"})` 返回一组索引，保留请求顺序和重复项。标签缺失或重名会抛出 `fastbdf::Error`，可直接按索引选择重名通道。传入 `std::vector` 时自动调整长度，传入数组或 `std::span` 时长度必须等于 `reader.sample_count(channel, window)`。
 

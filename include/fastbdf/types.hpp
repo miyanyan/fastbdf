@@ -152,6 +152,13 @@ struct TimeRange
     std::chrono::nanoseconds end{};
 };
 
+/// Half-open native sample indices [start, stop) on each channel. Omit stop to read through EOF.
+struct SampleRange
+{
+    std::uint64_t start{};
+    std::optional<std::uint64_t> stop{};
+};
+
 /// BioSemi convention for the last waveform channel in a BDF recording.
 /// Each sample stores a little-endian 24-bit word. Fastbdf reads it as a
 /// sign-extended int32_t. Mask the digital sample to extract either field.
