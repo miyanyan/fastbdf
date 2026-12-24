@@ -897,8 +897,9 @@ TEST_F(NativeTest, WritesCompleteDigitalChannelsAndEvents)
     const auto path = temp.path() / "pair.BDF";
     const auto start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1} + 125ms;
     const std::vector<std::vector<std::int32_t>> codes{{-8388608, 0, 8388607}, {12, 34, 56}};
-    fastbdf::write(path, codes, 3,
-                   {.labels = {"A", "B"}, .unit = "uV", .events = {{250ms, 125ms, "start"}}, .start = start});
+    const WriteMetadata metadata{
+        .labels = {"A", "B"}, .unit = "uV", .events = {{250ms, 125ms, "start"}}, .start = start};
+    fastbdf::write(path, codes, 3, metadata);
 
     const Reader reader(path);
     EXPECT_EQ(reader.header().format, Format::bdf_plus);
