@@ -82,16 +82,24 @@ static_assert(!CanReadPhysicalRows<std::vector<std::vector<std::int16_t>>> &&
               !CanReadPhysicalRows<std::span<std::span<std::int32_t>>>);
 
 template<class R>
-concept CanWriteSamples = requires(Writer& w, const R& samples) {
-    w.write_record(samples);
-    w.write_samples(samples);
-    w.write_samples(0, samples);
+concept CanWriteDigital = requires(Writer& w, const R& samples) {
+    w.write_digital_record(samples);
+    w.write_digital(samples);
+    w.write_digital(0, samples);
 };
 
-static_assert(CanWriteSamples<std::int16_t[2]> && CanWriteSamples<std::array<std::int32_t, 2>> &&
-              CanWriteSamples<std::vector<float>> && CanWriteSamples<std::span<const double>>);
-static_assert(!CanWriteSamples<std::array<unsigned, 2>> && !CanWriteSamples<std::array<bool, 2>> &&
-              !CanWriteSamples<std::vector<std::int64_t>> && !CanWriteSamples<std::list<float>>);
+template<class R>
+concept CanWritePhysical = requires(Writer& w, const R& samples) {
+    w.write_physical_record(samples);
+    w.write_physical(samples);
+    w.write_physical(0, samples);
+};
+
+static_assert(CanWriteDigital<std::int16_t[2]> && CanWriteDigital<std::array<std::int32_t, 2>>);
+static_assert(CanWritePhysical<std::vector<float>> && CanWritePhysical<std::span<const double>>);
+static_assert(!CanWriteDigital<std::vector<float>> && !CanWritePhysical<std::array<std::int32_t, 2>>);
+static_assert(!CanWriteDigital<std::array<unsigned, 2>> && !CanWriteDigital<std::array<bool, 2>> &&
+              !CanWriteDigital<std::vector<std::int64_t>> && !CanWritePhysical<std::list<float>>);
 
 // Independent bytes exercise classic EDF/BDF and samples outside the declared
 // digital range.
@@ -178,7 +186,7 @@ TEST_P(ClassicFormats, FillsMatrixWindowsInRequestedChannelOrder)
             codes[i] = record * 1000 + static_cast<int>(i);
             codes[samples + i] = -codes[i];
         }
-        writer.write_record(codes);
+        writer.write_digital_record(codes);
     }
     writer.close();
 
@@ -310,8 +318,8 @@ TEST_F(NativeTest, ShortReadAcrossRecordsSkipsOtherSignalsAndAnnotations)
 
     auto writer = Writer::create(path, info, {.annotation_position = AnnotationPosition::middle});
     for (const std::int16_t value : {10, 20}) {
-        writer.write_samples(std::array<std::int16_t, 1>{-1});
-        writer.write_samples(std::vector<std::int16_t>(samples, value));
+        writer.write_digital(std::array<std::int16_t, 1>{-1});
+        writer.write_digital(std::vector<std::int16_t>(samples, value));
     }
     writer.close();
 
@@ -346,7 +354,7 @@ TEST_F(NativeTest, LongRecording)
     const auto last_in_range = (std::chrono::nanoseconds::max)().count() / info.record_duration.count();
     auto writer = Writer::create(path, info);
     for (std::int64_t r = 0; r <= last_in_range + 1; ++r)
-        writer.write_record(std::array{static_cast<std::int32_t>(r)});
+        writer.write_digital_record(std::array{static_cast<std::int32_t>(r)});
     writer.close();
 
     Reader reader(path);
@@ -382,7 +390,7 @@ TEST_F(NativeTest, RecordingStartPrecision)
         RecordingInfo info{.format = format, .start = midnight - 1ns};
         info.add_signal({.label = "x", .sample_rate_hz = 1});
         auto writer = Writer::create(path, info);
-        writer.write_record(std::array<std::int32_t, 1>{0});
+        writer.write_digital_record(std::array<std::int32_t, 1>{0});
         if (plus) writer.add_annotation({2ns, std::nullopt, "next day"});
         writer.close();
 
@@ -426,7 +434,7 @@ TEST_F(NativeTest, SampleOffsetOverflow)
     info.add_signal({.label = "x", .sample_rate_hz = samples / 90'000'000.0});
 
     auto writer = Writer::create(path, info);
-    writer.write_record(std::vector<std::int16_t>(samples));
+    writer.write_digital_record(std::vector<std::int16_t>(samples));
     writer.close();
 
     Reader reader(path);
@@ -456,13 +464,13 @@ TEST_F(NativeTest, WriteSamples)
 
     auto w = Writer::create(path, info);
     const std::int16_t first[] = {-20, 30};
-    EXPECT_THROW(w.write_samples(1, first), Error);
-    w.write_samples(first);
-    w.write_samples(1, std::array<std::int32_t, 2>{-200, 200});
+    EXPECT_THROW(w.write_digital(1, first), Error);
+    w.write_digital(first);
+    w.write_digital(1, std::array<std::int32_t, 2>{-200, 200});
     const std::vector<float> physical{-0.5f, 0.5f};
-    w.write_samples(0, physical);
+    w.write_physical(0, physical);
     const double second[] = {0.5, -0.5};
-    w.write_samples(std::span{second});
+    w.write_physical(std::span{second});
     w.close();
 
     Reader reader(path);
@@ -486,7 +494,7 @@ TEST_F(NativeTest, SelectsCommonDurationForMixedRates)
     EXPECT_EQ(writer.info().signals[1].samples_per_record, 2);
     EXPECT_EQ(info.record_duration, auto_record_duration);
     EXPECT_EQ(info.signals[0].samples_per_record, 0);
-    writer.write_record(std::array<std::int16_t, 7>{1, 2, 3, 4, 5, 6, 7});
+    writer.write_digital_record(std::array<std::int16_t, 7>{1, 2, 3, 4, 5, 6, 7});
     writer.close();
 
     Reader reader(path);
@@ -506,7 +514,7 @@ TEST_F(NativeTest, ReusingRecordingInfoRecalculatesCountsFromRatesAndDuration)
     info.add_signal({.label = "EEG", .sample_rate_hz = 2.5});
     const auto source = temp.path() / "original.edf";
     auto writer = Writer::create(source, info);
-    writer.write_record(std::array<std::int16_t, 5>{});
+    writer.write_digital_record(std::array<std::int16_t, 5>{});
     writer.close();
 
     RecordingInfo copy = Reader(source).header();
@@ -523,7 +531,7 @@ TEST_F(NativeTest, ReusingRecordingInfoRecalculatesCountsFromRatesAndDuration)
     EXPECT_EQ(second.info().signals[1].samples_per_record, 1);
     EXPECT_EQ(copy.signals[0].samples_per_record, 5);
     EXPECT_EQ(copy.signals[1].samples_per_record, 0);
-    second.write_record(std::array<std::int16_t, 5>{});
+    second.write_digital_record(std::array<std::int16_t, 5>{});
     second.close();
 
     const Reader reader(target);
@@ -540,7 +548,7 @@ TEST_F(NativeTest, ResolvesRatesAtCreationAndHonorsExplicitDurations)
     auto writer = Writer::create(path, info);
     EXPECT_EQ(writer.info().record_duration, 100s);
     EXPECT_EQ(writer.info().signals[0].samples_per_record, 7);
-    writer.write_record(std::array<std::int16_t, 7>{});
+    writer.write_digital_record(std::array<std::int16_t, 7>{});
     writer.close();
 
     info.record_duration = 1s;
@@ -550,7 +558,7 @@ TEST_F(NativeTest, ResolvesRatesAtCreationAndHonorsExplicitDurations)
     auto fixed = Writer::create(path, info);
     EXPECT_EQ(fixed.info().record_duration, 200s);
     EXPECT_EQ(fixed.info().signals[0].samples_per_record, 14);
-    fixed.write_record(std::array<std::int16_t, 14>{});
+    fixed.write_digital_record(std::array<std::int16_t, 14>{});
     fixed.close();
 }
 
@@ -564,7 +572,7 @@ TEST_F(NativeTest, AutomaticDurationKeepsOneSecondAboveSixtyKiB)
         auto writer = Writer::create(path, info);
         EXPECT_EQ(writer.info().record_duration, 1s);
         EXPECT_EQ(writer.info().signals[0].samples_per_record, 1000);
-        writer.write_record(std::vector<std::int16_t>(64 * 1000));
+        writer.write_digital_record(std::vector<std::int16_t>(64 * 1000));
         writer.close();
         EXPECT_EQ(Reader(path).sample_rate(0), 1000);
     }
@@ -579,7 +587,7 @@ TEST_F(NativeTest, CombinesReducedRateDenominatorsInWholeSeconds)
     EXPECT_EQ(mixed.info().record_duration, 6s);
     EXPECT_EQ(mixed.info().signals[0].samples_per_record, 2);
     EXPECT_EQ(mixed.info().signals[1].samples_per_record, 15);
-    mixed.write_record(std::array<std::int16_t, 17>{});
+    mixed.write_digital_record(std::array<std::int16_t, 17>{});
     mixed.close();
 
     info.signals[0].sample_rate_hz = 0.04;
@@ -587,7 +595,7 @@ TEST_F(NativeTest, CombinesReducedRateDenominatorsInWholeSeconds)
     EXPECT_EQ(slow.info().record_duration, 50s);
     EXPECT_EQ(slow.info().signals[0].samples_per_record, 2);
     EXPECT_EQ(slow.info().signals[1].samples_per_record, 125);
-    slow.write_record(std::array<std::int16_t, 127>{});
+    slow.write_digital_record(std::array<std::int16_t, 127>{});
     slow.close();
 
     info.signals[0].sample_rate_hz = 30000;
@@ -595,7 +603,7 @@ TEST_F(NativeTest, CombinesReducedRateDenominatorsInWholeSeconds)
     EXPECT_EQ(large.info().record_duration, 2s);
     EXPECT_EQ(large.info().signals[0].samples_per_record, 60000);
     EXPECT_EQ(large.info().signals[1].samples_per_record, 5);
-    large.write_record(std::vector<std::int16_t>(60005));
+    large.write_digital_record(std::vector<std::int16_t>(60005));
     large.close();
 
     info.record_duration = 800ms;
@@ -603,7 +611,7 @@ TEST_F(NativeTest, CombinesReducedRateDenominatorsInWholeSeconds)
     EXPECT_EQ(subsecond.info().record_duration, 800ms);
     EXPECT_EQ(subsecond.info().signals[0].samples_per_record, 24000);
     EXPECT_EQ(subsecond.info().signals[1].samples_per_record, 2);
-    subsecond.write_record(std::vector<std::int16_t>(24002));
+    subsecond.write_digital_record(std::vector<std::int16_t>(24002));
     subsecond.close();
 }
 
@@ -622,8 +630,8 @@ TEST_F(NativeTest, RoundTripsLargeRecordsAndReadsShortAndFullWindows)
         data[0] = 17;
         data[rate] = -23;
         data.back() = 42;
-        writer.write_record(data);
-        writer.write_record(data);
+        writer.write_digital_record(data);
+        writer.write_digital_record(data);
         writer.add_annotation({1s, {}, "mark"});
         writer.close();
 
@@ -655,7 +663,7 @@ TEST_F(NativeTest, WholeSecondDurationMustFitTheHeader)
     auto writer = Writer::create(path, info);
     EXPECT_EQ(writer.info().record_duration, 99999999s);
     EXPECT_EQ(writer.info().signals[0].samples_per_record, 1);
-    writer.write_record(std::array<std::int16_t, 1>{});
+    writer.write_digital_record(std::array<std::int16_t, 1>{});
     writer.close();
 
     info.add_signal({.label = "B", .sample_rate_hz = 1.0 / 99999998});
@@ -672,7 +680,7 @@ TEST_F(NativeTest, AutomaticDurationBoundsFractionsByTheFastestSampleCount)
     EXPECT_EQ(writer.info().record_duration, 10000s);
     EXPECT_EQ(writer.info().signals[0].sample_rate_hz, 512.0001);
     EXPECT_EQ(writer.info().signals[0].samples_per_record, 5'120'001);
-    writer.write_record(std::vector<std::int16_t>(5'120'001));
+    writer.write_digital_record(std::vector<std::int16_t>(5'120'001));
     writer.close();
     EXPECT_DOUBLE_EQ(Reader(path).sample_rate(0), 512.0001);
 
@@ -683,7 +691,7 @@ TEST_F(NativeTest, AutomaticDurationBoundsFractionsByTheFastestSampleCount)
     EXPECT_EQ(mixed.info().record_duration, 10000s);
     EXPECT_EQ(mixed.info().signals[0].samples_per_record, 1);
     EXPECT_EQ(mixed.info().signals[1].samples_per_record, 5'120'000);
-    mixed.write_record(std::vector<std::int16_t>(5'120'001));
+    mixed.write_digital_record(std::vector<std::int16_t>(5'120'001));
     mixed.close();
 }
 
@@ -698,7 +706,7 @@ TEST_F(NativeTest, AutomaticDurationAcceptsPositiveApproximationsAtTheDurationLi
         EXPECT_EQ(writer.info().record_duration, 99'999'999s);
         EXPECT_EQ(writer.info().signals[0].sample_rate_hz, minimum);
         EXPECT_EQ(writer.info().signals[0].samples_per_record, 1);
-        writer.write_record(std::array<std::int16_t, 1>{});
+        writer.write_digital_record(std::array<std::int16_t, 1>{});
         writer.close();
         info.record_duration = 99'999'999s;
         EXPECT_THROW(Writer::create(path, info), Error);
@@ -716,7 +724,7 @@ TEST_F(NativeTest, AutomaticDurationNormalizesNoisyFractionalRates)
     EXPECT_EQ(writer.info().record_duration, 4s);
     EXPECT_EQ(writer.info().signals[0].sample_rate_hz, 2.5);
     EXPECT_EQ(writer.info().signals[0].samples_per_record, 10);
-    writer.write_record(std::array<std::int16_t, 11>{});
+    writer.write_digital_record(std::array<std::int16_t, 11>{});
     writer.close();
     info.record_duration = 4s;
     EXPECT_THROW(Writer::create(path, info), Error);
@@ -737,7 +745,7 @@ TEST_F(NativeTest, AutomaticDurationNormalizesRatesNearPositiveIntegers)
         EXPECT_EQ(signal.samples_per_record, 200);
     }
     EXPECT_EQ(info.signals[0].sample_rate_hz, noisy);
-    writer.write_record(std::array<std::int16_t, 400>{});
+    writer.write_digital_record(std::array<std::int16_t, 400>{});
     writer.close();
 
     info.record_duration = 1s;
@@ -761,7 +769,7 @@ TEST_F(NativeTest, ChannelCountIncludesAnnotationsAndUsesAllFourDigits)
     auto writer = Writer::create(path, info, options);
     std::vector<std::int16_t> data(info.signals.size());
     data.back() = 123;
-    writer.write_record(data);
+    writer.write_digital_record(data);
     writer.close();
 
     ++options.annotation_signals;
@@ -822,7 +830,7 @@ TEST_F(NativeTest, ResolvesDigitalRangesFromFinalFormat)
         const bool bdf = format == Format::bdf || format == Format::bdf_plus;
         const auto path = temp.path() / "range.dat";
         auto writer = Writer::create(path, info);
-        writer.write_record(endpoints);
+        writer.write_physical_record(endpoints);
         writer.close();
 
         Reader reader(path);
@@ -855,7 +863,7 @@ TEST_F(NativeTest, PreservesTruncationAtNonBinaryGainBoundary)
     auto writer = Writer::create(path, info);
     // At this input, division yields code 1 but multiplying by the reciprocal yields 0.
     constexpr double boundary = 1.5 * (500.0 / 65535.0);
-    writer.write_record(std::array{std::nextafter(boundary, 0.0), boundary, std::nextafter(boundary, 1.0)});
+    writer.write_physical_record(std::array{std::nextafter(boundary, 0.0), boundary, std::nextafter(boundary, 1.0)});
     writer.close();
 
     Reader reader(path);
@@ -876,8 +884,8 @@ TEST_F(NativeTest, PreservesMidpointWhenCalibrationGainUnderflows)
                          .sample_rate_hz = 2});
 
         auto writer = Writer::create(path, info);
-        writer.write_record(std::array{0.0, bound / 2});
-        writer.write_record(std::array<std::int32_t, 2>{0, 16383});
+        writer.write_physical_record(std::array{0.0, bound / 2});
+        writer.write_digital_record(std::array<std::int32_t, 2>{0, 16383});
         writer.close();
 
         Reader reader(path);
@@ -901,8 +909,9 @@ TEST_F(NativeTest, WritesCompleteDigitalChannelsAndEvents)
     const auto path = temp.path() / "pair.BDF";
     const auto start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1} + 125ms;
     const std::vector<std::vector<std::int32_t>> codes{{-8388608, 0, 8388607}, {12, 34, 56}};
-    fastbdf::write(path, codes, 3,
-                   {.labels = {"A", "B"}, .unit = "uV", .events = {{250ms, 125ms, "start"}}, .start = start});
+    const WriteMetadata metadata{
+        .labels = {"A", "B"}, .unit = "uV", .events = {{250ms, 125ms, "start"}}, .start = start};
+    fastbdf::write(path, codes, 3, metadata);
 
     const Reader reader(path);
     EXPECT_EQ(reader.header().format, Format::bdf_plus);
@@ -1156,7 +1165,7 @@ TEST_F(NativeTest, BdfEndpointsAndSanitizedAnnotationRoundTrip)
     const std::array<std::int32_t, 2> endpoints{-8388608, 8388607};
     {
         auto writer = Writer::create(path, info);
-        writer.write_record(endpoints);
+        writer.write_digital_record(endpoints);
         writer.add_annotation({std::chrono::nanoseconds{},
                                {},
                                "a\x7f"

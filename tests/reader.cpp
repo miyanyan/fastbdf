@@ -292,11 +292,11 @@ TEST_F(ReaderTest, ReadsNativeEdfCodesAcrossRecordsAndAtEof)
         info.add_signal({.label = "A", .sample_rate_hz = 9});
         auto writer = Writer::create(path, info);
         const std::array<std::int16_t, 9> codes{-32768, -100, -1, 0, 1, 7, 8, 9, 32767};
-        writer.write_record(codes);
-        writer.write_record(codes);
+        writer.write_digital_record(codes);
+        writer.write_digital_record(codes);
         writer.close();
         for (auto access : {FileAccess::positional, FileAccess::mapped}) {
-            Reader reader(path, AnnotationMode::none, access);
+            Reader reader(path, {.annotations = AnnotationMode::none, .access = access});
             std::vector<std::int16_t> out;
             reader.read_digital(0, {0s, 2s}, out);
             ASSERT_EQ(out.size(), 18u);
@@ -351,7 +351,7 @@ TEST_F(ReaderTest, RejectsInt16ForBdfBeforeResizingOrAdvancing)
         RecordingInfo info{.format = format};
         info.add_signal({.label = "A", .digital_range = DigitalRange{-10, 10}, .sample_rate_hz = 2});
         auto writer = Writer::create(path, info);
-        writer.write_record(std::array<std::int32_t, 2>{1, 2});
+        writer.write_digital_record(std::array<std::int32_t, 2>{1, 2});
         writer.close();
         Reader reader(path);
         std::vector<std::int16_t> out{42, 43, 44};
@@ -385,7 +385,7 @@ TEST_F(ReaderTest, CountsFractionalRateSamplesAtExactBoundaries)
     RecordingInfo info{.format = Format::edf, .record_duration = 2s};
     info.add_signal({.label = "A", .sample_rate_hz = 2.5});
     auto writer = Writer::create(path, info);
-    writer.write_record(std::array<std::int32_t, 5>{10, 11, 12, 13, 14});
+    writer.write_digital_record(std::array<std::int32_t, 5>{10, 11, 12, 13, 14});
     writer.close();
     Reader reader(path);
     EXPECT_EQ(reader.sample_count(0, {0s, 1s}), 3u);
@@ -466,7 +466,7 @@ TEST_F(ReaderTest, MovesMappedViewAndReleasesItOnDestruction)
 {
     fixture(path);
     {
-        Reader source(path, AnnotationMode::lazy, FileAccess::mapped);
+        Reader source(path, {.access = FileAccess::mapped});
         Reader destination(std::move(source));
         source = std::move(destination);
         ASSERT_EQ(source.annotations().size(), 1u);
@@ -475,7 +475,7 @@ TEST_F(ReaderTest, MovesMappedViewAndReleasesItOnDestruction)
         EXPECT_EQ(codes, (std::array<std::int32_t, 4>{-10, 10, -10, 10}));
     }
     fs::resize_file(path, 0);
-    EXPECT_ERROR_CODE((Reader{path, AnnotationMode::lazy, FileAccess::mapped}), Errc::invalid_file);
+    EXPECT_ERROR_CODE((Reader{path, {.access = FileAccess::mapped}}), Errc::invalid_file);
 }
 
 TEST_F(ReaderTest, CheckedFileViewsBorrowOnlyTheRequestedBytes)
@@ -514,7 +514,7 @@ TEST_F(ReaderTest, MappedAndPositionalReadsMatchThroughUnalignedRecordAndSimdTai
         for (int r = 0; r < 3; ++r) {
             for (std::size_t i = 0; i < record.size(); ++i)
                 record[i] = r * 2000 + static_cast<int>(i) - 2500;
-            writer.write_record(record);
+            writer.write_digital_record(record);
         }
         writer.close();
 
@@ -523,7 +523,7 @@ TEST_F(ReaderTest, MappedAndPositionalReadsMatchThroughUnalignedRecordAndSimdTai
         positional.read_digital(ids, {0s, 3s}, expected);
         std::vector<std::vector<std::int32_t>> actual;
         {
-            Reader mapped(path, AnnotationMode::none, FileAccess::mapped);
+            Reader mapped(path, {.annotations = AnnotationMode::none, .access = FileAccess::mapped});
             mapped.read_digital(ids, {0s, 3s}, actual);
             if (format == Format::edf) {
                 std::vector<std::vector<std::int16_t>> native;
@@ -755,7 +755,7 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
         std::array<std::int32_t, 106> samples;
         for (std::size_t i = 0; i < samples.size(); ++i)
             samples[i] = record * 1000 + static_cast<int>(i);
-        writer.write_record(samples);
+        writer.write_digital_record(samples);
     }
     writer.close();
 
@@ -775,7 +775,7 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
     reader.read_digital(ids, window, rows);
     EXPECT_EQ(rows, (std::vector{d, b, a, c, b}));
 
-    Reader mapped(path, AnnotationMode::none, FileAccess::mapped);
+    Reader mapped(path, {.annotations = AnnotationMode::none, .access = FileAccess::mapped});
     std::vector<std::vector<std::int32_t>> mapped_rows;
     mapped.read_digital(ids, window, mapped_rows);
     EXPECT_EQ(mapped_rows, rows);
@@ -813,12 +813,12 @@ TEST_F(ReaderTest, ReadsPartialAndFullRecordsOfOneSparseBdfChannel)
     for (int r = 0; r < 3; ++r) {
         for (int i = 0; i < 1024; ++i)
             record[i] = r * 1024 + i;
-        writer.write_record(record);
+        writer.write_digital_record(record);
     }
     writer.close();
 
     Reader reader(path);
-    Reader mapped(path, AnnotationMode::none, FileAccess::mapped);
+    Reader mapped(path, {.annotations = AnnotationMode::none, .access = FileAccess::mapped});
     const auto check = [&](std::size_t first, std::size_t count) {
         std::vector<std::int32_t> out(count), mapped_out(count);
         ASSERT_EQ(reader.read_digital_at(0, first, out), count);
@@ -857,7 +857,7 @@ TEST_F(ReaderTest, InfersCompleteRecordsFromAnUnfinishedRecording)
     fs::resize_file(path, fs::file_size(path) - 1);
     EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
     for (auto access : {FileAccess::positional, FileAccess::mapped}) {
-        Reader reader(path, AnnotationMode::lazy, access, RecordCountPolicy::infer);
+        Reader reader(path, {.access = access, .record_count_policy = RecordCountPolicy::infer});
         EXPECT_EQ(reader.declared_record_count(), -1);
         EXPECT_EQ(reader.ignored_tail_bytes(), 69);
         EXPECT_EQ(reader.record_count(), 1);
@@ -871,7 +871,7 @@ TEST_F(ReaderTest, InfersCompleteRecordsFromAnUnfinishedRecording)
     }
 
     fs::resize_file(path, 1025); // Complete header and one byte of the first record.
-    Reader empty(path, AnnotationMode::all, FileAccess::positional, RecordCountPolicy::infer);
+    Reader empty(path, {.annotations = AnnotationMode::all, .record_count_policy = RecordCountPolicy::infer});
     EXPECT_EQ(empty.record_count(), 0);
     EXPECT_EQ(empty.ignored_tail_bytes(), 1);
     EXPECT_EQ(empty.sample_count(0), 0);
@@ -881,7 +881,9 @@ TEST_F(ReaderTest, InfersCompleteRecordsFromAnUnfinishedRecording)
 TEST_F(ReaderTest, InferredCountsStillValidateHeadersAndCompleteRecords)
 {
     fixture(path);
-    auto open = [&] { return Reader(path, AnnotationMode::all, FileAccess::positional, RecordCountPolicy::infer); };
+    auto open = [&] {
+        return Reader(path, {.annotations = AnnotationMode::all, .record_count_policy = RecordCountPolicy::infer});
+    };
     patch(path, 236, "-2      ");
     EXPECT_ERROR_CODE(open(), Errc::invalid_file);
     patch(path, 236, "invalid ");
@@ -901,8 +903,8 @@ TEST_F(ReaderTest, DenseWindowsKeepRowOrderAndCheckRecordEnd)
         info.add_signal({.label = label, .sample_rate_hz = 4});
     auto writer = Writer::create(path, info);
     const std::array<std::int32_t, 16> samples{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
-    writer.write_record(samples);
-    writer.write_record(samples);
+    writer.write_digital_record(samples);
+    writer.write_digital_record(samples);
     writer.close();
 
     Reader reader(path);
@@ -965,7 +967,7 @@ TEST_F(ReaderTest, RoundTripsPlusIdentificationFields)
     info.recording_additional = "setup_B  revision 3";
     info.add_signal({.label = "EEG", .sample_rate_hz = 1});
     auto writer = Writer::create(path, info);
-    writer.write_record(std::array<std::int16_t, 1>{42});
+    writer.write_digital_record(std::array<std::int16_t, 1>{42});
     writer.close();
 
     Reader reader(path);
@@ -1000,8 +1002,10 @@ TEST_F(ReaderTest, RejectsMalformedLazyAndEagerAnnotations)
     fixture(path, false);
     patch(path, 1024 + 70 + 6, "x");
     Reader lazy(path);
+    const ReaderOptions skip_events{.annotations = AnnotationMode::none};
+    EXPECT_TRUE(Reader(path, skip_events).annotations().empty());
     EXPECT_ERROR_CODE(lazy.annotations(), Errc::invalid_file);
-    EXPECT_ERROR_CODE((Reader{path, AnnotationMode::all}), Errc::invalid_file);
+    EXPECT_ERROR_CODE((Reader{path, {.annotations = AnnotationMode::all}}), Errc::invalid_file);
 
     patch(path, 1024 + 70 + 6, "+");
     const auto& annotations = lazy.annotations();

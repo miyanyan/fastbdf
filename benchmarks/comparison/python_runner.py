@@ -117,9 +117,9 @@ def write(name, path, data, *, rate=RATE, labels=LABELS, work="write", volts=Non
         with fastbdf.Writer(path, info, non_finite=policy) as writer:
             if work.startswith("write_record"):
                 for record in data:
-                    writer.write_record(record)
+                    writer.write_physical_record(record)
             else:
-                writer.write_signals(data)
+                writer.write_physical(data)
     elif name == "edfio":
         signal, file = (
             (edfio.BdfSignal, edfio.Bdf) if bdf else (edfio.EdfSignal, edfio.Edf)

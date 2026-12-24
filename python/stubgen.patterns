@@ -24,7 +24,7 @@
         \doc
 
 ^fastbdf\.Reader\.__init__$:
-    def __init__(self, path: _Path, annotation_mode: AnnotationMode = ..., *,
+    def __init__(self, path: _Path, annotation_mode: AnnotationMode = AnnotationMode.lazy, *,
                  mapped: bool = False, record_count_policy: RecordCountPolicy = RecordCountPolicy.strict) -> None:
         \doc
 

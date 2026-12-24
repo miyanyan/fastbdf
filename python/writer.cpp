@@ -130,7 +130,6 @@ struct PythonWriter
 };
 
 using SignalArray = nb::ndarray<nb::numpy, nb::ro, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
-using SignalMatrix = nb::ndarray<nb::numpy, nb::ro, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
 
 template<class F>
 auto with_sample_type(nb::dlpack::dtype dtype, F fn)
@@ -155,19 +154,29 @@ std::vector<std::span<const T>> channel_views(const auto& input)
     return channels;
 }
 
-void write_signal_matrix(PythonWriter& self, const SignalMatrix& input)
+enum class BatchKind
+{
+    digital,
+    physical,
+    mixed
+};
+
+template<BatchKind Kind>
+void write_rows(PythonWriter& self, const std::vector<SignalArray>& signals)
 {
     auto& writer = self.get();
-    if (input.shape(0) != writer.info().signals.size())
-        throw nb::value_error("Expected one matrix row per waveform channel");
-    with_sample_type(input.dtype(), [&]<class T>() { writer.write_signals(channel_views<T>(input)); });
-}
-
-void write_signals(PythonWriter& self, const std::vector<SignalArray>& signals)
-{
-    auto& writer = self.get();
-    if (signals.empty()) return writer.write_signals({});
-
+    if (signals.empty()) return writer.write_mixed({});
+    if constexpr (Kind != BatchKind::mixed) {
+        for (const auto& signal : signals) {
+            const auto dtype = signal.dtype();
+            if constexpr (Kind == BatchKind::digital) {
+                if (dtype != nb::dtype<std::int16_t>() && dtype != nb::dtype<std::int32_t>())
+                    throw nb::type_error("Expected int16 or int32 digital codes");
+            }
+            else if (dtype != nb::dtype<float>() && dtype != nb::dtype<double>())
+                throw nb::type_error("Expected float32 or float64 physical values");
+        }
+    }
     const auto dtype = signals.front().dtype();
     if (std::ranges::all_of(signals, [dtype](const auto& signal) { return signal.dtype() == dtype; })) {
         return with_sample_type(dtype, [&]<class T>() {
@@ -175,7 +184,10 @@ void write_signals(PythonWriter& self, const std::vector<SignalArray>& signals)
             channels.reserve(signals.size());
             for (const auto& signal : signals)
                 channels.push_back(aligned_samples<T>(signal));
-            writer.write_signals(channels);
+            if constexpr (DigitalSample<T>)
+                writer.write_digital(channels);
+            else
+                writer.write_physical(channels);
         });
     }
 
@@ -185,27 +197,46 @@ void write_signals(PythonWriter& self, const std::vector<SignalArray>& signals)
         channels.push_back(with_sample_type(
             signal.dtype(), [&]<class T>() -> Writer::SignalSamples { return aligned_samples<T>(signal); }));
     }
-    writer.write_signals(channels);
+    writer.write_mixed(channels);
 }
 
 template<class T>
 void bind_sample_writes(nb::class_<PythonWriter>& cls)
 {
+    constexpr bool digital = DigitalSample<T>;
+    const char* name = digital ? "write_digital" : "write_physical";
     cls.def(
-           "write_samples",
-           [](PythonWriter& self, Input<T, nb::ndim<1>> input, std::optional<std::size_t> channel) {
+           name,
+           [](PythonWriter& self, Input<T> input, std::optional<std::size_t> channel) {
                auto& writer = self.get();
+               if (input.ndim() == 2) {
+                   if (channel || input.shape(0) != writer.info().signals.size())
+                       throw nb::value_error("A matrix must contain every waveform channel in file order");
+                   if constexpr (digital)
+                       writer.write_digital(channel_views<T>(input));
+                   else
+                       writer.write_physical(channel_views<T>(input));
+                   return;
+               }
+               if (input.ndim() != 1) throw nb::value_error("Expected a channel or a channel-by-sample matrix");
                const auto values = samples(input);
-               if (channel)
-                   writer.write_samples(*channel, values);
-               else
-                   writer.write_samples(values);
+               if constexpr (digital) {
+                   if (channel)
+                       writer.write_digital(*channel, values);
+                   else
+                       writer.write_digital(values);
+               }
+               else {
+                   if (channel)
+                       writer.write_physical(*channel, values);
+                   else
+                       writer.write_physical(values);
+               }
            },
            "samples"_a.noconvert(), nb::kw_only(), "channel"_a = nb::none(),
-           "Write one channel of the current record, in file order. Integer inputs are digital codes; floats are "
-           "physical values.")
+           "Write one channel of the current record or append whole records from a channel-by-sample matrix.")
         .def(
-            "write_record",
+            digital ? "write_digital_record" : "write_physical_record",
             [](PythonWriter& self, Input<T> input) {
                 auto& writer = self.get();
                 if (input.ndim() == 2) {
@@ -220,7 +251,10 @@ void bind_sample_writes(nb::class_<PythonWriter>& cls)
                 else if (input.ndim() != 1)
                     throw nb::value_error("Expected a flat record or a channel-by-sample matrix");
 
-                writer.write_record(samples(input));
+                if constexpr (digital)
+                    writer.write_digital_record(samples(input));
+                else
+                    writer.write_physical_record(samples(input));
             },
             "samples"_a.noconvert(),
             "Write one channel-major record from a contiguous 1-D array or an equal-rate 2-D matrix.");
@@ -258,19 +292,19 @@ void write_recording(const std::filesystem::path& path, const RecordingArray& da
     if (!data.size()) throw nb::value_error("Expected at least one channel and one sample");
     // Python distinguishes an explicit empty list from labels=None.
     if (labels && labels->empty()) throw nb::value_error("Expected one label per channel");
-    WriteOptions options{.unit = std::move(unit), .format = format, .start = recording_start(start)};
-    if (labels) options.labels = std::move(*labels);
-    options.events.reserve(events.size());
+    WriteMetadata metadata{.unit = std::move(unit), .format = format, .start = recording_start(start)};
+    if (labels) metadata.labels = std::move(*labels);
+    metadata.events.reserve(events.size());
     for (auto& input : events) {
         if (auto pair = std::get_if<0>(&input))
-            options.events.push_back(make_event(pair->first, std::move(pair->second)));
+            metadata.events.push_back(make_event(pair->first, std::move(pair->second)));
         else {
             auto& [onset, duration, text] = std::get<1>(input);
-            options.events.push_back(make_event(onset, std::move(text), duration));
+            metadata.events.push_back(make_event(onset, std::move(text), duration));
         }
     }
     with_sample_type(data.dtype(), [&]<class T>() {
-        fastbdf::write(path, channel_views<T>(data), sample_rate_hz, std::move(options));
+        fastbdf::write(path, channel_views<T>(data), sample_rate_hz, std::move(metadata));
     });
 }
 } // namespace
@@ -375,19 +409,6 @@ void bind_writer(nb::module_& m)
         .def_prop_ro("signals", [](PythonWriter& self) { return self.get().info().signals; })
         .def_prop_ro("records_written", [](PythonWriter& self) { return self.get().records_written(); })
         .def_prop_ro("closed", &PythonWriter::closed, "True when the output file is closed.")
-        // A matrix is also a sequence of rows. Try the whole array first.
-        .def("write_signals", &write_signal_matrix, "signals"_a.noconvert(),
-             nb::sig("def write_signals(self, signals: numpy.typing.NDArray[numpy.int16 | numpy.int32 | "
-                     "numpy.float32 | numpy.float64]) -> None"),
-             "Append whole records from an aligned, C-contiguous (channels, samples) matrix in file order. "
-             "All channels must have the same sample rate.")
-        .def("write_signals", &write_signals, "signals"_a.noconvert(),
-             nb::sig("def write_signals(self, signals: collections.abc.Sequence[numpy.typing.NDArray[numpy.int16] | "
-                     "numpy.typing.NDArray[numpy.int32] | numpy.typing.NDArray[numpy.float32] | "
-                     "numpy.typing.NDArray[numpy.float64]]) -> None"),
-             "Append one 1-D C-contiguous, aligned array per waveform channel in file order. Each array must "
-             "contain the same number of whole records at its native rate. Integers are digital codes and floats "
-             "are physical values in the channel's unit.")
         .def(
             "write_packed_record",
             [](PythonWriter& self, Packed data) { self.get().write_packed_record(std::as_bytes(samples(data))); },
@@ -432,6 +453,20 @@ void bind_writer(nb::module_& m)
     bind_sample_writes<std::int32_t>(cls);
     bind_sample_writes<float>(cls);
     bind_sample_writes<double>(cls);
+    cls.def("write_digital", &write_rows<BatchKind::digital>, "samples"_a.noconvert(),
+            nb::sig("def write_digital(self, samples: collections.abc.Sequence[numpy.typing.NDArray[numpy.int16] | "
+                    "numpy.typing.NDArray[numpy.int32]]) -> None"),
+            "Append complete records of digital codes, one array per waveform channel.")
+        .def("write_physical", &write_rows<BatchKind::physical>, "samples"_a.noconvert(),
+             nb::sig("def write_physical(self, samples: collections.abc.Sequence[numpy.typing.NDArray[numpy.float32] | "
+                     "numpy.typing.NDArray[numpy.float64]]) -> None"),
+             "Append complete records of physical values, one array per waveform channel.")
+        .def("write_mixed", &write_rows<BatchKind::mixed>, "signals"_a.noconvert(),
+             nb::sig("def write_mixed(self, signals: collections.abc.Sequence[numpy.typing.NDArray[numpy.int16] | "
+                     "numpy.typing.NDArray[numpy.int32] | numpy.typing.NDArray[numpy.float32] | "
+                     "numpy.typing.NDArray[numpy.float64]]) -> None"),
+             "Append channels with different sample kinds. Integer rows contain codes and floating rows contain "
+             "physical values.");
 
     m.def("write", &write_recording, "path"_a, "data"_a, nb::kw_only(), "sample_rate_hz"_a, "labels"_a = nb::none(),
           "unit"_a = "", "events"_a = nb::tuple(), "format"_a = nb::none(), "start"_a = nb::none(),

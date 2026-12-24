@@ -57,11 +57,11 @@ reader.read_digital(channel, window, codes);
 
 ## 读取混合采样率的波形
 
-`Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。第三个参数选择文件访问方式，第二个参数独立控制注释的加载时机。映射模式在构造时建立只读内存映射，若失败会抛出异常。读取波形时从经过边界检查的映射区直接解码到输出，无需先复制原始字节。输出由调用方持有，在 Reader 销毁后仍然有效。请在 Reader 存续期间保持文件内容和长度不变。
+`Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, {.access = fastbdf::FileAccess::mapped});`。第二个参数是 `fastbdf::ReaderOptions`。`access` 选择文件访问方式，`annotations` 控制注释的加载时机，默认使用 `AnnotationMode::lazy`。映射模式在构造时建立只读内存映射，若失败会抛出异常。读取波形时从经过边界检查的映射区直接解码到输出，无需先复制原始字节。输出由调用方持有，在 Reader 销毁后仍然有效。请在 Reader 存续期间保持文件内容和长度不变。
 
-第四个参数 `fastbdf::RecordCountPolicy` 控制记录数校验。默认的 `strict` 要求文件在完整记录边界结束，且完整记录数与文件头声明值一致。声明为 `-1` 表示数量未知，此时按文件长度推算。
+`ReaderOptions::record_count_policy` 控制记录数校验。默认的 `strict` 要求文件在完整记录边界结束，且完整记录数与文件头声明值一致。声明为 `-1` 表示数量未知，此时按文件长度推算。
 
-`fastbdf::Reader file(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::positional, fastbdf::RecordCountPolicy::infer);` 按文件长度读取全部完整记录，即使其数量多于或少于声明值。`file.declared_record_count()` 保留头部原值，`file.record_count()` 返回实际可读条数，`file.ignored_tail_bytes()` 返回跳过的末尾字节数（末尾对齐时为零）。两个策略都只读源文件，使用相同的文件头和注释解析规则。
+`fastbdf::Reader file(path, {.record_count_policy = fastbdf::RecordCountPolicy::infer});` 按文件长度读取全部完整记录，即使其数量多于或少于声明值。`file.declared_record_count()` 保留头部原值，`file.record_count()` 返回实际可读条数，`file.ignored_tail_bytes()` 返回跳过的末尾字节数（末尾对齐时为零）。两个策略都只读源文件，使用相同的文件头和注释解析规则。
 
 ```cpp
 #include <chrono>
@@ -144,7 +144,7 @@ auto padded = fastbdf::MatrixView<double>::strided(
 
 ## 一次写入完整录制
 
-数据已全部在内存中，且各通道长度和采样率相同时，可以调用 `fastbdf::write(path, data, sample_rate_hz, options)`。下面将两个 4 Hz 通道写入 EDF+，在录制开始后 250 毫秒添加事件。
+数据已全部在内存中，且各通道长度和采样率相同时，可以调用 `fastbdf::write(path, data, sample_rate_hz, metadata)`。下面将两个 4 Hz 通道写入 EDF+，在录制开始后 250 毫秒添加事件。
 
 ```cpp
 #include <chrono>
@@ -163,7 +163,7 @@ int main()
 单通道可以直接传入一维数组、`std::vector` 或 `std::span`。多通道按文件顺序传入连续存储的行容器，每行的样本也要连续，例如 `std::vector<std::vector<float>>` 或 `std::vector<std::span<const double>>`。每行至少有一个样本，所有通道的样本类型相同。
 
 - `std::int16_t` 和 `std::int32_t` 表示数字码，每个码值对应一个物理单位，超出格式范围会报错。`float` 和 `double` 表示有限的物理值，写入时逐通道选择量程并量化。
-- 可省略 `fastbdf::WriteOptions`。默认标签是 `Ch1`、`Ch2` 等，单位为空，起始时间为当前 UTC 时间。`.edf` 和 `.bdf` 分别选择 EDF+ 和 BDF+。显式指定的 `format` 优先，普通 EDF 和 BDF 不支持事件。
+- `fastbdf::WriteMetadata` 提供整次录制的元数据，可以省略。默认标签是 `Ch1`、`Ch2` 等，单位为空，起始时间为当前 UTC 时间。`.edf` 和 `.bdf` 分别选择 EDF+ 和 BDF+。显式指定的 `format` 优先，普通 EDF 和 BDF 不支持事件。
 - 记录时长沿用 `Writer` 的默认值。整数采样率使用一秒记录，2.5 Hz 使用两秒记录。每个通道须提供整条记录的样本数。例如 8 Hz 下可以写入 16 点，12 点则需用 `Writer` 显式指定 500 ms 等合适的记录时长。
 - `events` 是相对 `start` 的 `fastbdf::Annotation` 列表。Plus 格式每条记录有一个 120 字节的注释通道，包含计时信息。样本不足整条记录或事件放不下时，函数在打开文件前抛出 `fastbdf::Error`。
 - 函数创建或覆盖目标文件，返回前会调用 `close()`。I/O 失败可能留下部分文件。需要更大的注释容量、分批写入、混合采样率或自定义各通道量程时，请使用 `Writer`。
@@ -183,7 +183,7 @@ info.add_signal({.label = "Fp1", .unit = "uV", .physical_range = {-100, 100}, .s
 info.add_signal({.label = "Temp", .unit = "C", .sample_rate_hz = 1});
 
 auto writer = fastbdf::Writer::create("new.bdf", info);
-writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
+writer.write_digital_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
 writer.add_annotation({250ms, std::nullopt, "stimulus"});
 writer.close();
 ```
@@ -202,7 +202,7 @@ writer.close();
 
 可以直接将 `reader.header()` 传给 `Writer::create` 复用文件配置。要调整时长，先用 `auto info = reader.header();` 复制配置，再修改 `info.record_duration`。创建 Writer 时始终根据采样率和最终时长重新计算样本数，忽略传入的 `samples_per_record`。
 
-`create` 会覆盖目标路径。`info.start` 是一个纳秒精度的时间点，默认取 `system_clock::now()`。EDF+/BDF+ 将整秒写入文件头，将小数秒写入第一条记录的计时标注。普通 EDF/BDF 只保存整秒。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
+`create` 会覆盖目标路径。`info.start` 是一个纳秒精度的时间点，默认取 `system_clock::now()`。EDF+/BDF+ 将整秒写入文件头，将小数秒写入第一条记录的计时标注。普通 EDF/BDF 只保存整秒。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_digital_record(samples)` 或 `write_physical_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
 
 默认策略 `fastbdf::NonFinitePolicy::reject` 会在编码前检查浮点样本。遇到 NaN 或无穷值时，Writer 抛出异常，本次调用的样本均不会写入。
 
@@ -216,16 +216,16 @@ writer.write_packed_records(std::span{buffer}.first(5 * 16 * 256 * 3));
 
 由调用者决定一批攒几条以及何时提交。Writer 在调用返回前将本批交给底层流，此后可立即复用输入。空批次写入零条，末尾有残缺记录时整批报错。逐通道写到一半时需先补齐当前记录。
 
-逐通道写入使用 `write_samples(samples)`，也可以用 `write_samples(channel, samples)` 显式核对通道顺序。每次传入该通道一条记录的样本。两种写入方式都支持 C 数组、`std::array`、`std::vector` 和 `std::span` 等连续范围。`std::int16_t` 和 `std::int32_t` 按数字码写入，`float` 和 `double` 按物理值标定，换算使用双精度。
+逐通道写入使用 `write_digital(samples)` 或 `write_physical(samples)`，也可以用 `write_digital(channel, samples)` 或 `write_physical(channel, samples)` 显式核对通道顺序。每次传入该通道一条记录的样本。两种写入方式都支持 C 数组、`std::array`、`std::vector` 和 `std::span` 等连续范围。`std::int16_t` 和 `std::int32_t` 按数字码写入，`float` 和 `double` 按物理值标定，换算使用双精度。
 
-批量写入使用 `write_signals(channels)`。按文件顺序为每个波形通道提供一段连续样本，各通道的采样率可以不同，但必须对应相同数量的完整记录。同类型通道可以直接传入 `std::vector<std::vector<float>>` 或 `std::vector<std::span<const double>>`。混合类型通道使用 `std::vector<fastbdf::Writer::SignalSamples>`。例如上面的 Fp1 和 Temp 通道可以一次写入两条记录。
+批量写入使用 `write_digital(channels)` 或 `write_physical(channels)`。按文件顺序为每个波形通道提供一段连续样本，各通道的采样率可以不同，但必须对应相同数量的完整记录。同类型通道可以直接传入 `std::vector<std::vector<float>>` 或 `std::vector<std::span<const double>>`。同时写入物理值和数字码时，用 `write_mixed(channels)` 传入 `std::vector<fastbdf::Writer::SignalSamples>`，每个通道按自己的元素类型编码。例如上面的 Fp1 和 Temp 通道可以一次写入两条记录。
 
 ```cpp
 const std::vector<std::vector<std::int32_t>> channels{
     {-200, 0, 200, 400, -100, 0, 100, 200},
     {20, 21},
 };
-writer.write_signals(channels);
+writer.write_digital(channels);
 ```
 
 `add_annotation()` 按添加顺序将事件写入已有完整记录的注释区。空间不足时，事件排队等候，随后续完整记录一起写入。
@@ -242,7 +242,7 @@ EDF+ 和 BDF+ 默认每条记录预留一个 120 字节的注释通道。需要�
 
 ## 格式与兼容行为
 
-在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_samples` 或 `write_signals` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select(fastbdf::bdf_status::label)` 和 `read_digital_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
+在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_digital` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select(fastbdf::bdf_status::label)` 和 `read_digital_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
 
 | 能力 | 行为 |
 |---|---|

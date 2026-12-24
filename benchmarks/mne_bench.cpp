@@ -44,7 +44,7 @@ int main(int argc, char** argv)
                     for (unsigned i = 0; i < rate; ++i)
                         data[c * rate + i] =
                             low + static_cast<std::int32_t>(((std::uint64_t(r) * rate + i) * 7919 + c * 104729) % span);
-                writer.write_record(data);
+                writer.write_digital_record(data);
             }
             writer.close();
         }
@@ -55,7 +55,7 @@ int main(int argc, char** argv)
         const auto sample_count = channels * samples_per_channel;
         auto read_volts = [&](std::span<double> samples) {
             auto matrix = fastbdf::MatrixView<double>::row_major(samples, channels, samples_per_channel);
-            fastbdf::Reader reader(argv[2], fastbdf::AnnotationMode::all);
+            fastbdf::Reader reader(argv[2], {.annotations = fastbdf::AnnotationMode::all});
             reader.read_physical(ids, {{}, std::chrono::seconds{records}}, matrix);
             for (auto& value : samples)
                 value *= 1e-6;

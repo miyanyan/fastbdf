@@ -130,9 +130,9 @@ void run(const Workload& w, const std::filesystem::path& directory)
                 writer.write_packed_record(bytes);
         }
         else if (w.input == Input::physical)
-            writer.write_record(physical[phase]);
+            writer.write_physical_record(physical[phase]);
         else
-            writer.write_record(codes[phase]);
+            writer.write_digital_record(codes[phase]);
     }
     const auto written = Clock::now();
 

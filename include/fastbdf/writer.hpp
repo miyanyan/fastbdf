@@ -81,40 +81,72 @@ public:
     /// Whether the output file is still open, including after a validation error.
     bool is_open() const noexcept { return output_.is_open(); }
 
-    /// Write the next channel of the current record. Supply exactly its samples_per_record values.
+    /// Write one channel of digital codes in file order.
     template<SampleBuffer R>
-    void write_samples(const R& samples)
+        requires DigitalSample<std::ranges::range_value_t<const R>>
+    void write_digital(const R& samples)
     {
-        write_samples(next_signal_, samples);
+        write_digital(next_signal_, samples);
     }
 
-    /// Write one channel, checking that its ID matches the next channel in file order.
+    /// Check that the channel is next in file order before writing its samples.
     template<SampleBuffer R>
-    void write_samples(std::size_t channel, const R& samples)
+        requires DigitalSample<std::ranges::range_value_t<const R>>
+    void write_digital(std::size_t channel, const R& samples)
     {
         using T = std::ranges::range_value_t<const R>;
         write_channel(channel, std::span<const T>{samples});
     }
 
-    /// Append one complete record with each waveform channel's samples grouped together.
+    /// Append whole records of digital codes, one row per channel at its native rate.
+    template<detail::SampleChannels R>
+        requires DigitalSample<std::ranges::range_value_t<std::ranges::range_value_t<const R>>>
+    void write_digital(const R& channels)
+    {
+        using Channel = std::ranges::range_value_t<const R>;
+        write_signals_impl(std::span<const Channel>{channels});
+    }
+
+    /// Append one flat, channel-major record of digital codes.
     template<SampleBuffer R>
-    void write_record(const R& input)
+        requires DigitalSample<std::ranges::range_value_t<const R>>
+    void write_digital_record(const R& input)
+    {
+        write_record_impl(input);
+    }
+
+    /// Write one channel of physical values in the channel unit in file order.
+    template<SampleBuffer R>
+        requires PhysicalSample<std::ranges::range_value_t<const R>>
+    void write_physical(const R& samples)
+    {
+        write_physical(next_signal_, samples);
+    }
+
+    /// Check that the channel is next in file order before writing its samples.
+    template<SampleBuffer R>
+        requires PhysicalSample<std::ranges::range_value_t<const R>>
+    void write_physical(std::size_t channel, const R& samples)
     {
         using T = std::ranges::range_value_t<const R>;
-        const std::span<const T> samples{input};
-        ensure_open();
-        if (next_signal_ || samples.size() != layout_.data_bytes / layout_.sample_bytes)
-            throw Error("record sample count or channel order mismatch");
+        write_channel(channel, std::span<const T>{samples});
+    }
 
-        if (options_.non_finite == NonFinitePolicy::reject) detail::validate_finite_samples(samples);
-        record_buffer_.resize(layout_.data_bytes);
-        std::size_t pos = 0;
-        for (const auto& signal : info_.signals) {
-            detail::encode_channel(layout_.sample_bytes, samples.subspan(pos, signal.samples_per_record), signal,
-                                   record_buffer_.data() + pos * layout_.sample_bytes);
-            pos += signal.samples_per_record;
-        }
-        emit_record(record_buffer_.data());
+    /// Append whole records of physical values in the channel unit, one row per channel at its native rate.
+    template<detail::SampleChannels R>
+        requires PhysicalSample<std::ranges::range_value_t<std::ranges::range_value_t<const R>>>
+    void write_physical(const R& channels)
+    {
+        using Channel = std::ranges::range_value_t<const R>;
+        write_signals_impl(std::span<const Channel>{channels});
+    }
+
+    /// Append one flat, channel-major record of physical values in the channel unit.
+    template<SampleBuffer R>
+        requires PhysicalSample<std::ranges::range_value_t<const R>>
+    void write_physical_record(const R& input)
+    {
+        write_record_impl(input);
     }
 
     /// One borrowed input channel. Integers are digital codes and floats are physical values.
@@ -123,15 +155,7 @@ public:
 
     /// Append a batch in file order. Each channel contributes the same number of whole records
     /// on its native sample grid. Channels may use different input types.
-    void write_signals(std::span<const SignalSamples> channels) { write_signals_impl(channels); }
-
-    /// Append channels of a single sample type, each on its native sample grid.
-    template<detail::SampleChannels R>
-    void write_signals(const R& channels)
-    {
-        using Channel = std::ranges::range_value_t<const R>;
-        write_signals_impl(std::span<const Channel>{channels});
-    }
+    void write_mixed(std::span<const SignalSamples> channels) { write_signals_impl(channels); }
 
     /// Append one packed little-endian waveform record, excluding annotation channels.
     void write_packed_record(std::span<const std::byte> bytes)
@@ -266,6 +290,26 @@ private:
     void check_io() const
     {
         if (!output_) throw Error("Recording write failed", Errc::io);
+    }
+
+    template<SampleBuffer R>
+    void write_record_impl(const R& input)
+    {
+        using T = std::ranges::range_value_t<const R>;
+        const std::span<const T> samples{input};
+        ensure_open();
+        if (next_signal_ || samples.size() != layout_.data_bytes / layout_.sample_bytes)
+            throw Error("record sample count or channel order mismatch");
+
+        if (options_.non_finite == NonFinitePolicy::reject) detail::validate_finite_samples(samples);
+        record_buffer_.resize(layout_.data_bytes);
+        std::size_t pos = 0;
+        for (const auto& signal : info_.signals) {
+            detail::encode_channel(layout_.sample_bytes, samples.subspan(pos, signal.samples_per_record), signal,
+                                   record_buffer_.data() + pos * layout_.sample_bytes);
+            pos += signal.samples_per_record;
+        }
+        emit_record(record_buffer_.data());
     }
 
     template<class T>
@@ -516,7 +560,7 @@ PhysicalRange sample_range(std::span<const T> channel, Format format)
 } // namespace detail
 
 /// Metadata for write(). Use Writer for per-channel settings or streaming.
-struct WriteOptions
+struct WriteMetadata
 {
     std::vector<std::string> labels; ///< Empty selects Ch1, Ch2, ... in file order.
     std::string unit; ///< Physical unit shared by all channels.
@@ -531,26 +575,28 @@ struct WriteOptions
 /// Validate the input before opening the file and close it before returning. I/O errors
 /// can leave a partial file. No samples are padded or dropped.
 template<detail::SampleChannels R>
-void write(const std::filesystem::path& path, const R& channels, double sample_rate_hz, WriteOptions options = {})
+void write(const std::filesystem::path& path, const R& channels, double sample_rate_hz, WriteMetadata metadata = {})
 {
     using Channel = std::ranges::range_value_t<const R>;
     using T = std::ranges::range_value_t<const Channel>;
     const std::span<const Channel> rows{channels};
     if (rows.empty()) throw Error("Expected at least one channel");
-    if (!options.labels.empty() && options.labels.size() != rows.size()) throw Error("Expected one label per channel");
+    if (!metadata.labels.empty() && metadata.labels.size() != rows.size())
+        throw Error("Expected one label per channel");
 
     const auto samples = std::ranges::size(rows.front());
     if (!samples) throw Error("Expected at least one sample");
-    RecordingInfo info{.format = options.format ? *options.format : detail::format_from_path(path),
-                       .start = options.start};
+    RecordingInfo info{.format = metadata.format ? *metadata.format : detail::format_from_path(path),
+                       .start = metadata.start};
     info.signals.reserve(rows.size());
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const std::span<const T> channel{rows[i]};
         if (channel.size() != samples) throw Error("Expected the same sample count for every channel");
-        info.add_signal({.label = options.labels.empty() ? "Ch" + std::to_string(i + 1) : std::move(options.labels[i]),
-                         .unit = options.unit,
-                         .physical_range = detail::sample_range(channel, info.format),
-                         .sample_rate_hz = sample_rate_hz});
+        info.add_signal(
+            {.label = metadata.labels.empty() ? "Ch" + std::to_string(i + 1) : std::move(metadata.labels[i]),
+             .unit = metadata.unit,
+             .physical_range = detail::sample_range(channel, info.format),
+             .sample_rate_hz = sample_rate_hz});
     }
 
     // Use the same duration and event packing as Writer before truncating the destination.
@@ -562,10 +608,10 @@ void write(const std::filesystem::path& path, const R& channels, double sample_r
         throw Error("EDF record count exceeds eight digits");
     const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
     if (plus) detail::record_onset(info, records - 1);
-    if (!options.events.empty()) {
+    if (!metadata.events.empty()) {
         if (!plus) throw Error("Events require EDF+ or BDF+");
         detail::AnnotationCursor cursor;
-        for (const auto& event : options.events) {
+        for (const auto& event : metadata.events) {
             if (event.duration && event.duration->count() < 0) throw Error("negative annotation duration");
             if (!std::ranges::all_of(event.text, detail::valid_annotation_byte))
                 throw Error("Event text contains a control character forbidden in EDF+ annotations");
@@ -575,18 +621,21 @@ void write(const std::filesystem::path& path, const R& channels, double sample_r
     }
 
     auto writer = Writer::create(path, std::move(info));
-    for (auto& event : options.events)
+    for (auto& event : metadata.events)
         writer.add_annotation(std::move(event));
-    writer.write_signals(rows);
+    if constexpr (DigitalSample<T>)
+        writer.write_digital(rows);
+    else
+        writer.write_physical(rows);
     writer.close();
 }
 
 /// Write a single channel of contiguous samples.
 template<SampleBuffer R>
-void write(const std::filesystem::path& path, const R& samples, double sample_rate_hz, WriteOptions options = {})
+void write(const std::filesystem::path& path, const R& samples, double sample_rate_hz, WriteMetadata metadata = {})
 {
     using T = std::ranges::range_value_t<const R>;
-    write(path, std::array{std::span<const T>{samples}}, sample_rate_hz, std::move(options));
+    write(path, std::array{std::span<const T>{samples}}, sample_rate_hz, std::move(metadata));
 }
 
 } // namespace fastbdf

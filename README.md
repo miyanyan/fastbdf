@@ -119,7 +119,7 @@ signals = [
 ]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
 with fastbdf.Writer("example.bdf", info) as writer:
-    writer.write_signals(
+    writer.write_digital(
         [np.array([-200, 0, 200, 400], np.int32), np.array([20], np.int16)]
     )
     writer.add_event(0.25, "stimulus")
@@ -167,7 +167,7 @@ int main()
     info.add_signal({.label = "Temp", .unit = "C", .sample_rate_hz = 1});
 
     auto writer = fastbdf::Writer::create("example.bdf", info);
-    writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
+    writer.write_digital_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
     writer.add_annotation({250ms, std::nullopt, "stimulus"});
     writer.close();
 
@@ -183,7 +183,7 @@ C++ `read_physical` fills `float` or `double` buffers in each channel’s file u
 
 When every selected channel has the same sampling rate, pass `fastbdf::MatrixView<double>::row_major(buffer, channels, samples)` directly to `read_physical`. Use `column_major` for sample-interleaved storage or `strided(buffer, channels, samples, fastbdf::MatrixStrides{.channel = row_pitch, .sample = 1})` for a padded matrix or subview. Both strides are in elements. For mixed sampling rates, keep one output row per channel.
 
-In C++, the third constructor argument defaults to `fastbdf::FileAccess::positional`. To map a finished recording, use `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`.
+In C++, `ReaderOptions::access` defaults to `fastbdf::FileAccess::positional`. To map a finished recording, use `fastbdf::Reader reader(path, {.access = fastbdf::FileAccess::mapped});`.
 
 During recording, call `writer.flush()` to make complete records and events readable. If events still need space, the writer raises an error and keeps them queued. Call `close()` explicitly to finalize the record count and catch errors. The C++ destructor also attempts to close the file during stack unwinding.
 

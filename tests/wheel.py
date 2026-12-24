@@ -58,7 +58,7 @@ def check_recording(path):
         assert type(writer.info) is fastbdf.RecordingInfo
         assert writer.info.signals[0].samples_per_record == 4
         assert info.signals[0].samples_per_record == 0
-        writer.write_signals([samples])
+        writer.write_digital([samples])
         writer.add_event(0.5, "trigger")
     with fastbdf.Reader(path) as reader:
         assert type(reader.header) is fastbdf.RecordingInfo

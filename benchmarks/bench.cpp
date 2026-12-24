@@ -209,7 +209,7 @@ void public_reads(const std::filesystem::path& path)
                         measure([&](unsigned ch, std::size_t offset, Block& out) { reader.read(ch, offset, out); });
                     }
                     else {
-                        fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, access);
+                        fastbdf::Reader reader(path, {.access = access});
                         check(reader.read_digital_at(requests.front().first, requests.front().second, result.front()) ==
                               64);
                         measure([&](unsigned ch, std::size_t offset, Block& out) {
@@ -266,7 +266,7 @@ void public_reads(const std::filesystem::path& path)
                         }
                     }
                     else {
-                        fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, access);
+                        fastbdf::Reader reader(path, {.access = access});
                         if (open_only) continue;
                         if (work == "full")
                             reader.read_physical(ids, rows);
@@ -330,7 +330,7 @@ struct Dataset
         if (fast) {
             auto writer = fastbdf::Writer::create(path, info);
             for (unsigned r = 0; r < records; ++r)
-                writer.write_record(record);
+                writer.write_digital_record(record);
             writer.close();
         }
         else {
@@ -423,7 +423,8 @@ void Read(benchmark::State& state)
         std::unique_ptr<EdfReader> edf;
         if constexpr (Kind != Work::FirstScreenP95 && Kind != Work::Window) {
             if constexpr (Fast)
-                fast = std::make_unique<fastbdf::Reader>(data.path, fastbdf::AnnotationMode::none);
+                fast = std::make_unique<fastbdf::Reader>(
+                    data.path, fastbdf::ReaderOptions{.annotations = fastbdf::AnnotationMode::none});
             else
                 edf = std::make_unique<EdfReader>(data.path);
         }
@@ -453,7 +454,7 @@ void Read(benchmark::State& state)
                 auto& samples = out;
                 {
                     if constexpr (Fast) {
-                        fastbdf::Reader first(data.path, fastbdf::AnnotationMode::none);
+                        fastbdf::Reader first(data.path, {.annotations = fastbdf::AnnotationMode::none});
                         for (unsigned c = 0; c < channels; ++c)
                             check(first.read_digital_at(c, 0, std::span(samples).subspan(c * screen, screen)) ==
                                   screen);
@@ -499,7 +500,7 @@ void Read(benchmark::State& state)
             else if constexpr (Kind == Work::Window) {
                 if constexpr (Fast) {
                     auto matrix = fastbdf::MatrixView<std::int32_t>::row_major(out, channels, total);
-                    fastbdf::Reader reader(data.path, fastbdf::AnnotationMode::none);
+                    fastbdf::Reader reader(data.path, {.annotations = fastbdf::AnnotationMode::none});
                     reader.read_digital(ids, {{}, std::chrono::seconds{data.records}}, matrix);
                 }
                 else {
@@ -588,8 +589,8 @@ void ShortReadAcrossRecords(benchmark::State& state)
                                 .record_duration = std::chrono::seconds{1}};
     info.add_signal({.label = "EEG", .sample_rate_hz = static_cast<double>(samples)});
     auto writer = fastbdf::Writer::create(path, info);
-    writer.write_record(std::vector<std::int16_t>(samples, 1));
-    writer.write_record(std::vector<std::int16_t>(samples, 2));
+    writer.write_digital_record(std::vector<std::int16_t>(samples, 1));
+    writer.write_digital_record(std::vector<std::int16_t>(samples, 2));
     writer.close();
 
     fastbdf::Reader reader(path);

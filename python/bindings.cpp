@@ -46,6 +46,13 @@ std::size_t channel_id(const Reader& reader, const Channel& channel)
     return reader.select(std::get<std::string>(channel));
 }
 
+// The caller keeps the shared reader alive while lazy event parsing performs file I/O.
+const std::vector<Annotation>& read_annotations(const Reader& reader)
+{
+    nb::gil_scoped_release release;
+    return reader.annotations();
+}
+
 template<class Framework = nb::numpy, class T>
 auto owned_array(std::unique_ptr<T[]> data, std::size_t size)
 {
@@ -161,7 +168,9 @@ public:
     {
         nb::gil_scoped_release release;
         reader_ =
-            std::make_shared<Reader>(path, mode, mapped ? FileAccess::mapped : FileAccess::positional, count_policy);
+            std::make_shared<Reader>(path, ReaderOptions{.annotations = mode,
+                                                         .access = mapped ? FileAccess::mapped : FileAccess::positional,
+                                                         .record_count_policy = count_policy});
     }
 
     std::shared_ptr<const Reader> get() const
@@ -432,8 +441,10 @@ NB_MODULE(fastbdf, m)
 
     nb::class_<PythonReader> cls(m, "Reader");
     cls.def(nb::init<const std::filesystem::path&, AnnotationMode, bool, RecordCountPolicy>(), "path"_a,
-            "annotation_mode"_a = AnnotationMode::all, nb::kw_only(), "mapped"_a = false,
+            "annotation_mode"_a = ReaderOptions{}.annotations, nb::kw_only(), "mapped"_a = false,
             "record_count_policy"_a = RecordCountPolicy::strict,
+            "Events are parsed on first access to annotations or events by default. "
+            "Use annotation_mode=AnnotationMode.all to parse them at open. "
             "mapped=False (default) reads by file offset. Set mapped=True to create a read-only memory mapping "
             "at open. Keep the file unchanged until close(). Set record_count_policy=RecordCountPolicy.infer "
             "to read all complete records by file length. The header snapshot reports declared_record_count, "
@@ -466,7 +477,7 @@ NB_MODULE(fastbdf, m)
             [](const PythonReader& self) {
                 auto reader = self.get();
                 nb::list events;
-                for (const auto& event : reader->annotations()) {
+                for (const auto& event : read_annotations(*reader)) {
                     auto duration = event.duration ? nb::cast(event.duration->count()) : nb::none();
                     events.append(
                         nb::make_tuple(event.onset.count(), duration, nb::bytes(event.text.data(), event.text.size())));
@@ -480,7 +491,7 @@ NB_MODULE(fastbdf, m)
             [event_type](const PythonReader& self) {
                 auto reader = self.get();
                 nb::list events;
-                for (const auto& event : reader->annotations()) {
+                for (const auto& event : read_annotations(*reader)) {
                     const auto onset = std::chrono::duration<double>(event.onset).count();
                     auto duration =
                         event.duration ? nb::cast(std::chrono::duration<double>(*event.duration).count()) : nb::none();

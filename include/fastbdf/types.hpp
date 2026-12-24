@@ -49,6 +49,14 @@ enum class RecordCountPolicy
     infer   ///< Read all complete records based on file length and skip a partial final record.
 };
 
+/// Policies for opening a recording. Omitted fields use the defaults of Reader(path).
+struct ReaderOptions
+{
+    AnnotationMode annotations = AnnotationMode::lazy;
+    FileAccess access = FileAccess::positional;
+    RecordCountPolicy record_count_policy = RecordCountPolicy::strict;
+};
+
 /// Placement of annotation channels among waveform channels in a Plus file.
 enum class AnnotationPosition
 {

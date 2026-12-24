@@ -695,12 +695,12 @@ def check_writer(path):
             matrix.astype(">i2"),
             np.ndarray((2, 2), dtype=np.float32, buffer=bytearray(17), offset=1),
         ):
-            rejects(writer.write_record, invalid)
-        rejects(writer.write_samples, matrix[0], channel=1)
-        writer.write_record(matrix)
-        writer.write_record(matrix.astype(np.float32))
-        writer.write_samples(matrix[0].astype(np.float64))
-        writer.write_samples(matrix[1].astype(np.int32))
+            rejects(writer.write_digital_record, invalid)
+        rejects(writer.write_digital, matrix[0], channel=1)
+        writer.write_digital_record(matrix)
+        writer.write_physical_record(matrix.astype(np.float32))
+        writer.write_physical(matrix[0].astype(np.float64))
+        writer.write_digital(matrix[1].astype(np.int32))
         writer.write_packed_record(
             np.frombuffer(matrix.astype("<i2").tobytes(), np.uint8)
         )
@@ -710,7 +710,7 @@ def check_writer(path):
     assert writer.closed and writer.records_written == 4
     writer.close()
     rejects(writer.__enter__)
-    rejects(writer.write_record, matrix)
+    rejects(writer.write_digital_record, matrix)
     with path.open("rb") as stream:
         stream.seek(168)
         assert stream.read(16) == b"02.03.0412.34.56"
@@ -731,15 +731,15 @@ def check_writer(path):
         np.testing.assert_raises_regex(RuntimeError, "partially written"),
         fastbdf.Writer(path, info) as partial,
     ):
-        partial.write_samples(matrix[0])
+        partial.write_digital(matrix[0])
     assert partial.closed
     assert path.read_bytes()[236:244] == b"-1      "
     explicit = fastbdf.Writer(path, info)
-    explicit.write_samples(matrix[0])
+    explicit.write_digital(matrix[0])
     with np.testing.assert_raises_regex(RuntimeError, "partially written"):
         explicit.close()
     assert not explicit.closed
-    explicit.write_samples(matrix[1])
+    explicit.write_digital(matrix[1])
     explicit.close()
     assert explicit.closed
     assert path.read_bytes()[236:244] == b"1       "
@@ -747,7 +747,7 @@ def check_writer(path):
         np.testing.assert_raises_regex(KeyError, "body error"),
         fastbdf.Writer(path, info) as interrupted,
     ):
-        interrupted.write_record(matrix)
+        interrupted.write_digital_record(matrix)
         interrupted.add_annotation(0, b"pending event")
         raise KeyError("body error")
     assert interrupted.closed
@@ -755,12 +755,12 @@ def check_writer(path):
     with fastbdf.Reader(path) as reader:
         assert reader.header.declared_record_count == 1
         assert reader.annotations == [(0, None, b"pending event")]
-    rejects(interrupted.write_samples, matrix[1])
+    rejects(interrupted.write_digital, matrix[1])
     with (
         np.testing.assert_raises_regex(KeyError, "body error"),
         fastbdf.Writer(path, info) as incomplete,
     ):
-        incomplete.write_samples(matrix[0])
+        incomplete.write_digital(matrix[0])
         raise KeyError("body error")
     assert incomplete.closed
     assert path.read_bytes()[236:244] == b"-1      "
@@ -773,7 +773,7 @@ def check_empty_recording(path, file_format):
     )
     with fastbdf.Writer(path, info) as writer:
         assert writer.info.declared_record_count == -1
-        writer.write_signals([np.empty(0, dtype=np.int16)])
+        writer.write_digital([np.empty(0, dtype=np.int16)])
     assert writer.closed and writer.records_written == 0
     assert writer.info.declared_record_count == 0
     writer.close()
@@ -794,7 +794,7 @@ def check_live_annotations(path, file_format):
         writer.add_annotation(1, b"early", duration_ns=0)
         with np.testing.assert_raises_regex(RuntimeError, "complete waveform record"):
             writer.flush()
-        writer.write_record(np.array([1, 2], dtype=np.int16))
+        writer.write_digital_record(np.array([1, 2], dtype=np.int16))
         writer.flush()
         with fastbdf.Reader(path) as reader:
             assert reader.header.declared_record_count == -1
@@ -805,7 +805,7 @@ def check_live_annotations(path, file_format):
         expected = [(1, 0, b"early"), (500_000_000, 250_000_000, "刺激".encode())]
         with fastbdf.Reader(path) as reader:
             assert reader.annotations == expected
-        writer.write_record(np.array([3, 4], dtype=np.int32))
+        writer.write_digital_record(np.array([3, 4], dtype=np.int32))
         writer.flush()
         writer.flush()
         with fastbdf.Reader(path) as reader:
@@ -843,8 +843,8 @@ def check_gap(path):
         start=datetime(2024, 1, 1),
     )
     with fastbdf.Writer(path, info) as writer:
-        writer.write_record(np.array([1, 2], dtype=np.int32))
-        writer.write_record(np.array([3, 4], dtype=np.int32))
+        writer.write_digital_record(np.array([1, 2], dtype=np.int32))
+        writer.write_digital_record(np.array([3, 4], dtype=np.int32))
     # Mark the file discontinuous and move its second record from 1 s to 3 s.
     raw = path.read_bytes()
     assert raw[192:197] == b"EDF+C" and raw.count(b"+1\x14\x14\x00") == 1
@@ -878,7 +878,7 @@ def check_write_signals(path, file_format):
     fast.flags.writeable = False
     slow = np.array([0, 1, 1, 0, 1, 1], dtype=np.float64)
     with fastbdf.Writer(path, info) as writer:
-        writer.write_signals(signals=[fast, slow])
+        writer.write_mixed(signals=[fast, slow])
         assert writer.records_written == 3
 
         invalid_batches = (
@@ -903,18 +903,18 @@ def check_write_signals(path, file_format):
             [fast[:0], slow],
         )
         for batch in invalid_batches:
-            rejects(writer.write_signals, batch)
+            rejects(writer.write_mixed, batch)
             assert writer.records_written == 3
-        writer.write_signals([fast[:0], slow[:0]])
+        writer.write_mixed([fast[:0], slow[:0]])
         assert writer.records_written == 3
 
-        writer.write_samples(fast[:3])
-        rejects(writer.write_signals, [fast, slow])
-        rejects(writer.write_signals, [fast[:0], slow[:0]])
-        writer.write_samples(slow[:2])
-        writer.write_signals((fast.astype(np.int32), slow.astype(np.float32)))
+        writer.write_digital(fast[:3])
+        rejects(writer.write_mixed, [fast, slow])
+        rejects(writer.write_mixed, [fast[:0], slow[:0]])
+        writer.write_physical(slow[:2])
+        writer.write_mixed((fast.astype(np.int32), slow.astype(np.float32)))
         assert writer.records_written == 7
-    rejects(writer.write_signals, [fast[:0], slow[:0]])
+    rejects(writer.write_mixed, [fast[:0], slow[:0]])
 
     with fastbdf.Reader(path) as reader:
         plus = file_format in (fastbdf.Format.edf_plus, fastbdf.Format.bdf_plus)
@@ -946,13 +946,16 @@ def check_homogeneous_signals(path, file_format):
         for dtype in (np.int16, np.int32, np.float32, np.float64):
             fast = np.array([-1, 0, 1, 0, -1, 1], dtype=dtype)
             slow = np.array([1, -1], dtype=dtype)
+            digital = np.issubdtype(dtype, np.integer)
+            write = writer.write_digital if digital else writer.write_physical
+            write_row = single.write_digital if digital else single.write_physical
             fast.flags.writeable = False
-            rejects(writer.write_signals, [fast, slow[:1]])
+            rejects(write, [fast, slow[:1]])
             assert writer.records_written == single.records_written
-            writer.write_signals(signals=[fast, slow])
+            write([fast, slow])
             for i in range(2):
-                single.write_samples(fast[3 * i : 3 * (i + 1)])
-                single.write_samples(slow[i : i + 1])
+                write_row(fast[3 * i : 3 * (i + 1)])
+                write_row(slow[i : i + 1])
         assert writer.records_written == 8
     assert path.read_bytes() == reference.read_bytes()
 
@@ -970,7 +973,19 @@ def check_signal_matrix(path, file_format):
         fastbdf.Writer(path, info) as writer,
         fastbdf.Writer(reference, info) as by_row,
     ):
-        writer.write_signals(np.empty((2, 0), dtype=np.float32))
+        codes = np.zeros((2, 3), dtype=np.int16)
+        physical = codes.astype(np.float32)
+        rejects(writer.write_physical, codes)
+        rejects(writer.write_digital, codes, channel=0)
+        rejects(writer.write_digital, physical)
+        rejects(writer.write_digital, [codes[0], physical[1]])
+        rejects(writer.write_physical, [physical[0], codes[1]])
+        rejects(writer.write_physical_record, codes)
+        rejects(writer.write_digital_record, physical)
+        rejects(writer.write_digital, physical[0])
+        rejects(writer.write_physical, codes[0])
+        assert writer.records_written == 0
+        writer.write_physical(np.empty((2, 0), dtype=np.float32))
         for invalid in (
             np.zeros((1, 6), dtype=np.float32),
             np.zeros((2, 5), dtype=np.float32),
@@ -979,14 +994,17 @@ def check_signal_matrix(path, file_format):
             np.ndarray((2, 6), dtype=np.float32, buffer=bytearray(49), offset=1),
             np.array([[0, 1, 0, 1, 0, 1], [0, 1, 0, 1, 0, np.nan]]),
         ):
-            rejects(writer.write_signals, invalid)
+            rejects(writer.write_physical, invalid)
             assert writer.records_written == 0
 
         for dtype in (np.int16, np.int32, np.float32, np.float64):
             matrix = np.array([[-1, 0, 1, 0, -1, 1], [1, 0, -1, 1, 0, 0]], dtype=dtype)
             matrix.flags.writeable = False
-            writer.write_signals(signals=matrix)
-            by_row.write_signals(list(matrix))
+            digital = np.issubdtype(dtype, np.integer)
+            write = writer.write_digital if digital else writer.write_physical
+            write_row = by_row.write_digital if digital else by_row.write_physical
+            write(matrix)
+            write_row(list(matrix))
         assert writer.records_written == 8
     assert path.read_bytes() == reference.read_bytes()
 
@@ -1004,16 +1022,16 @@ def check_non_finite_policy(path, file_format):
         info = fastbdf.RecordingInfo([signal], format=file_format)
         data = np.array([np.nan, np.inf, 0, -np.inf, np.nan])
         with fastbdf.Writer(path, info) as writer:
-            rejects(writer.write_samples, data)
-            rejects(writer.write_record, data)
-            rejects(writer.write_signals, [data])
+            rejects(writer.write_physical, data)
+            rejects(writer.write_physical_record, data)
+            rejects(writer.write_physical, [data])
             assert writer.records_written == 0
-            writer.write_record(np.zeros_like(data))
+            writer.write_physical_record(np.zeros_like(data))
         with fastbdf.Writer(
             path, info, non_finite=fastbdf.NonFinitePolicy.reject
         ) as writer:
-            rejects(writer.write_record, data)
-            writer.write_record(np.zeros_like(data))
+            rejects(writer.write_physical_record, data)
+            writer.write_physical_record(np.zeros_like(data))
         original = path.read_bytes()
         rejects(fastbdf.Writer, path, info, non_finite="clamp")
         rejects(fastbdf.Writer, path, info, non_finite=fastbdf.AnnotationPosition.end)
@@ -1021,15 +1039,37 @@ def check_non_finite_policy(path, file_format):
         with fastbdf.Writer(
             path, info, non_finite=fastbdf.NonFinitePolicy.clamp
         ) as writer:
-            rejects(writer.write_record, data[:-1])
-            writer.write_samples(data.astype(np.float32))
-            writer.write_record(data)
-            writer.write_signals([data])
+            rejects(writer.write_physical_record, data[:-1])
+            writer.write_physical(data.astype(np.float32))
+            writer.write_physical_record(data)
+            writer.write_physical([data])
         with fastbdf.Reader(path) as reader:
             expected = np.array([-100, 100, 0, -100, -100])
             if physical_range[0] > physical_range[1]:
                 expected = -expected
             np.testing.assert_array_equal(reader.read_digital(0), np.tile(expected, 3))
+
+
+def check_default_annotation_mode(path, file_format):
+    fastbdf.write(
+        path,
+        np.array([42], np.int32),
+        sample_rate_hz=1,
+        format=file_format,
+        start=1_704_067_200_000_000_000,
+        events=[(0, "marker")],
+    )
+    # Corrupt just the event onset, preserving the record's timekeeping TAL.
+    data = path.read_bytes()
+    onset = data.index(b"+0\x14marker")
+    path.write_bytes(data[:onset] + b"?" + data[onset + 1 :])
+    with fastbdf.Reader(path) as reader:
+        assert reader.read_digital(0).item() == 42
+        for attr in ("annotations", "events"):
+            with np.testing.assert_raises_regex(RuntimeError, "annotation onset"):
+                getattr(reader, attr)
+    with np.testing.assert_raises_regex(RuntimeError, "annotation onset"):
+        fastbdf.Reader(path, annotation_mode=fastbdf.AnnotationMode.all)
 
 
 def check_long_annotation(path, file_format):
@@ -1043,7 +1083,7 @@ def check_long_annotation(path, file_format):
     text = "开始" * 18 + "\n!"
     assert len(text.encode()) == 110
     with fastbdf.Writer(path, info) as writer:
-        writer.write_record(record)
+        writer.write_digital_record(record)
         writer.add_event(0, text)
     with fastbdf.Reader(path) as reader:
         assert reader.events == [(0, None, text)]
@@ -1056,10 +1096,10 @@ def check_long_annotation(path, file_format):
             ),
             fastbdf.Writer(path, info) as writer,
         ):
-            writer.write_record(record)
+            writer.write_digital_record(record)
             writer.add_event(0, text + extra)
     with fastbdf.Writer(path, info, annotation_bytes_per_signal=240) as writer:
-        writer.write_record(record)
+        writer.write_digital_record(record)
         writer.add_event(0, text + "中文注释")
     with fastbdf.Reader(path) as reader:
         assert reader.events == [(0, None, text + "中文注释")]
@@ -1068,7 +1108,7 @@ def check_long_annotation(path, file_format):
     encoded = text.encode("utf-8")
     assert len(encoded) == 530
     with fastbdf.Writer(path, info, annotation_bytes_per_signal=540) as writer:
-        writer.write_record(record)
+        writer.write_digital_record(record)
         writer.add_annotation(0, text)
     with fastbdf.Reader(path) as reader:
         assert reader.annotations == [(0, None, encoded)]
@@ -1076,7 +1116,7 @@ def check_long_annotation(path, file_format):
         np.testing.assert_raises_regex(RuntimeError, "capacity"),
         fastbdf.Writer(path, info, annotation_bytes_per_signal=540) as writer,
     ):
-        writer.write_record(record)
+        writer.write_digital_record(record)
         writer.add_annotation(0, text + "!")
 
 
@@ -1107,7 +1147,9 @@ def check_rates_and_events(path, file_format):
                 duration,
             ]
             assert [s.sample_rate_hz for s in writer.signals] == [2.5, 1]
-            writer.write_record(np.arange(expected_samples + duration, dtype=np.int32))
+            writer.write_digital_record(
+                np.arange(expected_samples + duration, dtype=np.int32)
+            )
             for invalid in (float("inf"), float("-inf"), float("nan"), 1e10, -1e10):
                 rejects(writer.add_event, invalid, "bad onset")
                 rejects(writer.add_event, 0, "bad duration", duration_s=invalid)
@@ -1151,13 +1193,15 @@ def check_rates_and_events(path, file_format):
             assert copy.info.record_count == 0
             assert copy.info.start_ns == header.start_ns
             assert copy.signals[0].samples_per_record == expected_samples
-            copy.write_record(np.zeros(expected_samples + duration, dtype=np.int32))
+            copy.write_digital_record(
+                np.zeros(expected_samples + duration, dtype=np.int32)
+            )
     # Reusing the last file's signals with a different duration must ignore its old counts.
     changed = fastbdf.RecordingInfo(header.signals, format=file_format)
     with fastbdf.Writer(path.with_stem("changed"), changed) as writer:
         assert [s.samples_per_record for s in writer.signals] == [5, 2]
         assert [s.samples_per_record for s in header.signals] == [10, 4]
-        writer.write_record(np.zeros(7, dtype=np.int32))
+        writer.write_digital_record(np.zeros(7, dtype=np.int32))
     for hz in (0, -1, float("nan"), float("inf")):
         rejects(fastbdf.Signal, "bad", sample_rate_hz=hz)
     rejects(fastbdf.Signal, "missing")
@@ -1174,7 +1218,7 @@ def check_rates_and_events(path, file_format):
     info.record_duration_ns = fastbdf.AUTO_RECORD_DURATION
     with fastbdf.Writer(path, info) as writer:
         assert writer.record_duration_ns == 2 * NS_PER_SECOND
-        writer.write_record(np.zeros(7, dtype=np.int32))
+        writer.write_digital_record(np.zeros(7, dtype=np.int32))
     assert info.record_duration_ns == fastbdf.AUTO_RECORD_DURATION
     huge = fastbdf.RecordingInfo(
         [fastbdf.Signal("huge", sample_rate_hz=1e80)], format=file_format
@@ -1186,7 +1230,7 @@ def check_rates_and_events(path, file_format):
     )
     with fastbdf.Writer(path, info) as writer:
         assert writer.record_duration_ns == 100 * NS_PER_SECOND
-        writer.write_record(np.zeros(7, dtype=np.int32))
+        writer.write_digital_record(np.zeros(7, dtype=np.int32))
         writer.add_annotation(0, b"\xff")
     with fastbdf.Reader(path) as reader:
         assert reader.signals[0].samples_per_record == 7
@@ -1205,7 +1249,7 @@ def check_rate_tolerance(path):
         assert writer.record_duration_ns == NS_PER_SECOND
         assert writer.signals[0].sample_rate_hz == 200
         assert writer.signals[0].samples_per_record == 200
-        writer.write_record(np.zeros(200, dtype=np.int32))
+        writer.write_digital_record(np.zeros(200, dtype=np.int32))
     assert info.signals[0].sample_rate_hz == noisy
     info.record_duration_ns = NS_PER_SECOND
     rejects(fastbdf.Writer, path, info)
@@ -1222,7 +1266,7 @@ def check_rate_tolerance(path):
     with fastbdf.Writer(path, info) as writer:
         assert writer.record_duration_ns == 2 * NS_PER_SECOND
         assert [s.samples_per_record for s in writer.signals] == [60000, 5]
-        writer.write_record(np.zeros(60005, dtype=np.int32))
+        writer.write_digital_record(np.zeros(60005, dtype=np.int32))
     info.record_duration_ns = 2 * NS_PER_SECOND
     rejects(fastbdf.Writer, path, info)
     with fastbdf.Reader(path) as reader:
@@ -1238,7 +1282,7 @@ def check_large_layout(path):
         assert writer.record_duration_ns == NS_PER_SECOND
         samples = np.zeros(6_000_000, dtype=np.int16)
         samples[-1] = 42
-        writer.write_record(samples)
+        writer.write_digital_record(samples)
     with fastbdf.Reader(path) as reader:
         assert reader.read_digital(0, SampleRange(5_999_999, 6_000_000)).item() == 42
 
@@ -1256,7 +1300,7 @@ def check_editable_snapshots(path):
         layout.record_duration_ns = NS_PER_SECOND // 2
         assert writer.info.patient_code == info.patient_code == "original"
         assert writer.record_duration_ns == NS_PER_SECOND
-        writer.write_record(np.arange(4, dtype=np.int32))
+        writer.write_digital_record(np.arange(4, dtype=np.int32))
 
     original = path.read_bytes()
     with fastbdf.Reader(path) as reader:
@@ -1276,7 +1320,7 @@ def check_editable_snapshots(path):
         target = path.with_stem(snapshot.patient_code)
         with fastbdf.Writer(target, snapshot) as copy:
             assert copy.signals[0].samples_per_record == 2
-            copy.write_record(np.arange(2, dtype=np.int32))
+            copy.write_digital_record(np.arange(2, dtype=np.int32))
         with fastbdf.Reader(target) as result:
             assert result.header.patient_code == snapshot.patient_code
             assert result.header.subsecond_ns == 123_000_000
@@ -1299,7 +1343,7 @@ def check_bdf_status(path, fmt):
     codes = np.tile([1, 65535], 50)
     samples[indices] |= codes.astype(np.int32)
     with fastbdf.Writer(path, info) as writer:
-        writer.write_signals([np.zeros_like(samples), samples])
+        writer.write_digital([np.zeros_like(samples), samples])
         if fmt == fastbdf.Format.bdf_plus:
             writer.add_event(0.5, "note")
 
@@ -1401,6 +1445,9 @@ def main():
         ):
             check_live_annotations(Path(directory) / f"live.{suffix}", file_format)
             check_annotation_only(Path(directory) / f"events.{suffix}", file_format)
+            check_default_annotation_mode(
+                Path(directory) / f"lazy.{suffix}", file_format
+            )
             check_long_annotation(Path(directory) / f"long.{suffix}", file_format)
             check_rates_and_events(Path(directory) / f"rates.{suffix}", file_format)
         subprocess.run([str(executable), "generate", directory], check=True)

@@ -113,10 +113,10 @@ void write_fast(const char* path, bool bdf, const Fixture& input, bool by_record
     auto writer = fastbdf::Writer::create(path, info, {.non_finite = policy});
     if (by_record) {
         for (auto block : input.blocks)
-            writer.write_record(block);
+            writer.write_physical_record(block);
     }
     else
-        writer.write_signals(input.rows);
+        writer.write_physical(input.rows);
     writer.close();
 }
 
@@ -207,7 +207,7 @@ void measure(benchmark::State& state, const Fixture& input, const Reference& ref
                 require(!edf_write(dest.c_str(), bdf, channels, rate, records, data.data()));
         }
         else if (fast) {
-            fastbdf::Reader file(path, fastbdf::AnnotationMode::lazy, access);
+            fastbdf::Reader file(path, {.access = access});
             if (duration) {
                 auto read = [&]<class T>(std::vector<T>& out) {
                     auto view = fastbdf::MatrixView<T>::row_major(out, channels, width);

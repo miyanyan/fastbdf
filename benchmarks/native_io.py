@@ -149,10 +149,10 @@ def writes(exe, directory, fmt):
                 )
                 with fastbdf.Writer(path, info, non_finite=policy) as writer:
                     if mode == "write_signals":
-                        writer.write_signals(list(rows))
+                        writer.write_physical(list(rows))
                     else:
                         for record in records:
-                            writer.write_record(record)
+                            writer.write_physical_record(record)
                 ns = time.perf_counter_ns() - start
             with fastbdf.Reader(path) as reader:
                 if [s.label for s in reader.signals] != labels:

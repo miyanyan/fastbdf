@@ -26,6 +26,8 @@ with fastbdf.Reader("pair.bdf") as reader:
 
 ## 读取文件与写入混合采样率
 
+`Reader(path)` 默认使用 `fastbdf.AnnotationMode.lazy`。首次访问 `reader.events` 或 `reader.annotations` 时才解析并缓存事件，此时可能报告事件格式错误。需要在打开文件时解析事件，可传入 `annotation_mode=fastbdf.AnnotationMode.all`。
+
 `Reader(path)` 和 `Reader(path, mapped=False)` 始终按文件偏移读取。要启用只读内存映射，使用 `with fastbdf.Reader(path, mapped=True) as reader:`。Reader 在打开文件时建立映射，由操作系统按需载入页面，适合反复读取已录完文件中的短片段。请在 Reader 关闭前保持文件内容和长度不变。若无法建立映射，打开文件时会抛出异常。
 
 如果旧代码传入了 `mapped=None` 来自动选择读取方式，请省略该参数或改传 `mapped=False`。
@@ -45,7 +47,7 @@ info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
 fp1_codes = np.array([-200, 0, 200, 400, 300, 100, 0, -100], dtype=np.int32)
 temp_codes = np.array([20, 21], dtype=np.int16)
 with fastbdf.Writer("python-example.bdf", info) as writer:
-    writer.write_signals([fp1_codes, temp_codes])
+    writer.write_digital([fp1_codes, temp_codes])
     writer.add_annotation(250_000_000, "stimulus")
 
 with fastbdf.Reader("python-example.bdf") as reader:
@@ -56,9 +58,9 @@ with fastbdf.Reader("python-example.bdf") as reader:
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
 ```
 
-`write_signals([fp1_codes, temp_codes])` 按文件通道顺序接收一维、C 连续且对齐的 NumPy 数组。示例中每条记录需要 4 个 Fp1 样本和 1 个 Temp 样本，因此 8 点和 2 点正好组成两条记录。每个通道可以独立使用 `int16`、`int32` 数字码或 `float32`、`float64` 物理值。写入前会检查所有通道；存在残缺记录或各通道记录数不一致时，本批次不会写入。可在完整记录边界重复调用。一次传入多条记录时，写入器分块编码，返回前将最后一块也交给输出流。需要刷新输出流时可调用 `flush()`。
+`write_digital([fp1_codes, temp_codes])` 按文件通道顺序接收一维、C 连续且对齐的 NumPy 数组。示例中每条记录需要 4 个 Fp1 样本和 1 个 Temp 样本，因此 8 点和 2 点正好组成两条记录。`write_digital` 接受 `int16`、`int32` 数字码，`write_physical` 接受 `float32`、`float64` 物理值。混合写入时使用 `writer.write_mixed([eeg, status])`，按每行的类型分别处理物理值和数字码。写入前会检查所有通道；存在残缺记录或各通道记录数不一致时，本批次不会写入。可在完整记录边界重复调用。一次传入多条记录时，写入器分块编码，返回前将最后一块也交给输出流。需要刷新输出流时可调用 `flush()`。
 
-各通道采样率和 dtype 相同时，可以直接调用 `writer.write_signals(matrix)`，传入形状为 `(通道数, 每通道总样本数)`、C 连续且对齐的二维 NumPy 数组。每行按文件顺序对应一个波形通道，可以包含多条完整记录。例如每个通道每条记录有 256 个样本时，形状为 `(64, 512)` 的矩阵可以一次写入两条记录。
+各通道采样率和 dtype 相同时，可以直接调用 `writer.write_digital(matrix)` 或 `writer.write_physical(matrix)`，传入形状为 `(通道数, 每通道总样本数)`、C 连续且对齐的二维 NumPy 数组。每行按文件顺序对应一个波形通道，可以包含多条完整记录。例如每个通道每条记录有 256 个样本时，形状为 `(64, 512)` 的矩阵可以一次写入两条记录。
 
 **写入浮点物理值。** 假设设备量程为 ±100 µV，传入的浮点数组也以 µV 为单位。请显式设置 `physical_range`，默认范围为 `(-1, 1)`，范围外的值会被截到端点。下面按一个 EDF 数字码对应的物理步长校验回读值。
 
@@ -70,7 +72,7 @@ samples_uv = np.array([-50.0, -12.5, 0.0, 37.5], dtype=np.float64)
 signal = fastbdf.Signal("EEG", sample_rate_hz=4, unit="uV", physical_range=(-100, 100))
 info = fastbdf.RecordingInfo([signal], format=fastbdf.Format.edf_plus)
 with fastbdf.Writer("physical.edf", info) as writer:
-    writer.write_record(samples_uv)
+    writer.write_physical_record(samples_uv)
 
 with fastbdf.Reader("physical.edf") as reader:
     result_uv = reader.read_physical("EEG")
@@ -105,7 +107,7 @@ with fastbdf.Reader("python-example.bdf") as reader:
 
 纯注释 EDF+ 和 BDF+ 文件的 `record_duration_ns` 默认为 0。添加事件时 Writer 会按需生成记录。没有事件时，关闭空文件会生成一条计时记录。
 
-`write_record` 接受按通道依次拼接的一维数组；各通道每条记录的样本数相同时，也可传入形状为 `(通道数, 每通道样本数)` 的二维数组。输入须按 C 顺序连续且对齐。`int16`、`int32` 表示数字码，`float32`、`float64` 表示文件单位下的物理值。逐通道写入可按文件顺序调用 `write_samples(samples)`，每次提交该通道在当前记录中的全部样本。
+`write_physical_record` 或 `write_digital_record` 接受按通道依次拼接的一维数组；各通道每条记录的样本数相同时，也可传入形状为 `(通道数, 每通道样本数)` 的二维数组。输入须按 C 顺序连续且对齐。`int16`、`int32` 表示数字码，`float32`、`float64` 表示文件单位下的物理值。逐通道写入可按文件顺序调用 `write_physical(samples)` 或 `write_digital(samples)`，每次提交该通道在当前记录中的全部样本。
 
 默认策略 `fastbdf.NonFinitePolicy.reject` 会在编码前检查浮点样本。遇到 NaN 或无穷值时，Writer 抛出异常，本次调用的样本均不会写入。
 
@@ -139,8 +141,8 @@ signals = [
 ]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.edf_plus, record_duration_ns=500_000_000)
 with fastbdf.Writer("events.edf", info) as writer:
-    writer.write_samples(np.zeros(128, dtype=np.int32))
-    writer.write_samples(np.array([20], dtype=np.int16))
+    writer.write_digital(np.zeros(128, dtype=np.int32))
+    writer.write_digital(np.array([20], dtype=np.int16))
     writer.add_event(0.125, "刺激开始", duration_s=0.25)
 
 with fastbdf.Reader("events.edf") as reader:
@@ -170,7 +172,7 @@ info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
 status = np.zeros(1000, dtype=np.int32)
 status[5::10] = 7
 with fastbdf.Writer("triggers.bdf", info) as writer:
-    writer.write_signals([np.zeros_like(status), status])
+    writer.write_digital([np.zeros_like(status), status])
     writer.add_event(0.5, "备注")
 with fastbdf.Reader("triggers.bdf") as reader:
     codes = reader.read_digital("Status") & 0xffff
