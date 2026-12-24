@@ -26,6 +26,8 @@ with fastbdf.Reader("pair.bdf") as reader:
 
 ## 读取文件与写入混合采样率
 
+`Reader(path)` 默认使用 `fastbdf.AnnotationMode.lazy`。首次访问 `reader.events` 或 `reader.annotations` 时才解析并缓存事件，此时可能报告事件格式错误。需要在打开文件时解析事件，可传入 `annotation_mode=fastbdf.AnnotationMode.all`。
+
 `Reader(path)` 和 `Reader(path, mapped=False)` 始终按文件偏移读取。要启用只读内存映射，使用 `with fastbdf.Reader(path, mapped=True) as reader:`。Reader 在打开文件时建立映射，由操作系统按需载入页面，适合反复读取已录完文件中的短片段。请在 Reader 关闭前保持文件内容和长度不变。若无法建立映射，打开文件时会抛出异常。
 
 如果旧代码传入了 `mapped=None` 来自动选择读取方式，请省略该参数或改传 `mapped=False`。

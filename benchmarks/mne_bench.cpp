@@ -55,7 +55,7 @@ int main(int argc, char** argv)
         const auto sample_count = channels * samples_per_channel;
         auto read_volts = [&](std::span<double> samples) {
             auto matrix = fastbdf::MatrixView<double>::row_major(samples, channels, samples_per_channel);
-            fastbdf::Reader reader(argv[2], fastbdf::AnnotationMode::all);
+            fastbdf::Reader reader(argv[2], {.annotations = fastbdf::AnnotationMode::all});
             reader.read_physical(ids, {{}, std::chrono::seconds{records}}, matrix);
             for (auto& value : samples)
                 value *= 1e-6;

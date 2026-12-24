@@ -312,7 +312,7 @@ static void annotation_modes(const std::filesystem::path& dir, bool bdf, std::si
         w.close();
     }
 
-    Reader reader(path, mode);
+    Reader reader(path, {.annotations = mode});
     int upstream_mode = mode == AnnotationMode::none                   ? EDFLIB_DO_NOT_READ_ANNOTATIONS
                         : mode == AnnotationMode::until_recording_ends ? EDFLIB_READ_ANNOTATIONS
                                                                        : EDFLIB_READ_ALL_ANNOTATIONS;
@@ -555,7 +555,7 @@ static void annotation_edges(const std::filesystem::path& dir, bool bdf)
 static void verify_external(const std::filesystem::path& path)
 {
     SCOPED_TRACE(path.string());
-    Reader reader(path, AnnotationMode::all);
+    Reader reader(path, {.annotations = AnnotationMode::all});
     auto hdr = std::make_unique<edflib_hdr_t>();
     ASSERT_EQ(edfopen_file_readonly(path.string().c_str(), hdr.get(), EDFLIB_READ_ALL_ANNOTATIONS), 0);
     fastbdf_test::EdflibFile edflib_file(hdr->handle);

@@ -119,13 +119,11 @@ public:
 
     /// Open and validate the recording. FileAccess::mapped requires a stable file for the reader's lifetime.
     /// Use RecordCountPolicy::infer to recover complete records from an interrupted recording.
-    explicit Reader(const std::filesystem::path& path, AnnotationMode mode = AnnotationMode::lazy,
-                    FileAccess access = FileAccess::positional,
-                    RecordCountPolicy count_policy = RecordCountPolicy::strict)
+    explicit Reader(const std::filesystem::path& path, ReaderOptions options = {})
     try
-        : file_(path, access)
-        , header_(detail::read_header(file_, count_policy)) {
-        initialize_annotations(mode);
+        : file_(path, options.access)
+        , header_(detail::read_header(file_, options.record_count_policy)) {
+        initialize_annotations(options.annotations);
     }
     catch (const Error& error) {
         if (error.code() == Errc::io) throw;

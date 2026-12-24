@@ -210,7 +210,7 @@ void public_reads(const std::filesystem::path& path)
                         measure([&](unsigned ch, std::size_t offset, Block& out) { reader.read(ch, offset, out); });
                     }
                     else {
-                        fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, access);
+                        fastbdf::Reader reader(path, {.access = access});
                         check(reader.read_digital_at(requests.front().first, requests.front().second, result.front()) ==
                               64);
                         measure([&](unsigned ch, std::size_t offset, Block& out) {
@@ -267,7 +267,7 @@ void public_reads(const std::filesystem::path& path)
                         }
                     }
                     else {
-                        fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, access);
+                        fastbdf::Reader reader(path, {.access = access});
                         if (open_only) continue;
                         reader.read_physical(ids, range, rows);
                     }
@@ -421,7 +421,8 @@ void Read(benchmark::State& state)
         std::unique_ptr<EdfReader> edf;
         if constexpr (Kind != Work::FirstScreenP95 && Kind != Work::Window) {
             if constexpr (Fast)
-                fast = std::make_unique<fastbdf::Reader>(data.path, fastbdf::AnnotationMode::none);
+                fast = std::make_unique<fastbdf::Reader>(
+                    data.path, fastbdf::ReaderOptions{.annotations = fastbdf::AnnotationMode::none});
             else
                 edf = std::make_unique<EdfReader>(data.path);
         }
@@ -451,7 +452,7 @@ void Read(benchmark::State& state)
                 auto& samples = out;
                 {
                     if constexpr (Fast) {
-                        fastbdf::Reader first(data.path, fastbdf::AnnotationMode::none);
+                        fastbdf::Reader first(data.path, {.annotations = fastbdf::AnnotationMode::none});
                         for (unsigned c = 0; c < channels; ++c)
                             check(first.read_digital_at(c, 0, std::span(samples).subspan(c * screen, screen)) ==
                                   screen);
@@ -497,7 +498,7 @@ void Read(benchmark::State& state)
             else if constexpr (Kind == Work::Window) {
                 if constexpr (Fast) {
                     auto matrix = fastbdf::MatrixView<std::int32_t>::row_major(out, channels, total);
-                    fastbdf::Reader reader(data.path, fastbdf::AnnotationMode::none);
+                    fastbdf::Reader reader(data.path, {.annotations = fastbdf::AnnotationMode::none});
                     reader.read_digital(ids, {{}, std::chrono::seconds{data.records}}, matrix);
                 }
                 else {

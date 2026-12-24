@@ -31,11 +31,11 @@ reader.read_digital(channel, window, codes);
 
 ## 读取混合采样率的波形
 
-`Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::mapped);`。第三个参数选择文件访问方式，第二个参数独立控制注释的加载时机。映射模式在构造时建立只读内存映射，若失败会抛出异常。读取波形时从经过边界检查的映射区直接解码到输出，无需先复制原始字节。输出由调用方持有，在 Reader 销毁后仍然有效。请在 Reader 存续期间保持文件内容和长度不变。
+`Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, {.access = fastbdf::FileAccess::mapped});`。第二个参数是 `fastbdf::ReaderOptions`。`access` 选择文件访问方式，`annotations` 控制注释的加载时机，默认使用 `AnnotationMode::lazy`。映射模式在构造时建立只读内存映射，若失败会抛出异常。读取波形时从经过边界检查的映射区直接解码到输出，无需先复制原始字节。输出由调用方持有，在 Reader 销毁后仍然有效。请在 Reader 存续期间保持文件内容和长度不变。
 
-第四个参数 `fastbdf::RecordCountPolicy` 控制记录数校验。默认的 `strict` 要求文件在完整记录边界结束，且完整记录数与文件头声明值一致。声明为 `-1` 表示数量未知，此时按文件长度推算。
+`ReaderOptions::record_count_policy` 控制记录数校验。默认的 `strict` 要求文件在完整记录边界结束，且完整记录数与文件头声明值一致。声明为 `-1` 表示数量未知，此时按文件长度推算。
 
-`fastbdf::Reader file(path, fastbdf::AnnotationMode::lazy, fastbdf::FileAccess::positional, fastbdf::RecordCountPolicy::infer);` 按文件长度读取全部完整记录，即使其数量多于或少于声明值。`file.declared_record_count()` 保留头部原值，`file.record_count()` 返回实际可读条数，`file.ignored_tail_bytes()` 返回跳过的末尾字节数（末尾对齐时为零）。两个策略都只读源文件，使用相同的文件头和注释解析规则。
+`fastbdf::Reader file(path, {.record_count_policy = fastbdf::RecordCountPolicy::infer});` 按文件长度读取全部完整记录，即使其数量多于或少于声明值。`file.declared_record_count()` 保留头部原值，`file.record_count()` 返回实际可读条数，`file.ignored_tail_bytes()` 返回跳过的末尾字节数（末尾对齐时为零）。两个策略都只读源文件，使用相同的文件头和注释解析规则。
 
 ```cpp
 #include <chrono>
