@@ -292,19 +292,19 @@ void write_recording(const std::filesystem::path& path, const RecordingArray& da
     if (!data.size()) throw nb::value_error("Expected at least one channel and one sample");
     // Python distinguishes an explicit empty list from labels=None.
     if (labels && labels->empty()) throw nb::value_error("Expected one label per channel");
-    WriteOptions options{.unit = std::move(unit), .format = format, .start = recording_start(start)};
-    if (labels) options.labels = std::move(*labels);
-    options.events.reserve(events.size());
+    WriteMetadata metadata{.unit = std::move(unit), .format = format, .start = recording_start(start)};
+    if (labels) metadata.labels = std::move(*labels);
+    metadata.events.reserve(events.size());
     for (auto& input : events) {
         if (auto pair = std::get_if<0>(&input))
-            options.events.push_back(make_event(pair->first, std::move(pair->second)));
+            metadata.events.push_back(make_event(pair->first, std::move(pair->second)));
         else {
             auto& [onset, duration, text] = std::get<1>(input);
-            options.events.push_back(make_event(onset, std::move(text), duration));
+            metadata.events.push_back(make_event(onset, std::move(text), duration));
         }
     }
     with_sample_type(data.dtype(), [&]<class T>() {
-        fastbdf::write(path, channel_views<T>(data), sample_rate_hz, std::move(options));
+        fastbdf::write(path, channel_views<T>(data), sample_rate_hz, std::move(metadata));
     });
 }
 } // namespace
