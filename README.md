@@ -70,8 +70,8 @@ Read the first 10 seconds of two channels from an existing file. Substitute your
 import fastbdf
 
 with fastbdf.Reader("recording.bdf") as reader:
-    fp1, fp2 = reader.read_physical_window(
-        ["Fp1", "Fp2"], start_s=0, stop_s=10, as_list=True
+    fp1, fp2 = reader.read_physical(
+        ["Fp1", "Fp2"], fastbdf.TimeRange(0, 10), as_list=True
     )
 ```
 
@@ -125,14 +125,14 @@ with fastbdf.Writer("example.bdf", info) as writer:
     writer.add_event(0.25, "stimulus")
 
 with fastbdf.Reader("example.bdf") as reader:
-    eeg, temp = reader.read_physical_window(["EEG", "Temp"], start_s=0, stop_s=1, as_list=True)
+    eeg, temp = reader.read_physical(["EEG", "Temp"], fastbdf.TimeRange(0, 1), as_list=True)
     event = reader.events[0]
     print(f"{eeg.size} EEG samples, {temp.size} temperature sample, {event.text}")
     assert (eeg.size, temp.size) == (4, 1)
     assert event.text == "stimulus"
 ```
 
-Use `read_digital` for integer sample codes and `read_physical` for calibrated values. The package includes type hints for IDEs, mypy and Pyright. For example, `read_physical("EEG", dtype=np.float32)` returns an `NDArray[np.float32]`.
+Use `read_digital` for integer sample codes and `read_physical` for calibrated values. Digital reads default to `int32`. EDF and EDF+ also accept `dtype=np.int16`. The package includes type hints for IDEs, mypy and Pyright. For example, `read_physical("EEG", dtype=np.float32)` returns an `NDArray[np.float32]`.
 
 The keyword-only `mapped` option selects file access for the lifetime of the reader.
 

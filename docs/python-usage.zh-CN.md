@@ -51,8 +51,8 @@ with fastbdf.Writer("python-example.bdf", info) as writer:
     writer.add_annotation(250_000_000, "stimulus")
 
 with fastbdf.Reader("python-example.bdf") as reader:
-    fp1, temp = reader.read_physical_window(["Fp1", "Temp"], start_s=0, stop_s=1, as_list=True)
-    codes = reader.read_digital("Fp1", count=4)
+    fp1, temp = reader.read_physical(["Fp1", "Temp"], fastbdf.TimeRange(0, 1), as_list=True)
+    codes = reader.read_digital("Fp1", fastbdf.SampleRange(0, 4))
     np.testing.assert_array_equal(codes, [-200, 0, 200, 400])
     assert (len(fp1), len(temp)) == (4, 1)
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
@@ -79,13 +79,23 @@ with fastbdf.Reader("physical.edf") as reader:
     np.testing.assert_allclose(result_uv, samples_uv, rtol=0, atol=200 / 65535)
 ```
 
-`reader.read_physical("Fp1")` 直接返回整路波形（文件单位，`float64`）。`reader.read_digital("Fp1", start=1, count=2)` 返回从样本下标 1 开始的两个原始数字码（`int32`）。通道也可以用索引指定。省略 `count` 会读到通道末尾；跨过末尾的请求只返回剩余样本，起点恰在末尾返回空数组，超出末尾则报错。关闭 Reader 后仍可使用返回的数组。
+`read_physical` 读取文件单位下的物理值，默认输出 `float64`。传入 `dtype=np.float32` 可在双精度标定后直接输出单精度样本。`read_digital` 默认输出 `int32` 数字码。EDF 和 EDF+ 可以用 `reader.read_digital(dtype=np.int16)`，每个样本占 2 字节。BDF 和 BDF+ 即使读取空范围也要求 `int32`。
 
-`read_physical_window` 和 `read_digital_window` 默认按通道请求顺序返回可写、C 连续的 NumPy 矩阵，形状为 `(通道数, 样本数)`。单通道返回 `(1, 样本数)`，空选择返回 `(0, 0)`。选中的通道须具有相同采样率。传入 `as_list=True` 可按各通道原生采样率返回独立的一维数组列表。需要复用矩阵时传入 `out=matrix`，调用会填充并返回同一个数组。输出精度取自该数组的 dtype；读取物理值时若显式指定 `dtype`，两者须一致。
+```python
+with fastbdf.Reader("python-example.bdf") as reader:
+    rows = reader.read_physical(as_list=True)  # 文件顺序，保留各通道采样率
+    codes = reader.read_digital("Fp1", fastbdf.SampleRange(1, 3))
+    window = fastbdf.TimeRange(0, 1)
+    ids = ["Fp1", "Temp"]
+    buffers = [np.empty(reader.sample_count(ch, window), np.float32) for ch in ids]
+    reader.read_physical(ids, window, out=buffers)
+```
 
-按时间选多路数字码可用 `reader.read_digital_window(["Fp1", "Temp"], start_s=0, stop_s=1, as_list=True)`，每路保留原生采样点。预分配的 `int32` 矩阵可传给 `read_digital_window_into`，通道选择和时间参数与物理值窗口相同。`reader.record_start_ns(i)` 给出第 `i` 条记录相对首条记录的纳秒起点，包含采集中断的时间。通道的传感器和预滤波描述分别见 `signal.transducer` 和 `signal.prefilter`。
+省略通道时读取全部波形通道。单个索引或唯一标签返回一维数组。传入序列时按请求顺序返回形状为 `(通道数, 样本数)` 的矩阵，重复项也会保留。空选择返回 `(0, 0)`。矩阵要求采样率相同。混合采样率请传 `as_list=True` 或用 `out` 提供一维数组列表。重名时请使用索引。
 
-`read_physical_window` 和 `read_physical_window_into` 均可按索引（`channels=[0]`）或唯一名称（`labels=["EEG"]`）选择通道。两种选择都接受 `start_s`、`stop_s`（秒，四舍五入到纳秒）或 `start_ns`、`stop_ns`（整数纳秒），起点包含、终点排除。原有的索引位置参数仍以纳秒计。
+省略范围时读完整路。两种范围均左闭右开。`TimeRange(start_s, stop_s)` 使用相对第一条记录的秒数，四舍五入到纳秒。精确指定整数纳秒用 `TimeRange.from_ns(start_ns, stop_ns)`。时间窗跳过采集中断。`reader.record_start_ns(i)` 返回包含间断的相对记录起点。`SampleRange(start, stop)` 按各通道原生采样点计数，省略 `stop` 读到末尾。超过末尾的结束位置会截短，起点在末尾时返回空数组，越过末尾则报错。
+
+`out` 接受可写、对齐且 C 连续的数组或互不重叠的数组列表。每行须匹配实际长度，各行类型须相同。两种读取方法都从 `out` 推断输出类型，显式指定的 `dtype` 须与之匹配。读满时返回原对象。单通道 `SampleRange(start)` 使用输出容量作为读取上限，遇到文件尾返回有效前缀视图，尾部不变。关闭 Reader 后数组仍可使用。
 
 `header = reader.header` 保存一份独立的元数据副本，关闭 Reader 后仍可使用。`RecordingInfo` 默认采用当前 UTC 时间，`start` 接受 `datetime` 显示的日期时间，也接受从 1970-01-01 起算的整数纳秒。读取 `header.start_ns` 可取得同一尺度下的完整时间戳。`header.start` 返回文件中的日期和时间，为无时区的 `datetime`，精确到微秒。`header.subsecond_ns` 返回同一时间点的秒内纳秒数。EDF+/BDF+ 保留该小数部分，普通 EDF/BDF 保存整秒。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
 
@@ -102,10 +112,6 @@ with fastbdf.Reader("physical.edf") as reader:
 默认策略 `fastbdf.NonFinitePolicy.reject` 会在编码前检查浮点样本。遇到 NaN 或无穷值时，Writer 抛出异常，本次调用的样本均不会写入。
 
 若采集时需要继续写入，可用 `fastbdf.Writer(path, info, non_finite=fastbdf.NonFinitePolicy.clamp)`。该策略跳过预扫描，将 NaN 和负无穷映射到物理量程下限，正无穷映射到上限。读回时无法区分替换值与真实的饱和样本。若设备用 NaN 表示缺失，请另行记录缺失区间。
-
-`read_physical("EEG", dtype=np.float32)` 和 `read_physical_window(..., dtype=np.float32)` 在双精度标定后直接输出单精度样本。EDF 和 BDF 都支持，默认精度为 `float64`。
-
-`read_digital_into` 接受可写、对齐且连续的 `int32` 数组。`read_physical_into` 和 `read_physical_window_into` 按目标数组的 `float32` 或 `float64` 类型输出。采样率相同的通道可以用 `read_physical_window_into` 填充「通道 × 样本」矩阵。名称须唯一，重名时按索引读取。
 
 用 `enumerate(reader.signals)` 可以按文件顺序查看波形通道的 ID 和属性。跨多条记录读取少数通道时，按 ID 升序请求物理相邻的通道，可以减少 I/O 调用。返回的行始终按传入顺序排列。
 

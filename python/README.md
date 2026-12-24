@@ -36,7 +36,7 @@ channel's original unit and `read_digital` for integer sample codes.
 import fastbdf
 
 with fastbdf.Reader("example.bdf") as reader:
-    (samples,) = reader.read_physical_window([0], start_s=0, stop_s=1)
+    samples = reader.read_physical(0, fastbdf.TimeRange(0, 1))
     print(samples.shape, reader.signals[0].unit)
 ```
 

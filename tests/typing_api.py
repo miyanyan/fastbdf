@@ -28,45 +28,53 @@ def check_reader(path: Path) -> None:
         assert_type(reader.header.ignored_tail_bytes, int)
         assert_type(reader.events[0].duration_s, float | None)
         assert_type(reader.annotations[0], tuple[int, int | None, bytes])
+        window = fastbdf.TimeRange(0, 1)
+        exact = fastbdf.TimeRange.from_ns(0, 100)
+        samples = fastbdf.SampleRange(0, 32)
+        assert_type(reader.sample_count(0, window), int)
         assert_type(reader.read_digital(0), NDArray[np.int32])
+        assert_type(reader.read_digital(0, dtype=np.int16), NDArray[np.int16])
+        assert_type(reader.read_digital(dtype="int32"), NDArray[np.int32])
+        assert_type(reader.read_digital(dtype=np.int32), NDArray[np.int32])
+        assert_type(reader.read_digital([0], samples, dtype="int16"), NDArray[np.int16])
         assert_type(
-            reader.read_digital_window([0], start_s=0, stop_s=1),
-            NDArray[np.int32],
+            reader.read_digital([0], window, dtype=np.dtype(np.int16), as_list=True),
+            list[NDArray[np.int16]],
         )
+        narrow = np.empty(32, np.int16)
+        assert_type(reader.read_digital(0, out=narrow), NDArray[np.int16])
+        assert_type(reader.read_digital([0], out=[narrow]), list[NDArray[np.int16]])
+        assert_type(reader.read_digital([0], window), NDArray[np.int32])
+        assert_type(reader.read_physical(), NDArray[np.float64])
         assert_type(reader.read_physical("EEG"), NDArray[np.float64])
         assert_type(reader.read_physical(0, dtype=np.float32), NDArray[np.float32])
         assert_type(
-            reader.read_physical(0, dtype=np.dtype(np.float32)), NDArray[np.float32]
+            reader.read_physical(0, samples, dtype=np.dtype(np.float32)),
+            NDArray[np.float32],
         )
         assert_type(reader.read_physical(0, dtype="double"), NDArray[np.float64])
         assert_type(
-            reader.read_physical_window(["EEG"], start_s=0, stop_s=1, dtype="float32"),
-            NDArray[np.float32],
+            reader.read_physical(["EEG"], window, dtype="float32"), NDArray[np.float32]
         )
         assert_type(
-            reader.read_physical_window(
-                [0], 0, 100, np.dtype(np.float64), as_list=True
-            ),
+            reader.read_physical([0], exact, dtype=np.dtype(np.float64), as_list=True),
             list[NDArray[np.float64]],
         )
         assert_type(
-            reader.read_digital_window(
-                labels=["EEG"], start_ns=0, stop_ns=100, as_list=True
-            ),
-            list[NDArray[np.int32]],
+            reader.read_digital(["EEG"], exact, as_list=True), list[NDArray[np.int32]]
         )
-        assert_type(reader.read_physical_window([0], 0, 100), NDArray[np.float64])
         codes = np.empty((1, 4), dtype=np.int32)
-        assert_type(
-            reader.read_digital_window([0], 0, 100, out=codes), NDArray[np.int32]
-        )
+        assert_type(reader.read_digital([0], exact, out=codes), NDArray[np.int32])
         out = np.empty((1, 4), dtype=np.float32)
+        assert_type(reader.read_physical([0], window, out=out), NDArray[np.float32])
+        vector = np.empty(32, dtype=np.float32)
         assert_type(
-            reader.read_physical_window([0], start_s=0, stop_s=1, out=out),
-            NDArray[np.float32],
+            reader.read_physical("EEG", samples, out=vector), NDArray[np.float32]
         )
-        reader.read_physical_window_into([0], start_s=0, stop_s=1, out=out)
-        assert_type(reader.read_physical_into("EEG", 0, out[0]), int)
+        rows = [np.empty(2, np.float32), np.empty(5, np.float32)]
+        assert_type(
+            reader.read_physical([0, "Temp"], out=rows), list[NDArray[np.float32]]
+        )
 
 
 def check_writer(path: Path) -> None:
@@ -139,11 +147,14 @@ def check_rejections(
     writer.signals[0].samples_per_record = 4  # type: ignore[misc]
     writer.closed = True  # type: ignore[misc]
     reader.read_physical(0, dtype=np.int32)  # type: ignore[arg-type]
-    reader.read_digital_window(["EEG"], 0, 100)  # type: ignore[list-item]
+    reader.read_digital(0, dtype=np.float32)  # type: ignore[arg-type]
+    wide: NDArray[np.int32] = np.empty(4, np.int32)
+    reader.read_digital(0, dtype=np.int16, out=wide)  # type: ignore[arg-type]
+    reader.read_digital(["EEG"], 0, 100)  # type: ignore[call-overload]
     codes = np.empty((1, 4), dtype=np.int32)
-    reader.read_digital_window([0], 0, 100, as_list=True, out=codes)  # type: ignore[call-overload]
+    reader.read_digital([0], as_list=True, out=codes)  # type: ignore[call-overload]
     physical = np.empty(8, np.float32)
-    reader.read_digital_into(0, 0, physical)  # type: ignore[arg-type]
+    reader.read_digital(0, out=physical)  # type: ignore[arg-type]
     writer.add_event(0, b"start")  # type: ignore[arg-type]
     writer.add_annotation(0, 123)  # type: ignore[arg-type]
     unsupported: NDArray[np.uint32] = np.zeros(4, np.uint32)

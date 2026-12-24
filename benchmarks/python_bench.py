@@ -121,8 +121,10 @@ def selection(path, requested):
 
 
 def fast_read(reader, channels, start_ns, stop_ns, result):
-    reader.read_physical_window_into(
-        [c[0] for c in channels], start_ns, stop_ns, result
+    reader.read_physical(
+        [c[0] for c in channels],
+        fastbdf.TimeRange.from_ns(start_ns, stop_ns),
+        out=result,
     )
     for row, (_, _, unit) in zip(result, channels):
         row *= SCALES[unit]

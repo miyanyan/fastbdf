@@ -25,12 +25,19 @@ def python_read(path, seconds, out, mapped=False):
         ids = list(range(CHANNELS))
         start = time.perf_counter_ns()
         with fastbdf.Reader(path) as reader:
-            reader.read_physical_window_into(ids, 0, seconds * 10**9, out)
+            reader.read_physical(
+                ids, fastbdf.TimeRange.from_ns(0, seconds * 10**9), out=out
+            )
         return time.perf_counter_ns() - start
     with fastbdf.Reader(path, mapped=mapped) as reader:
         start = time.perf_counter_ns()
         for i, row in enumerate(out):
-            if reader.read_physical_into(i % CHANNELS, i * RATE, row) != WIDTH:
+            if (
+                reader.read_physical(
+                    i % CHANNELS, fastbdf.SampleRange(i * RATE), out=row
+                ).size
+                != WIDTH
+            ):
                 raise ValueError("short Python read")
         return time.perf_counter_ns() - start
 
@@ -81,10 +88,14 @@ def windows(path):
             start = time.perf_counter_ns()
             with fastbdf.Reader(path, mapped=mode == "mapped") as reader:
                 if mode == "reuse":
-                    reader.read_physical_window_into(ids, 0, 10**10, out)
+                    reader.read_physical(
+                        ids, fastbdf.TimeRange.from_ns(0, 10**10), out=out
+                    )
                     result = out
                 else:
-                    result = reader.read_physical_window(ids, 0, 10**10, dtype=dtype)
+                    result = reader.read_physical(
+                        ids, fastbdf.TimeRange.from_ns(0, 10**10), dtype=dtype
+                    )
             ns = time.perf_counter_ns() - start
             if run == 0 and mode == "default":
                 check(result, 10, path.suffix == ".bdf")

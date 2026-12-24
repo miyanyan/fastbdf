@@ -143,8 +143,10 @@ def physical(engine, path, bdf, sizes, stop, full, with_events, groups, out):
                     reader.readsignal(ch, 0, len(row), row)
             else:
                 for channels, matrix in matrices:
-                    reader.read_physical_window_into(
-                        channels, 0, stop * 1_000_000_000, matrix
+                    reader.read_physical(
+                        channels,
+                        fastbdf.TimeRange.from_ns(0, stop * 1_000_000_000),
+                        out=matrix,
                     )
         elif engine == "MNE":
             values = [None] * len(sizes)
@@ -168,7 +170,9 @@ def digital_buffer():
 def digital(engine, readers, channel, start, rate, out):
     reader = readers[engine]
     if engine in ("fastbdf", "fastbdf-mapped"):
-        if reader.read_digital_into(channel, start, out) != len(out):
+        if reader.read_digital(
+            channel, fastbdf.SampleRange(start), out=out
+        ).size != len(out):
             raise ValueError("short fastbdf read")
         return out
     if engine == "pyEDFlib":
@@ -355,8 +359,10 @@ def python_reads(
         reference_rows = None
         if len(engines) == 1:
             with fastbdf.Reader(path) as reader:
-                reference_rows = reader.read_physical_window(
-                    ids, 0, stop * 1_000_000_000, as_list=True
+                reference_rows = reader.read_physical(
+                    ids,
+                    fastbdf.TimeRange.from_ns(0, stop * 1_000_000_000),
+                    as_list=True,
                 )
         buffers = {e: physical_buffers(e, sizes) for e in engines}
         for run in range(repeats + 1):

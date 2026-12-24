@@ -56,7 +56,11 @@ def physical(name, reader, seconds, out, full):
     if name == "MNE":
         return reader.get_data(start=0, stop=n, units="uV")
     if name == "fastbdf Python":
-        reader.read_physical_window_into(list(range(CHANNELS)), 0, seconds * 10**9, out)
+        reader.read_physical(
+            list(range(CHANNELS)),
+            fastbdf.TimeRange.from_ns(0, seconds * 10**9),
+            out=out,
+        )
     elif name == "edfio":
         for row, signal in zip(out, reader.signals, strict=True):
             row[:] = signal.data if full else signal.get_data_slice(0, seconds)
@@ -68,7 +72,9 @@ def physical(name, reader, seconds, out, full):
 
 def digital64(name, reader, channel, start, out):
     if name == "fastbdf Python":
-        if reader.read_digital_into(channel, start, out) != len(out):
+        if reader.read_digital(
+            channel, fastbdf.SampleRange(start), out=out
+        ).size != len(out):
             raise ValueError("short fastbdf read")
     elif name == "edfio":
         out[:] = reader.signals[channel].get_digital_slice(
