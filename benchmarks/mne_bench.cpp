@@ -44,7 +44,7 @@ int main(int argc, char** argv)
                     for (unsigned i = 0; i < rate; ++i)
                         data[c * rate + i] =
                             low + static_cast<std::int32_t>(((std::uint64_t(r) * rate + i) * 7919 + c * 104729) % span);
-                writer.write_record(data);
+                writer.write_digital_record(data);
             }
             writer.close();
         }

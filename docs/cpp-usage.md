@@ -183,7 +183,7 @@ info.add_signal({.label = "Fp1", .unit = "uV", .physical_range = {-100, 100}, .s
 info.add_signal({.label = "Temp", .unit = "C", .sample_rate_hz = 1});
 
 auto writer = fastbdf::Writer::create("new.bdf", info);
-writer.write_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
+writer.write_digital_record(std::array<std::int32_t, 5>{-200, 0, 200, 400, 20});
 writer.add_annotation({250ms, std::nullopt, "stimulus"});
 writer.close();
 ```
@@ -202,7 +202,7 @@ writer.close();
 
 可以直接将 `reader.header()` 传给 `Writer::create` 复用文件配置。要调整时长，先用 `auto info = reader.header();` 复制配置，再修改 `info.record_duration`。创建 Writer 时始终根据采样率和最终时长重新计算样本数，忽略传入的 `samples_per_record`。
 
-`create` 会覆盖目标路径。`info.start` 是一个纳秒精度的时间点，默认取 `system_clock::now()`。EDF+/BDF+ 将整秒写入文件头，将小数秒写入第一条记录的计时标注。普通 EDF/BDF 只保存整秒。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
+`create` 会覆盖目标路径。`info.start` 是一个纳秒精度的时间点，默认取 `system_clock::now()`。EDF+/BDF+ 将整秒写入文件头，将小数秒写入第一条记录的计时标注。普通 EDF/BDF 只保存整秒。省略 `digital_range` 时，`Writer::create` 按最终格式选取完整的 16 位或 24 位数字范围。通道也可以显式指定较窄的标定，例如 `.digital_range = fastbdf::DigitalRange{-32768, 32767}`。创建后可通过 `writer.info().signals` 查看实际采用的范围。整记录写入使用 `write_digital_record(samples)` 或 `write_physical_record(samples)`，样本按文件通道顺序连续排列。设备已输出小端样本时，`write_packed_record` 可直接接收普通通道字节，注释通道由库插入。
 
 默认策略 `fastbdf::NonFinitePolicy::reject` 会在编码前检查浮点样本。遇到 NaN 或无穷值时，Writer 抛出异常，本次调用的样本均不会写入。
 
@@ -216,16 +216,16 @@ writer.write_packed_records(std::span{buffer}.first(5 * 16 * 256 * 3));
 
 由调用者决定一批攒几条以及何时提交。Writer 在调用返回前将本批交给底层流，此后可立即复用输入。空批次写入零条，末尾有残缺记录时整批报错。逐通道写到一半时需先补齐当前记录。
 
-逐通道写入使用 `write_samples(samples)`，也可以用 `write_samples(channel, samples)` 显式核对通道顺序。每次传入该通道一条记录的样本。两种写入方式都支持 C 数组、`std::array`、`std::vector` 和 `std::span` 等连续范围。`std::int16_t` 和 `std::int32_t` 按数字码写入，`float` 和 `double` 按物理值标定，换算使用双精度。
+逐通道写入使用 `write_digital(samples)` 或 `write_physical(samples)`，也可以用 `write_digital(channel, samples)` 或 `write_physical(channel, samples)` 显式核对通道顺序。每次传入该通道一条记录的样本。两种写入方式都支持 C 数组、`std::array`、`std::vector` 和 `std::span` 等连续范围。`std::int16_t` 和 `std::int32_t` 按数字码写入，`float` 和 `double` 按物理值标定，换算使用双精度。
 
-批量写入使用 `write_signals(channels)`。按文件顺序为每个波形通道提供一段连续样本，各通道的采样率可以不同，但必须对应相同数量的完整记录。同类型通道可以直接传入 `std::vector<std::vector<float>>` 或 `std::vector<std::span<const double>>`。混合类型通道使用 `std::vector<fastbdf::Writer::SignalSamples>`。例如上面的 Fp1 和 Temp 通道可以一次写入两条记录。
+批量写入使用 `write_digital(channels)` 或 `write_physical(channels)`。按文件顺序为每个波形通道提供一段连续样本，各通道的采样率可以不同，但必须对应相同数量的完整记录。同类型通道可以直接传入 `std::vector<std::vector<float>>` 或 `std::vector<std::span<const double>>`。同时写入物理值和数字码时，用 `write_mixed(channels)` 传入 `std::vector<fastbdf::Writer::SignalSamples>`，每个通道按自己的元素类型编码。例如上面的 Fp1 和 Temp 通道可以一次写入两条记录。
 
 ```cpp
 const std::vector<std::vector<std::int32_t>> channels{
     {-200, 0, 200, 400, -100, 0, 100, 200},
     {20, 21},
 };
-writer.write_signals(channels);
+writer.write_digital(channels);
 ```
 
 `add_annotation()` 按添加顺序将事件写入已有完整记录的注释区。空间不足时，事件排队等候，随后续完整记录一起写入。
@@ -242,7 +242,7 @@ EDF+ 和 BDF+ 默认每条记录预留一个 120 字节的注释通道。需要�
 
 ## 格式与兼容行为
 
-在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_samples` 或 `write_signals` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select(fastbdf::bdf_status::label)` 和 `read_digital_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
+在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_digital` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select(fastbdf::bdf_status::label)` 和 `read_digital_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。
 
 | 能力 | 行为 |
 |---|---|

@@ -113,10 +113,10 @@ void write_fast(const char* path, bool bdf, const Fixture& input, bool by_record
     auto writer = fastbdf::Writer::create(path, info, {.non_finite = policy});
     if (by_record) {
         for (auto block : input.blocks)
-            writer.write_record(block);
+            writer.write_physical_record(block);
     }
     else
-        writer.write_signals(input.rows);
+        writer.write_physical(input.rows);
     writer.close();
 }
 

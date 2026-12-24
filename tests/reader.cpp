@@ -292,8 +292,8 @@ TEST_F(ReaderTest, ReadsNativeEdfCodesAcrossRecordsAndAtEof)
         info.add_signal({.label = "A", .sample_rate_hz = 9});
         auto writer = Writer::create(path, info);
         const std::array<std::int16_t, 9> codes{-32768, -100, -1, 0, 1, 7, 8, 9, 32767};
-        writer.write_record(codes);
-        writer.write_record(codes);
+        writer.write_digital_record(codes);
+        writer.write_digital_record(codes);
         writer.close();
         for (auto access : {FileAccess::positional, FileAccess::mapped}) {
             Reader reader(path, {.annotations = AnnotationMode::none, .access = access});
@@ -351,7 +351,7 @@ TEST_F(ReaderTest, RejectsInt16ForBdfBeforeResizingOrAdvancing)
         RecordingInfo info{.format = format};
         info.add_signal({.label = "A", .digital_range = DigitalRange{-10, 10}, .sample_rate_hz = 2});
         auto writer = Writer::create(path, info);
-        writer.write_record(std::array<std::int32_t, 2>{1, 2});
+        writer.write_digital_record(std::array<std::int32_t, 2>{1, 2});
         writer.close();
         Reader reader(path);
         std::vector<std::int16_t> out{42, 43, 44};
@@ -385,7 +385,7 @@ TEST_F(ReaderTest, CountsFractionalRateSamplesAtExactBoundaries)
     RecordingInfo info{.format = Format::edf, .record_duration = 2s};
     info.add_signal({.label = "A", .sample_rate_hz = 2.5});
     auto writer = Writer::create(path, info);
-    writer.write_record(std::array<std::int32_t, 5>{10, 11, 12, 13, 14});
+    writer.write_digital_record(std::array<std::int32_t, 5>{10, 11, 12, 13, 14});
     writer.close();
     Reader reader(path);
     EXPECT_EQ(reader.sample_count(0, {0s, 1s}), 3u);
@@ -514,7 +514,7 @@ TEST_F(ReaderTest, MappedAndPositionalReadsMatchThroughUnalignedRecordAndSimdTai
         for (int r = 0; r < 3; ++r) {
             for (std::size_t i = 0; i < record.size(); ++i)
                 record[i] = r * 2000 + static_cast<int>(i) - 2500;
-            writer.write_record(record);
+            writer.write_digital_record(record);
         }
         writer.close();
 
@@ -755,7 +755,7 @@ TEST_F(ReaderTest, SparseMixedRateWindowsAtNonzeroChannelAndRecordOffsets)
         std::array<std::int32_t, 106> samples;
         for (std::size_t i = 0; i < samples.size(); ++i)
             samples[i] = record * 1000 + static_cast<int>(i);
-        writer.write_record(samples);
+        writer.write_digital_record(samples);
     }
     writer.close();
 
@@ -813,7 +813,7 @@ TEST_F(ReaderTest, ReadsPartialAndFullRecordsOfOneSparseBdfChannel)
     for (int r = 0; r < 3; ++r) {
         for (int i = 0; i < 1024; ++i)
             record[i] = r * 1024 + i;
-        writer.write_record(record);
+        writer.write_digital_record(record);
     }
     writer.close();
 
@@ -903,8 +903,8 @@ TEST_F(ReaderTest, DenseWindowsKeepRowOrderAndCheckRecordEnd)
         info.add_signal({.label = label, .sample_rate_hz = 4});
     auto writer = Writer::create(path, info);
     const std::array<std::int32_t, 16> samples{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
-    writer.write_record(samples);
-    writer.write_record(samples);
+    writer.write_digital_record(samples);
+    writer.write_digital_record(samples);
     writer.close();
 
     Reader reader(path);
@@ -967,7 +967,7 @@ TEST_F(ReaderTest, RoundTripsPlusIdentificationFields)
     info.recording_additional = "setup_B  revision 3";
     info.add_signal({.label = "EEG", .sample_rate_hz = 1});
     auto writer = Writer::create(path, info);
-    writer.write_record(std::array<std::int16_t, 1>{42});
+    writer.write_digital_record(std::array<std::int16_t, 1>{42});
     writer.close();
 
     Reader reader(path);

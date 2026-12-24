@@ -28,6 +28,12 @@
   events. Its header declares zero records. Annotation-only EDF+ and BDF+
   files now default to a record duration of zero seconds.
 
+- C++ and Python `Writer` now accept `write_digital` and `write_physical`
+  for a channel or a batch. Use `write_digital_record` or `write_physical_record`
+  for one complete record. Use `write_mixed` for a batch containing both
+  digital codes and physical values. These replace `write_samples`, `write_signals`
+  and `write_record`. Packed writes and the one-shot `write` helper are unchanged.
+
 - Replace `Writer::finish()` with `close()` in C++ and `writer.finish()` with
   `writer.close()` in Python. Use `is_open()` in C++ or `writer.closed` in Python
   to check the file state. These replace `finished()` and `writer.finished`.

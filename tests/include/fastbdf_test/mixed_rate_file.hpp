@@ -37,7 +37,7 @@ inline void write_mixed_rate_file(const std::filesystem::path& path, fastbdf::Fo
                     values.push_back(record * 31 + static_cast<int>(i) - 40);
             }
         }
-        writer.write_record(values);
+        writer.write_digital_record(values);
     }
     writer.close();
 }

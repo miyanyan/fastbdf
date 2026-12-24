@@ -47,7 +47,7 @@ info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
 fp1_codes = np.array([-200, 0, 200, 400, 300, 100, 0, -100], dtype=np.int32)
 temp_codes = np.array([20, 21], dtype=np.int16)
 with fastbdf.Writer("python-example.bdf", info) as writer:
-    writer.write_signals([fp1_codes, temp_codes])
+    writer.write_digital([fp1_codes, temp_codes])
     writer.add_annotation(250_000_000, "stimulus")
 
 with fastbdf.Reader("python-example.bdf") as reader:
@@ -58,9 +58,9 @@ with fastbdf.Reader("python-example.bdf") as reader:
     assert reader.annotations == [(250_000_000, None, b"stimulus")]
 ```
 
-`write_signals([fp1_codes, temp_codes])` takes one aligned, C-contiguous 1-D NumPy array per channel in file order. Each record here takes four Fp1 samples and one Temp sample, so arrays of length eight and two supply two records. Each channel can use `int16` or `int32` digital codes, or `float32` or `float64` physical values. It checks every channel before writing. A partial record or unequal record counts raise an error before any record in the batch is written. Call it again at a record boundary to append more data. A multi-record call encodes and submits bounded chunks to the output stream, including the final partial chunk before returning. Use `flush()` when you need to flush the stream.
+`write_digital([fp1_codes, temp_codes])` takes one aligned, C-contiguous 1-D NumPy array per channel in file order. Each record here takes four Fp1 samples and one Temp sample, so arrays of length eight and two supply two records. Use `write_digital` for `int16` or `int32` codes and `write_physical` for `float32` or `float64` values. To combine calibrated EEG with digital status codes, call `writer.write_mixed([eeg, status])`. Each array keeps its own sample type. It checks every channel before writing. A partial record or unequal record counts raise an error before any record in the batch is written. Call it again at a record boundary to append more data. A multi-record call encodes and submits bounded chunks to the output stream, including the final partial chunk before returning. Use `flush()` when you need to flush the stream.
 
-When all channels share a sample rate and dtype, pass an aligned, C-contiguous NumPy matrix directly to `writer.write_signals(matrix)`. Its shape is `(channels, samples_per_channel)`, with one row per waveform channel in file order. Each row can span multiple whole records. For example, a `(64, 512)` matrix writes two records if each channel has 256 samples per record.
+When all channels share a sample rate and dtype, pass an aligned, C-contiguous NumPy matrix directly to `writer.write_digital(matrix)` or `writer.write_physical(matrix)`. Its shape is `(channels, samples_per_channel)`, with one row per waveform channel in file order. Each row can span multiple whole records. For example, a `(64, 512)` matrix writes two records if each channel has 256 samples per record.
 
 **Writing physical values.** For a device with a ±100 µV range, supply floating-point samples in µV and set `physical_range` explicitly. The default range is `(-1, 1)`. Values outside the range saturate at its endpoints. This example checks the round trip to within one EDF digital step.
 
@@ -72,7 +72,7 @@ samples_uv = np.array([-50.0, -12.5, 0.0, 37.5], dtype=np.float64)
 signal = fastbdf.Signal("EEG", sample_rate_hz=4, unit="uV", physical_range=(-100, 100))
 info = fastbdf.RecordingInfo([signal], format=fastbdf.Format.edf_plus)
 with fastbdf.Writer("physical.edf", info) as writer:
-    writer.write_record(samples_uv)
+    writer.write_physical_record(samples_uv)
 
 with fastbdf.Reader("physical.edf") as reader:
     result_uv = reader.read_physical("EEG")
@@ -97,7 +97,7 @@ If you configure waveform channels and write no samples or events, closing leave
 
 For annotation-only EDF+ and BDF+ files, the writer defaults to zero for `record_duration_ns` and creates records as you add events. Closing an empty file generates one timekeeping record.
 
-Pass `write_record` a flat array in channel order or, when every channel has the same sample count per record, a `(channels, samples_per_channel)` matrix. Inputs must be aligned and C-contiguous. Use `int16` or `int32` for digital codes and `float32` or `float64` for physical values in the file’s units. To write channel by channel, call `write_samples(samples)` in file order with one channel’s full record of samples each time.
+Pass `write_physical_record` or `write_digital_record` a flat array in channel order or, when every channel has the same sample count per record, a `(channels, samples_per_channel)` matrix. Inputs must be aligned and C-contiguous. Use `int16` or `int32` for digital codes and `float32` or `float64` for physical values in the file’s units. To write channel by channel, call `write_physical(samples)` or `write_digital(samples)` in file order with one channel’s full record of samples each time.
 
 By default, `fastbdf.NonFinitePolicy.reject` checks floating-point samples before encoding. If any sample is NaN or infinite, the writer raises an exception without writing any samples from that call.
 
@@ -135,8 +135,8 @@ signals = [
 ]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.edf_plus, record_duration_ns=500_000_000)
 with fastbdf.Writer("events.edf", info) as writer:
-    writer.write_samples(np.zeros(128, dtype=np.int32))
-    writer.write_samples(np.array([20], dtype=np.int16))
+    writer.write_digital(np.zeros(128, dtype=np.int32))
+    writer.write_digital(np.array([20], dtype=np.int16))
     writer.add_event(0.125, "刺激开始", duration_s=0.25)
 
 with fastbdf.Reader("events.edf") as reader:
@@ -166,7 +166,7 @@ info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
 status = np.zeros(1000, dtype=np.int32)
 status[5::10] = 7  # 100 one-sample pulses in the first second
 with fastbdf.Writer("triggers.bdf", info) as writer:
-    writer.write_signals([np.zeros_like(status), status])
+    writer.write_digital([np.zeros_like(status), status])
     writer.add_event(0.5, "note")  # optional BDF+ text annotation
 with fastbdf.Reader("triggers.bdf") as reader:
     codes = reader.read_digital("Status") & 0xffff

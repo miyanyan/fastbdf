@@ -101,13 +101,13 @@ void short_edf(const std::filesystem::path& dir)
     compare_writers(dir, "short", info,
                     {{-32768, -32767, 0, 32766, 32767, -10, -10, 10, 10}, {32767, 1, -1, 0, -32768, 9, -9, 10, -10}},
                     [&](Writer& w, int h) {
-                        w.write_samples(std::span(first).first(5));
-                        w.write_samples(std::span(first).subspan(5));
+                        w.write_digital(std::span(first).first(5));
+                        w.write_digital(std::span(first).subspan(5));
                         {
                             ASSERT_EQ(edfwrite_digital_short_samples(h, first.data()), 0) << "write short channels";
                             ASSERT_EQ(edfwrite_digital_short_samples(h, first.data() + 5), 0) << "write short channels";
                         }
-                        w.write_record(second);
+                        w.write_digital_record(second);
                         ASSERT_EQ(edf_blockwrite_digital_short_samples(h, second.data()), 0) << "write short block";
                     });
 }
@@ -131,7 +131,7 @@ void digital_bdf(const std::filesystem::path& dir)
         for (unsigned shift : {0u, 8u, 16u})
             packed.push_back(static_cast<std::byte>((static_cast<std::uint32_t>(code) >> shift) & 255));
     compare_writers(dir, "digital24", info, {clipped, packed_codes}, [&](Writer& w, int h) {
-        w.write_record(block);
+        w.write_digital_record(block);
         ASSERT_EQ(edf_blockwrite_digital_samples(h, block.data()), 0) << "write int block";
         w.write_packed_record(packed);
         ASSERT_EQ(edf_blockwrite_digital_3byte_samples(h, packed.data()), 0) << "write packed block";
@@ -170,14 +170,14 @@ void negative_gain(const std::filesystem::path& dir, Format fmt)
     reference[12] = -99;
     compare_writers(dir, "negative", info, {expected, expected},
                     [&](Writer& w, int h) {
-                        w.write_samples(std::span(samples).first(11));
-                        w.write_samples(std::span(samples).subspan(11));
+                        w.write_physical(std::span(samples).first(11));
+                        w.write_physical(std::span(samples).subspan(11));
                         {
                             ASSERT_EQ(edfwrite_physical_samples(h, samples.data()), 0) << "write physical channels";
                             ASSERT_EQ(edfwrite_physical_samples(h, samples.data() + 11), 0)
                                 << "write physical channels";
                         }
-                        w.write_record(samples);
+                        w.write_physical_record(samples);
                         ASSERT_EQ(edf_blockwrite_physical_samples(h, samples.data()), 0) << "write physical block";
                     },
                     {reference, reference});
