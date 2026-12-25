@@ -240,6 +240,21 @@ Writer 析构时会尝试调用 `close()`，即使正在因异常展开栈也会
 
 EDF+ 和 BDF+ 默认每条记录预留一个 120 字节的注释通道。需要更多空间时，在创建 Writer 前调大 `WriterOptions::annotation_bytes_per_signal`，例如设为 240。EDF+ 取 2 的倍数，BDF+ 取 3 的倍数。
 
+## 文件头匿名化
+
+```cpp
+#include <fastbdf/anonymize.hpp>
+
+void make_copy()
+{
+    fastbdf::anonymize("input.bdf", "copy.bdf");
+}
+```
+
+`anonymize` 只创建新文件，目标已存在时会报错。若要直接修改原文件，先关闭所有读写器，再调用 `fastbdf::anonymize_in_place("input.bdf")`。原地修改只写入 176 字节，无需扫描波形。写入中断可能导致文件头只更新一部分。
+
+两种方式均校验文件头和记录数，清除患者信息及录制信息，将开始时间的整秒部分设为 `2000-01-01 00:00:00`。Plus 文件保留亚秒偏移。波形、事件和采集中断均逐字节保留，适用于 EDF、BDF 及其连续和不连续 Plus 格式。分享前请另行检查通道标签、其他通道信息和事件文本中是否含有身份信息。
+
 ## 格式与兼容行为
 
 在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_digital` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select(fastbdf::bdf_status::label)` 和 `read_digital_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本事件。

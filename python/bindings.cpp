@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -21,6 +22,7 @@
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
+#include <fastbdf/anonymize.hpp>
 #include <fastbdf/python/recording_info.hpp>
 #include <fastbdf/reader.hpp>
 
@@ -363,6 +365,21 @@ bool use_narrow_dtype(nb::object dtype, nb::handle out, const char* narrow, cons
 
 NB_MODULE(fastbdf, m)
 {
+    m.def("anonymize", &fastbdf::anonymize, "source"_a, "destination"_a, nb::call_guard<nb::gil_scoped_release>(),
+          nb::sig("def anonymize(source: _Path, destination: _Path) -> None"),
+          "Create a new file with patient and recording IDs removed and the start reset to 2000-01-01 midnight. "
+          "Signal headers, subsecond timing and event text are preserved.");
+    m.def(
+        "anonymize",
+        [](const std::filesystem::path& source, bool inplace) {
+            if (!inplace) throw nb::value_error("Provide a destination or pass inplace=True");
+            nb::gil_scoped_release release;
+            fastbdf::anonymize_in_place(source);
+        },
+        "source"_a, nb::kw_only(), "inplace"_a.noconvert(),
+        nb::sig("def anonymize(source: _Path, *, inplace: Literal[True]) -> None"),
+        "Replace the original file's identification fields. Requires exclusive use. The edit is not atomic.");
+
     nb::class_<TimeRange>(m, "TimeRange", "Half-open elapsed time interval in seconds, including recording gaps.")
         .def(nb::new_([](double start_s, double stop_s) { return window_range(start_s, stop_s); }), "start_s"_a,
              "stop_s"_a)

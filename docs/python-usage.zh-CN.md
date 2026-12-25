@@ -156,6 +156,20 @@ with fastbdf.Reader("events.edf") as reader:
 
 EDF+ 和 BDF+ 默认在每条记录中为每个注释通道预留 120 字节，包含事件正文、时间信息和分隔符。每条事件都须完整放入一条记录的一个注释通道。写长注释时可以调大容量，例如 `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`。事件放不下时，`flush()`、`close()` 或正常退出 `with` 都会报错。
 
+## 文件头匿名化
+
+```python
+import fastbdf
+
+fastbdf.anonymize("input.edf", "copy.edf")
+```
+
+目标文件必须不存在。若要直接修改原文件，先关闭所有读写器，再调用 `fastbdf.anonymize("input.edf", inplace=True)`。原地写入没有原子性保证，中断时文件头可能只改了一部分。
+
+两种方式都会先校验文件头和记录数，再清除患者信息和录制信息（包括附加文本），将开始日期和时间的整秒部分设为 `2000-01-01 00:00:00`。Plus 格式用 `X` 填充未知标识。亚秒偏移、采集中断、波形和事件均逐字节保留，也适用于 EDF+D 和 BDF+D。
+
+**分享前请检查其余元数据。** 仅修改文件偏移 8 至 183 的字节。通道标签、其他通道信息和事件文本中仍可能含有身份信息。
+
 ## BDF 的 Status 触发通道
 
 在 BDF 或 BDF+ 的波形通道列表末尾添加 `Status`，每个采样点用一个有符号 24 位整数记录触发状态。BioSemi 约定低 16 位为触发码，高 8 位为系统状态。下面以 1000 Hz 写入一秒内的 100 个单采样点脉冲，同时用 BDF+ 文本标注记录一条备注。

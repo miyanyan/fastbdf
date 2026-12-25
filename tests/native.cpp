@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <list>
 #include <span>
@@ -149,6 +150,49 @@ protected:
 
     void SetUp() override { classic_fixture(path, GetParam()); }
 };
+
+std::string file_bytes(const fs::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(input), {}};
+}
+
+TEST_P(ClassicFormats, AnonymizesOnlyTheFixedIdentificationFields)
+{
+    const auto original = file_bytes(path);
+    const auto copy = temp.path() / "copy.dat";
+    anonymize(path, copy);
+    EXPECT_EQ(file_bytes(path), original);
+
+    auto expected = original;
+    expected.replace(8, 160, 160, ' ');
+    expected.replace(168, 16, "01.01.0000.00.00");
+    EXPECT_EQ(file_bytes(copy), expected);
+    anonymize_in_place(path);
+    EXPECT_EQ(file_bytes(path), expected);
+    const Reader reader(path);
+    EXPECT_TRUE(reader.header().patient.empty());
+    EXPECT_TRUE(reader.header().recording.empty());
+    EXPECT_EQ(reader.header().start, std::chrono::sys_days(std::chrono::year{2000} / 1 / 1));
+}
+
+TEST_P(ClassicFormats, AnonymizeRejectsExistingOutputsAndIncompleteInputs)
+{
+    const auto original = file_bytes(path);
+    const auto copy = temp.path() / "copy.dat";
+    std::ofstream(copy) << "keep";
+    EXPECT_THROW(anonymize(path, path), Error);
+    EXPECT_THROW(anonymize(path, copy), Error);
+    EXPECT_EQ(file_bytes(path), original);
+    EXPECT_EQ(file_bytes(copy), "keep");
+
+    fs::remove(copy);
+    fs::resize_file(path, original.size() - 1);
+    EXPECT_THROW(anonymize(path, copy), Error);
+    EXPECT_THROW(anonymize_in_place(path), Error);
+    EXPECT_FALSE(fs::exists(copy));
+    EXPECT_EQ(file_bytes(path), original.substr(0, original.size() - 1));
+}
 
 TEST_P(ClassicFormats, ReadsMetadataAndClippedPhysicalAndDigitalSamples)
 {

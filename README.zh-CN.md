@@ -259,6 +259,7 @@ C++ 的 `read_physical` 将标定后的物理值写入 `float` 或 `double` 缓�
 ## 文档
 
 - [Python API 与示例](docs/python-usage.zh-CN.md) · [C++ API 指南](docs/cpp-usage.md)
+- 文件头匿名化（[Python](docs/python-usage.zh-CN.md#文件头匿名化) · [C++](docs/cpp-usage.md#文件头匿名化)）
 - [跨库互操作与功能对照](docs/library-comparison.md) · [EDFlib 接口覆盖](docs/edflib-1.27.md)
 - [读取与翻页](docs/reader-performance.md) · [写入与批大小](docs/writer-performance.md)
 - [参与开发与运行测试（英文）](CONTRIBUTING.md) · [许可证](LICENSE)

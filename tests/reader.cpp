@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <fastbdf/anonymize.hpp>
 #include <fastbdf/detail/file_source.hpp>
 #include <fastbdf/reader.hpp>
 #include <fastbdf/writer.hpp>
@@ -103,6 +104,23 @@ protected:
     fastbdf_dev::TempDirectory temp;
     const fs::path path = temp.path() / "recording.edf";
 };
+
+TEST_F(ReaderTest, AnonymizeKeepsDiscontinuousTimingAndEvents)
+{
+    fixture(path);
+    anonymize_in_place(path);
+    const Reader reader(path);
+    const auto& header = reader.header();
+    EXPECT_EQ(header.patient, "X X X X");
+    EXPECT_EQ(header.recording, "Startdate 01-JAN-2000 X X X");
+    EXPECT_TRUE(header.patient_name.empty());
+    EXPECT_TRUE(header.birthdate.empty());
+    EXPECT_EQ(header.start, std::chrono::sys_days(std::chrono::year{2000} / 1 / 1) + 125ms);
+    EXPECT_TRUE(reader.discontinuous());
+    EXPECT_EQ(reader.record_start(1), 2s);
+    ASSERT_EQ(reader.annotations().size(), 1);
+    EXPECT_EQ(reader.annotations()[0].text, "\xc3\xa9");
+}
 
 TEST_F(ReaderTest, SelectResolvesOnlyUniqueLabelsAndPreservesOrder)
 {
