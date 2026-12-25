@@ -42,13 +42,13 @@ public:
     explicit FileSource(const std::filesystem::path& path)
     {
 #ifdef _WIN32
+        constexpr DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 #    if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP) && !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
-        constexpr auto open_file = CreateFileFromAppW;
+        handle_ = CreateFileFromAppW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED,
+                                     nullptr);
 #    else
-        constexpr auto open_file = CreateFileW;
+        handle_ = CreateFileW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
 #    endif
-        handle_ = open_file(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                            OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
         if (handle_ == INVALID_HANDLE_VALUE) fail("open", GetLastError());
 
         LARGE_INTEGER length;
