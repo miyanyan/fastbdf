@@ -23,6 +23,7 @@ import pyedflib
 from comparison.native import engine_pattern, native_engines
 
 ENGINES = ("fastbdf", "edfio", "pyEDFlib")
+COMMON_WORKLOADS = ("open", "first10s", "full", "digital64")
 PLUS_EVENTS = (
     (0.25, 0.125, "stimulus α"),
     (63.5, None, "marker"),
@@ -116,8 +117,8 @@ def read_events(engine, reader):
 
 
 def physical_buffers(engine, sizes):
-    # A window_into matrix has one width. Group unequal native lengths without
-    # resampling or padding the shorter channels.
+    # Keep channel-ordered views of the matrices so either API writes the
+    # same layout without padding, resampling or copying.
     if engine not in ("fastbdf", "fastbdf-mapped", "pyEDFlib"):
         return None
     channels = {}
@@ -133,7 +134,9 @@ def physical_buffers(engine, sizes):
     return rows, matrices
 
 
-def physical(engine, path, bdf, sizes, stop, full, with_events, groups, out):
+def physical(
+    engine, path, bdf, sizes, stop, full, with_events, groups, out, *, grouped=False
+):
     with open_reader(engine, path, bdf, full, groups) as reader:
         events = read_events(engine, reader) if with_events else ()
         if out is not None:
@@ -141,6 +144,10 @@ def physical(engine, path, bdf, sizes, stop, full, with_events, groups, out):
             if engine == "pyEDFlib":
                 for ch, row in enumerate(values):
                     reader.readsignal(ch, 0, len(row), row)
+            elif full and not grouped:
+                reader.read_physical(
+                    out=matrices[0][1] if len(matrices) == 1 else values
+                )
             else:
                 for channels, matrix in matrices:
                     reader.read_physical(
@@ -283,7 +290,8 @@ def native_reads(executable, path, repeats, requests, timings):
             ]
         elif row["repetition_index"]:
             timings[work].setdefault(name, []).append(round(row["real_time"]) / 1e6)
-    for work, cases in timings.items():
+    for work in COMMON_WORKLOADS:
+        cases = timings[work]
         expected = len(requests) if work == "digital64" else repeats
         for name in names:
             if len(cases[name]) != expected or min(cases[name]) < 0:
@@ -337,14 +345,16 @@ def python_reads(
     repeats,
 ):
     plus = bool(expected_events)
-    timings = {
-        work: {e: [] for e in engines}
-        for work in ("open", "first10s", "full", "digital64")
-    }
+    timings = {work: {e: [] for e in engines} for work in COMMON_WORKLOADS}
     for run in range(repeats + 1):
         measure(run, timings["open"], open_close, path, bdf, groups)
     for work in ("first10s", "full"):
         full = work == "full"
+        variants = [(timings[work], physical)]
+        fast = [e for e in engines if e in ("fastbdf", "fastbdf-mapped")]
+        if full and fast and len(set(counts)) > 1:
+            timings["full_grouped"] = {e: [] for e in fast}
+            variants.append((timings["full_grouped"], partial(physical, grouped=True)))
         stop = math.ceil((counts[0] // per_record[0]) * duration) if full else 10
         sizes = (
             counts
@@ -354,10 +364,10 @@ def python_reads(
                 for n, spr in zip(counts, per_record, strict=True)
             ]
         )
-        # In an isolated worker, prepare a reference once outside all timed reads.
+        # A single reader or a fastbdf-only control needs a separate reference.
         args = path, bdf, sizes, stop, full, plus, groups
         reference_rows = None
-        if len(engines) == 1:
+        if len(engines) == 1 or len(variants) > 1:
             with fastbdf.Reader(path) as reader:
                 reference_rows = reader.read_physical(
                     ids,
@@ -366,15 +376,16 @@ def python_reads(
                 )
         buffers = {e: physical_buffers(e, sizes) for e in engines}
         for run in range(repeats + 1):
-            outputs = measure(
-                run,
-                timings[work],
-                physical,
-                *args,
-                buffers=buffers,
-            )
-            check_physical(outputs, reference_rows, sizes, bounds, expected_events)
-            del outputs
+            for cases, operation in variants:
+                if len(variants) > 1:
+                    # A short write must not pass by reusing the other variant's data.
+                    for e in fast:
+                        for ch in ids:
+                            buffers[e][0][ch].fill(np.nan)
+                outputs = measure(run, cases, operation, *args, buffers=buffers)
+                check_physical(outputs, reference_rows, sizes, bounds, expected_events)
+                del outputs
+            variants.reverse()
         del reference_rows, buffers
 
     with ExitStack() as stack:

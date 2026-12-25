@@ -379,6 +379,10 @@ function recording(){
   }else if(dataset==="sleep-edf" && cases.MNE!=null){
     notes.push(tr("MNE opens one reader per sampling rate to preserve 1 Hz and 100 Hz samples.","MNE 按采样率分别打开文件，保留 1 Hz 和 100 Hz 的原始样本。"));
   }
+  if(state.work==="full" && file.times.full_grouped?.fastbdf!=null){
+    const grouped=formatTime(file.times.full_grouped.fastbdf);
+    notes.push(tr("fastbdf Python reads all channels in one call. Grouping by sample count took "+grouped+" ms.","fastbdf Python 一次读取所有通道。按采样点数分组读取用时 "+grouped+" ms。"));
+  }
   $("conditions").textContent=notes.join(" ");
   $("conditions").hidden=!notes.length;
   const colors=palette();
@@ -394,10 +398,11 @@ function publicCsv(){
   const csv=["platform,file,workload,reader,observation,time_ms,statistic,summary_ms,baseline,speedup"];
   for(const [work,cases] of Object.entries(file.observations)){
     const times=file.times[work];
-    const baseline=Object.keys(times).find(name=>displayName(name)===base);
+    const reference=work==="full_grouped"?file.times.full:times;
+    const baseline=Object.keys(reference).find(name=>displayName(name)===base);
     for(const [name,values] of Object.entries(cases)){
       values.forEach((ms,i)=>csv.push([platform,file.file,work,displayName(name),i+1,ms,
-        work==="digital64"?"p95":"median",times[name],base,times[baseline]/times[name]].join(",")));
+        work==="digital64"?"p95":"median",times[name],base,reference[baseline]/times[name]].join(",")));
     }
   }
   save(csv,"fastbdf-"+platform+"-"+dataset+".csv");

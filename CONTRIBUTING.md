@@ -184,7 +184,7 @@ For files in `build/public-fixtures/`, use `$env:FASTBDF_BENCHMARK_DATA = (Resol
 
 | `--suite` | What it measures |
 | --- | --- |
-| `libraries` | Compares fastbdf Python, edfio and pyEDFlib. Public recordings also run MNE, fastbdf C++, its mapped mode, EDFlib and optionally BioSig. Each uses nine repetitions for open and waveform reads and 240 individual requests for random-read P95. |
+| `libraries` | Compares fastbdf Python, edfio and pyEDFlib. Public recordings also run MNE, fastbdf C++, its mapped mode, EDFlib and optionally BioSig. On mixed-rate recordings, compare Python's single-call `full` with [`full_grouped`](benchmarks/comparison/README.md#reusing-python-buffers-at-different-sample-rates). Each uses nine repetitions for open and waveform reads and 240 individual requests for random-read P95. |
 | `native` | Google Benchmark compares C++ and EDFlib over seven interleaved repetitions. |
 | `python-mne` | Python fastbdf and MNE read EEG in volts. Reports window latency, full-read time and peak process memory. |
 | `mne` | C++ fastbdf and MNE read the same generated EDF+ and BDF+ files and verify every sample in volts. |

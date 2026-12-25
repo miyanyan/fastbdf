@@ -53,14 +53,16 @@ MNE exports through edfio. The waveform checks accept classic or continuous Plus
 
 The [native driver](../bench.cpp) uses Google Benchmark and the [Python driver](../library_reads.py) uses `perf_counter_ns`. Each file and reader configuration runs in a separate process. Open, preview and full-read bars use nine measurements after one warm-up. Random access uses the same 240 requests per file. All samples are checked outside timing. The original files are read only. The write link opens synthetic results for the matching format.
 
-- fastbdf C++ accepts rows of different lengths in one call. The Python adapter groups channels by sample count to fill rectangular arrays. Both preserve native sample rates.
+- For `full`, fastbdf C++ and Python each read all channels in one call. Python supplies a preallocated matrix for equal lengths and a list of row views for mixed lengths. The 10-second Python preview still uses one window per group of equal lengths.
 - MNE opens one Raw object per rate, converts physical units back to the original scale and recovers digital codes from file calibration for random reads.
 - BioSig enables the Status channel explicitly. It reads whole records on a common grid and extracts native sample positions. Its random reads use a fully decoded cache because BioSig 3.0.2 failed on nonsequential Sleep-EDF reads.
 - pyEDFlib fills preallocated arrays with `readsignal` and `read_digital_signal`.
 
 ### Reusing Python buffers at different sample rates
 
-The public charts group Sleep-EDF channels into two matrices by sample count. The separate full-read comparison in the README uses the same preallocated `float64` buffers on both versions. With v0.0.2, the driver calls `read_physical_window_into` once per matrix. With [9135235](https://github.com/miyanyan/fastbdf/commit/913523555c278c8baa93e2ab2fb673080d2d3a28), it passes all seven row views to one `reader.read_physical(out=rows)` call. This preserves each channel's sample rate.
+Run `pixi run --locked -e mne benchmark-public --suite libraries` to measure both Python approaches on Sleep-EDF. In `build/mne-bench/results/public.json`, compare `files.sleep-edf.summary_ms.full` with `full_grouped` for the same reader (`fastbdf` or `fastbdf-mapped`). Individual timings are in `observations_ms`. The grouped control calls the window API once per distinct sample count. Both variants reuse the same arrays. The driver reverses their order each round, fills the arrays with NaNs before each read and checks every channel afterwards. Only open, read and close are timed. BioSemi has one sample count, so it has no grouped control. The CSV uses the selected full-read baseline for both approaches.
+
+The [archived public results](../../docs/results/) used grouped reads for Python. The README's separate version comparison used the same preallocated `float64` layout on both versions. With v0.0.2, the driver calls `read_physical_window_into` once per matrix. With [9135235](https://github.com/miyanyan/fastbdf/commit/913523555c278c8baa93e2ab2fb673080d2d3a28), it passes all seven row views to one `reader.read_physical(out=rows)` call. This preserves each channel's sample rate.
 
 We used `physical_buffers` from the [Python driver](../library_reads.py) and timed open, full read and close with the default positional reader and a warm file cache. On a Ryzen 7 9700X we reversed the run order between batches. Each of four batches included one warm-up and nine timed reads per configuration. We verified that all three configurations returned identical samples.
 
