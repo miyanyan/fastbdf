@@ -55,6 +55,10 @@ reader.read_digital(channel, window, codes);
 
 窗口会跳过采集间断，在文件尾截短。样本数量无法证明时间连续。需要恢复实际时间时，先用 `sample_index_at_or_after(channel, window.begin)` 找到首个样本下标，再用 `sample_time` 查询各点时间。按样本下标读取并允许短读时，使用 `read_physical_at` 或 `read_digital_at`。
 
+## 在 UWP 应用中打开文件
+
+从 Windows 10 版本 1803 起，UWP 应用可以用 `Reader` 打开应用有权访问的本地文件。请传入完整路径，例如应用的 `LocalFolder` 中的文件路径。UWP 构建使用 [`CreateFileFromAppW`](https://learn.microsoft.com/windows/win32/api/fileapifromapp/nf-fileapifromapp-createfilefromappw)，Windows 桌面应用仍使用 `CreateFileW`。两种构建都支持按偏移读取和只读内存映射。
+
 ## 读取混合采样率的波形
 
 `Reader(path)` 默认使用 `FileAccess::positional`，始终按文件偏移读取。反复读取已录完文件中的短片段时，可使用 `fastbdf::Reader reader(path, {.access = fastbdf::FileAccess::mapped});`。第二个参数是 `fastbdf::ReaderOptions`。`access` 选择文件访问方式，`annotations` 控制注释的加载时机，默认使用 `AnnotationMode::lazy`。映射模式在构造时建立只读内存映射，若失败会抛出异常。读取波形时从经过边界检查的映射区直接解码到输出，无需先复制原始字节。输出由调用方持有，在 Reader 销毁后仍然有效。请在 Reader 存续期间保持文件内容和长度不变。
