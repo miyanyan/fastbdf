@@ -30,7 +30,13 @@ pixi run --locked init
 pixi run --locked test
 ```
 
-Add new headers to the `HEADERS` file set in `CMakeLists.txt` so CMake installs them.
+CMake automatically installs all `.hpp` files under `include/fastbdf/`.
+After configuring the `dev` preset, run the same standalone header check as CI.
+It compiles each header in its own translation unit, including those in `detail/`.
+
+```sh
+pixi run --locked cmake --build --preset dev --target fastbdf_verify_interface_header_sets
+```
 
 For a shorter edit-and-test cycle after the first build, rebuild and filter CTest by test name. This example exercises the writer's annotation channel positions.
 

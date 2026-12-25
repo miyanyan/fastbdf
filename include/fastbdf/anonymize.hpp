@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -12,8 +13,9 @@
 #include <vector>
 
 #include <fastbdf/detail/file_source.hpp>
+#include <fastbdf/detail/header_layout.hpp>
 #include <fastbdf/detail/read_header.hpp>
-#include <fastbdf/detail/write_header.hpp>
+#include <fastbdf/types.hpp>
 
 namespace fastbdf
 {
@@ -44,8 +46,9 @@ inline std::string anonymous_identification(const auto& file)
 try {
     const auto format = read_header(file, RecordCountPolicy::strict).info.format;
     const bool plus = format == Format::edf_plus || format == Format::bdf_plus;
-    return field(plus ? "X X X X" : "", fixed_header::patient.width) +
-           field(plus ? "Startdate 01-JAN-2000 X X X" : "", fixed_header::recording.width) + "01.01.00" + "00.00.00";
+    return fixed_header::patient.encode(plus ? "X X X X" : "") +
+           fixed_header::recording.encode(plus ? "Startdate 01-JAN-2000 X X X" : "") +
+           fixed_header::start_date.encode("01.01.00") + fixed_header::start_time.encode("00.00.00");
 }
 catch (const Error& error) {
     if (error.code() == Errc::io) throw;

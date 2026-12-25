@@ -3,16 +3,22 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <ios>
 #include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 #include <fastbdf/detail/header_layout.hpp>
 #include <fastbdf/detail/record_duration.hpp>
 #include <fastbdf/detail/time.hpp>
+#include <fastbdf/types.hpp>
 
 namespace fastbdf::detail
 {
@@ -27,15 +33,6 @@ struct WriteLayout
     std::size_t annotation_index{};
     bool plus{};
 };
-
-inline std::string field(std::string value, std::size_t width)
-{
-    if (value.size() > width) throw Error("EDF header field exceeds fixed width");
-    for (unsigned char c : value)
-        if (c < 32 || c > 126) throw Error("EDF header fields must be printable ASCII");
-    value.resize(width, ' ');
-    return value;
-}
 
 inline std::string decimal(double value)
 {
@@ -179,7 +176,7 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     h.replace(fixed_header::version.offset, fixed_header::version.width,
               is_bdf(info.format) ? bdf_version : edf_version);
     auto put = [&](HeaderField spec, std::string value) {
-        h.replace(spec.offset, spec.width, field(std::move(value), spec.width));
+        h.replace(spec.offset, spec.width, spec.encode(std::move(value)));
     };
 
     std::string patient = info.patient;
@@ -212,8 +209,7 @@ inline std::string encode_header(const RecordingInfo& info, const WriterOptions&
     std::size_t index = 0;
     auto write_signal = [&](const SignalSpec& signal) {
         auto put_field = [&](HeaderField spec, std::string value) {
-            h.replace(fixed_header::size + spec.column_offset(ns, index), spec.width,
-                      field(std::move(value), spec.width));
+            h.replace(fixed_header::size + spec.column_offset(ns, index), spec.width, spec.encode(std::move(value)));
         };
         put_field(signal_header::label, signal.label);
         put_field(signal_header::transducer, signal.transducer);

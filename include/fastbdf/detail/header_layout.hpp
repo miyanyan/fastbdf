@@ -2,7 +2,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
+
+#include <fastbdf/types.hpp>
 
 namespace fastbdf::detail
 {
@@ -15,6 +18,15 @@ struct HeaderField
     constexpr std::size_t end() const { return offset + width; }
 
     constexpr std::string_view read(std::string_view header) const { return header.substr(offset, width); }
+
+    std::string encode(std::string value) const
+    {
+        if (value.size() > width) throw Error("EDF header field exceeds fixed width");
+        for (unsigned char c : value)
+            if (c < 32 || c > 126) throw Error("EDF header fields must be printable ASCII");
+        value.resize(width, ' ');
+        return value;
+    }
 
     // Signal fields are stored column by column, with one entry per signal.
     constexpr std::size_t column_offset(std::size_t signals, std::size_t index) const
