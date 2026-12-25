@@ -683,6 +683,10 @@ TEST_P(AnnotationPositions, StreamsQueuedAndLateEventsAcrossBatches)
     for (char c = 'a'; c <= 'g'; ++c)
         writer.add_annotation({{}, {}, std::string((c - 'a') % 2 ? 27 : 22, c)});
     const std::array<std::int16_t, 6> channel{1, 2, 3, 4, 5, 6};
+    // Reject mismatched record counts without consuming the queued annotations.
+    const std::array<Writer::SignalSamples, 2> incomplete{std::span{channel}, std::span{channel}.first(3)};
+    EXPECT_THROW(writer.write_mixed(incomplete), Error);
+    EXPECT_EQ(writer.records_written(), 0u);
     writer.write_digital(std::array{channel, channel});
     EXPECT_THROW(writer.flush(), Error);
     EXPECT_NE(contents(path).find(std::string(27, 'd')), std::string::npos);
