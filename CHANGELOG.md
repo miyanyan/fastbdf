@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Breaking changes to Plus annotations
+
+| 0.1.0 | New API |
+| --- | --- |
+| C++ `WriteMetadata::events` | `WriteMetadata::annotations` |
+| Python `fastbdf.write(..., events=...)` | `fastbdf.write(..., annotations=...)` |
+| `fastbdf.Event` and `reader.events` | `fastbdf.Annotation` and `reader.annotations` (seconds, UTF-8 text) |
+| `writer.add_event(0.5, "mark")` | `writer.add_annotation(onset_s=0.5, text="mark")` |
+| `reader.annotations` | `reader.annotations_ns` (`fastbdf.AnnotationNS` with integer nanoseconds and bytes) |
+| `writer.add_annotation(500_000_000, "mark")` | `writer.add_annotation_ns(500_000_000, "mark")` |
+
+Python `add_annotation` now requires keyword arguments so an old positional
+nanosecond offset cannot silently become seconds. C++ still uses
+`std::chrono::nanoseconds`. The on-disk format is unchanged.
+
 ## 0.1.0
 
 This release changes the C++ and Python APIs for reading and writing recordings.

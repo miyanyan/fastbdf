@@ -262,30 +262,31 @@ void bind_sample_writes(nb::class_<PythonWriter>& cls)
 
 using Packed = Input<std::uint8_t, nb::ndim<1>>;
 
-std::chrono::nanoseconds event_time(double seconds)
+std::chrono::nanoseconds annotation_time(double seconds)
 {
     const auto ns = std::round(static_cast<long double>(seconds) * 1'000'000'000);
     if (!(ns >= -0x1p63L && ns < 0x1p63L))
-        throw nb::value_error("Event time must be finite and fit in signed 64-bit nanoseconds");
+        throw nb::value_error("Annotation time must be finite and fit in signed 64-bit nanoseconds");
     return std::chrono::nanoseconds{static_cast<std::int64_t>(ns)};
 }
 
-Annotation make_event(double onset_s, std::string text, std::optional<double> duration_s = {})
+Annotation make_annotation(double onset_s, std::string text, std::optional<double> duration_s = {})
 {
-    Annotation event{.onset = event_time(onset_s), .text = std::move(text)};
+    Annotation annotation{.onset = annotation_time(onset_s), .text = std::move(text)};
     if (duration_s) {
         if (*duration_s < 0) throw nb::value_error("duration_s must be nonnegative");
-        event.duration = event_time(*duration_s);
+        annotation.duration = annotation_time(*duration_s);
     }
-    return event;
+    return annotation;
 }
 
-using EventInput = std::variant<std::pair<double, std::string>, std::tuple<double, std::optional<double>, std::string>>;
+using AnnotationInput =
+    std::variant<std::pair<double, std::string>, std::tuple<double, std::optional<double>, std::string>>;
 using RecordingArray = nb::ndarray<nb::numpy, nb::ro, nb::c_contig, nb::device::cpu>;
 
 void write_recording(const std::filesystem::path& path, const RecordingArray& data, double sample_rate_hz,
-                     std::optional<std::vector<std::string>> labels, std::string unit, std::vector<EventInput> events,
-                     std::optional<Format> format, nb::object start)
+                     std::optional<std::vector<std::string>> labels, std::string unit,
+                     std::vector<AnnotationInput> annotations, std::optional<Format> format, nb::object start)
 {
     if (data.ndim() != 1 && data.ndim() != 2)
         throw nb::value_error("Expected a single channel or a (channels, samples) matrix");
@@ -294,13 +295,13 @@ void write_recording(const std::filesystem::path& path, const RecordingArray& da
     if (labels && labels->empty()) throw nb::value_error("Expected one label per channel");
     WriteMetadata metadata{.unit = std::move(unit), .format = format, .start = recording_start(start)};
     if (labels) metadata.labels = std::move(*labels);
-    metadata.events.reserve(events.size());
-    for (auto& input : events) {
+    metadata.annotations.reserve(annotations.size());
+    for (auto& input : annotations) {
         if (auto pair = std::get_if<0>(&input))
-            metadata.events.push_back(make_event(pair->first, std::move(pair->second)));
+            metadata.annotations.push_back(make_annotation(pair->first, std::move(pair->second)));
         else {
             auto& [onset, duration, text] = std::get<1>(input);
-            metadata.events.push_back(make_event(onset, std::move(text), duration));
+            metadata.annotations.push_back(make_annotation(onset, std::move(text), duration));
         }
     }
     with_sample_type(data.dtype(), [&]<class T>() {
@@ -390,12 +391,12 @@ void bind_writer(nb::module_& m)
             "__exit__", [](PythonWriter& self, nb::handle type, nb::handle, nb::handle) { self.exit(type); },
             "exc_type"_a.none(), "exc_value"_a.none(), "traceback"_a.none())
         .def("close", &PythonWriter::close,
-             "Check for pending events and finalize the record count, then close. Safe to repeat. "
-             "A waveform recording with no samples or events closes with zero records.")
+             "Check for pending annotations and finalize the record count, then close. Safe to repeat. "
+             "A waveform recording with no samples or annotations closes with zero records.")
         .def(
             "flush", [](PythonWriter& self) { self.get().flush(); },
-            "Flush complete records and events. The header count stays unknown until close(). "
-            "If events still need space, raise RuntimeError and keep them for subsequent records.")
+            "Flush complete records and annotations. The header count stays unknown until close(). "
+            "If annotations still need space, raise RuntimeError and keep them for subsequent records.")
         .def_prop_ro(
             "info",
             [](PythonWriter& self) {
@@ -419,35 +420,37 @@ void bind_writer(nb::module_& m)
             "data"_a.noconvert(), "Write consecutive complete records of packed little-endian waveform bytes.")
         .def(
             "add_annotation",
+            [](PythonWriter& self, double onset_s, nb::str text, std::optional<double> duration_s) {
+                auto annotation = make_annotation(onset_s, nb::cast<std::string>(text), duration_s);
+                if (!std::ranges::all_of(annotation.text, detail::valid_annotation_byte))
+                    throw nb::value_error("Annotation text contains a forbidden control character");
+                self.get().add_annotation(std::move(annotation));
+            },
+            nb::kw_only(), "onset_s"_a, "text"_a, "duration_s"_a = nb::none(),
+            "Add a UTF-8 annotation in seconds relative to recording start, rounded to the nearest nanosecond.")
+        .def(
+            "add_annotation_ns",
             [](PythonWriter& self, std::int64_t onset_ns, nb::object text, std::optional<std::int64_t> duration_ns) {
-                Annotation event{.onset = std::chrono::nanoseconds{onset_ns}};
-                if (duration_ns) event.duration = std::chrono::nanoseconds{*duration_ns};
+                Annotation annotation{.onset = std::chrono::nanoseconds{onset_ns}};
+                if (duration_ns) annotation.duration = std::chrono::nanoseconds{*duration_ns};
 
                 if (nb::isinstance<nb::bytes>(text)) {
                     auto raw = nb::borrow<nb::bytes>(text);
-                    event.text.assign(raw.c_str(), raw.size());
+                    annotation.text.assign(raw.c_str(), raw.size());
                 }
                 else if (nb::isinstance<nb::str>(text))
-                    event.text = nb::cast<std::string>(text);
+                    annotation.text = nb::cast<std::string>(text);
                 else
                     throw nb::type_error("Annotation text must be str or bytes");
 
-                self.get().add_annotation(std::move(event));
+                self.get().add_annotation(std::move(annotation));
             },
             "onset_ns"_a, "text"_a, nb::kw_only(), "duration_ns"_a = nb::none(),
-            nb::sig("def add_annotation(self, onset_ns: int, text: str | bytes, *, duration_ns: int | None = None) -> "
-                    "None"),
-            "Add a Plus event. Times are nanoseconds relative to the recording start; str is encoded as UTF-8.")
-        .def(
-            "add_event",
-            [](PythonWriter& self, double onset_s, nb::str text, std::optional<double> duration_s) {
-                auto event = make_event(onset_s, nb::cast<std::string>(text), duration_s);
-                if (!std::ranges::all_of(event.text, detail::valid_annotation_byte))
-                    throw nb::value_error("Event text contains a control character forbidden in EDF+ annotations");
-                self.get().add_annotation(std::move(event));
-            },
-            "onset_s"_a, "text"_a, nb::kw_only(), "duration_s"_a = nb::none(),
-            "Add a UTF-8 Plus event in seconds relative to recording start, rounded to the nearest nanosecond.");
+            nb::sig(
+                "def add_annotation_ns(self, onset_ns: int, text: str | bytes, *, duration_ns: int | None = None) -> "
+                "None"),
+            "Add an annotation in integer nanoseconds relative to recording start. "
+            "Pass raw bytes or a string to encode as UTF-8.");
 
     bind_sample_writes<std::int16_t>(cls);
     bind_sample_writes<std::int32_t>(cls);
@@ -468,15 +471,16 @@ void bind_writer(nb::module_& m)
              "Append channels with different sample kinds. Integer rows contain codes and floating rows contain "
              "physical values.");
 
-    m.def("write", &write_recording, "path"_a, "data"_a, nb::kw_only(), "sample_rate_hz"_a, "labels"_a = nb::none(),
-          "unit"_a = "", "events"_a = nb::tuple(), "format"_a = nb::none(), "start"_a = nb::none(),
-          nb::sig("def write(path: _Path, data: numpy.typing.NDArray[numpy.int16 | numpy.int32 | numpy.float32 | "
-                  "numpy.float64], *, sample_rate_hz: float, labels: collections.abc.Sequence[str] | None = None, "
-                  "unit: str = '', events: collections.abc.Sequence[tuple[float, str] | tuple[float, float | None, "
-                  "str]] = (), "
-                  "format: fastbdf.Format | None = None, start: datetime.datetime | int | None = None) -> None"),
-          "Create or overwrite a recording from one channel or a (channels, samples) NumPy matrix. "
-          "Use digital integers or physical floats. The .edf and .bdf extensions select EDF+ and BDF+. "
-          "Supply whole records using Writer's default duration and annotation capacity. "
-          "Events are (onset_s, text) or (onset_s, duration_s, text).");
+    m.def(
+        "write", &write_recording, "path"_a, "data"_a, nb::kw_only(), "sample_rate_hz"_a, "labels"_a = nb::none(),
+        "unit"_a = "", "annotations"_a = nb::tuple(), "format"_a = nb::none(), "start"_a = nb::none(),
+        nb::sig("def write(path: _Path, data: numpy.typing.NDArray[numpy.int16 | numpy.int32 | numpy.float32 | "
+                "numpy.float64], *, sample_rate_hz: float, labels: collections.abc.Sequence[str] | None = None, "
+                "unit: str = '', annotations: collections.abc.Sequence[tuple[float, str] | tuple[float, float | None, "
+                "str]] = (), "
+                "format: fastbdf.Format | None = None, start: datetime.datetime | int | None = None) -> None"),
+        "Create or overwrite a recording from one channel or a (channels, samples) NumPy matrix. "
+        "Use digital integers or physical floats. The .edf and .bdf extensions select EDF+ and BDF+. "
+        "Supply whole records using Writer's default duration and annotation capacity. "
+        "Annotations are (onset_s, text) or (onset_s, duration_s, text).");
 }

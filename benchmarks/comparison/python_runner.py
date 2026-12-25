@@ -88,13 +88,11 @@ def digital64(name, reader, channel, start, out):
 
 
 def events(name, reader):
-    if name == "fastbdf Python":
-        return list(reader.events)
+    if name in ("fastbdf Python", "edfio"):
+        return list(reader.annotations)
     if name == "MNE":
         a = reader.annotations
         return list(zip(a.onset, a.duration, a.description, strict=True))
-    if name == "edfio":
-        return list(reader.annotations)
     return list(zip(*reader.readAnnotations(), strict=True))
 
 

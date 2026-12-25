@@ -31,8 +31,14 @@ def check_reader(path: Path) -> None:
         assert_type(reader.signals[0].samples_per_record, int)
         assert_type(reader.signals[0].sample_rate_hz, float)
         assert_type(reader.header.ignored_tail_bytes, int)
-        assert_type(reader.events[0].duration_s, float | None)
-        assert_type(reader.annotations[0], tuple[int, int | None, bytes])
+        assert_type(reader.annotations, list[fastbdf.Annotation])
+        assert_type(reader.annotations[0].onset_s, float)
+        assert_type(reader.annotations[0].duration_s, float | None)
+        assert_type(reader.annotations[0].text, str)
+        assert_type(reader.annotations_ns, list[fastbdf.AnnotationNS])
+        assert_type(reader.annotations_ns[0].onset_ns, int)
+        assert_type(reader.annotations_ns[0].duration_ns, int | None)
+        assert_type(reader.annotations_ns[0].text, bytes)
         window = fastbdf.TimeRange(0, 1)
         exact = fastbdf.TimeRange.from_ns(0, 100)
         samples = fastbdf.SampleRange(0, 32)
@@ -90,7 +96,7 @@ def check_writer(path: Path) -> None:
         sample_rate_hz=4,
         labels=["A", "B"],
         unit="uV",
-        events=[(0, "start"), fastbdf.Event(1, 0.25, "stimulus")],
+        annotations=[(0, "start"), fastbdf.Annotation(1, 0.25, "stimulus")],
         format=fastbdf.Format.edf_plus,
         start=datetime(2024, 1, 1),
     )
@@ -126,8 +132,8 @@ def check_writer(path: Path) -> None:
         values: NDArray[np.float32] = np.zeros(4, np.float32)
         writer.write_physical(codes)  # type: ignore[arg-type]
         writer.write_digital(values)  # type: ignore[arg-type]
-        writer.add_annotation(0, b"start")
-        writer.add_event(0.25, "stimulus", duration_s=0.5)
+        writer.add_annotation_ns(0, b"start")
+        writer.add_annotation(onset_s=0.25, text="stimulus", duration_s=0.5)
         assert_type(writer.records_written, int)
         assert_type(writer.closed, bool)
     assert_type(writer.close(), None)
@@ -163,11 +169,14 @@ def check_rejections(
     reader.read_digital([0], as_list=True, out=codes)  # type: ignore[call-overload]
     physical = np.empty(8, np.float32)
     reader.read_digital(0, out=physical)  # type: ignore[arg-type]
-    writer.add_event(0, b"start")  # type: ignore[arg-type]
-    writer.add_annotation(0, 123)  # type: ignore[arg-type]
+    writer.add_annotation(onset_s=0, text=b"start")  # type: ignore[arg-type]
+    writer.add_annotation(0, "start")  # type: ignore[call-arg]
+    writer.add_annotation_ns(0.25, "start")  # type: ignore[arg-type]
+    writer.add_annotation_ns(0, 123)  # type: ignore[arg-type]
     unsupported: NDArray[np.uint32] = np.zeros(4, np.uint32)
     fastbdf.write("bad.edf", unsupported, sample_rate_hz=4)  # type: ignore[arg-type]
     fastbdf.write("bad.edf", codes)  # type: ignore[call-arg]
-    fastbdf.write("bad.edf", codes, sample_rate_hz=4, events=[(0, b"x")])  # type: ignore[list-item]
+    fastbdf.write("bad.edf", codes, sample_rate_hz=4, annotations=[(0, b"x")])  # type: ignore[list-item]
+    fastbdf.write("bad.edf", codes, sample_rate_hz=4, annotations=reader.annotations_ns)  # type: ignore[arg-type]
     writer.write_digital([unsupported])  # type: ignore[list-item]
     writer.write_digital(unsupported.reshape(2, 2))  # type: ignore[arg-type]

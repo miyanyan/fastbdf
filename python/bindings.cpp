@@ -48,7 +48,7 @@ std::size_t channel_id(const Reader& reader, const Channel& channel)
     return reader.select(std::get<std::string>(channel));
 }
 
-// The caller keeps the shared reader alive while lazy event parsing performs file I/O.
+// The caller keeps the shared reader alive while lazy annotation parsing performs file I/O.
 const std::vector<Annotation>& read_annotations(const Reader& reader)
 {
     nb::gil_scoped_release release;
@@ -368,7 +368,7 @@ NB_MODULE(fastbdf, m)
     m.def("anonymize", &fastbdf::anonymize, "source"_a, "destination"_a, nb::call_guard<nb::gil_scoped_release>(),
           nb::sig("def anonymize(source: _Path, destination: _Path) -> None"),
           "Create a new file with patient and recording IDs removed and the start reset to 2000-01-01 midnight. "
-          "Signal headers, subsecond timing and event text are preserved.");
+          "Signal headers, subsecond timing and annotation text are preserved.");
     m.def(
         "anonymize",
         [](const std::filesystem::path& source, bool inplace) {
@@ -452,15 +452,17 @@ NB_MODULE(fastbdf, m)
 
     bind_writer(m);
 
-    auto event_type = nb::module_::import_("collections")
-                          .attr("namedtuple")("Event", "onset_s duration_s text", "module"_a = "fastbdf");
-    m.attr("Event") = event_type;
+    nb::object namedtuple = nb::module_::import_("collections").attr("namedtuple");
+    auto annotation_type = namedtuple("Annotation", "onset_s duration_s text", "module"_a = "fastbdf");
+    auto annotation_ns_type = namedtuple("AnnotationNS", "onset_ns duration_ns text", "module"_a = "fastbdf");
+    m.attr("Annotation") = annotation_type;
+    m.attr("AnnotationNS") = annotation_ns_type;
 
     nb::class_<PythonReader> cls(m, "Reader");
     cls.def(nb::init<const std::filesystem::path&, AnnotationMode, bool, RecordCountPolicy>(), "path"_a,
             "annotation_mode"_a = ReaderOptions{}.annotations, nb::kw_only(), "mapped"_a = false,
             "record_count_policy"_a = RecordCountPolicy::strict,
-            "Events are parsed on first access to annotations or events by default. "
+            "By default, the first access to annotations or annotations_ns parses and caches the annotations. "
             "Use annotation_mode=AnnotationMode.all to parse them at open. "
             "mapped=False (default) reads by file offset. Set mapped=True to create a read-only memory mapping "
             "at open. Keep the file unchanged until close(). Set record_count_policy=RecordCountPolicy.infer "
@@ -491,34 +493,36 @@ NB_MODULE(fastbdf, m)
             "Annotation channels are excluded.")
         .def_prop_ro(
             "annotations",
-            [](const PythonReader& self) {
+            [annotation_type](const PythonReader& self) {
                 auto reader = self.get();
-                nb::list events;
-                for (const auto& event : read_annotations(*reader)) {
-                    auto duration = event.duration ? nb::cast(event.duration->count()) : nb::none();
-                    events.append(
-                        nb::make_tuple(event.onset.count(), duration, nb::bytes(event.text.data(), event.text.size())));
+                nb::list annotations;
+                for (const auto& annotation : read_annotations(*reader)) {
+                    const auto onset = std::chrono::duration<double>(annotation.onset).count();
+                    auto duration = annotation.duration
+                                        ? nb::cast(std::chrono::duration<double>(*annotation.duration).count())
+                                        : nb::none();
+                    auto text = nb::bytes(annotation.text.data(), annotation.text.size()).attr("decode")("utf-8");
+                    annotations.append(annotation_type(onset, duration, text));
                 }
-                return events;
+                return annotations;
             },
-            nb::sig("def annotations(self) -> list[tuple[int, int | None, bytes]]"),
-            "List of (onset_ns, duration_ns_or_None, text_bytes).")
+            nb::sig("def annotations(self) -> list[fastbdf.Annotation]"),
+            "List of Annotation(onset_s, duration_s, text) with strict UTF-8 decoding. "
+            "Use annotations_ns for integer nanoseconds and raw bytes.")
         .def_prop_ro(
-            "events",
-            [event_type](const PythonReader& self) {
+            "annotations_ns",
+            [annotation_ns_type](const PythonReader& self) {
                 auto reader = self.get();
-                nb::list events;
-                for (const auto& event : read_annotations(*reader)) {
-                    const auto onset = std::chrono::duration<double>(event.onset).count();
-                    auto duration =
-                        event.duration ? nb::cast(std::chrono::duration<double>(*event.duration).count()) : nb::none();
-                    auto text = nb::bytes(event.text.data(), event.text.size()).attr("decode")("utf-8");
-                    events.append(event_type(onset, duration, text));
+                nb::list annotations;
+                for (const auto& annotation : read_annotations(*reader)) {
+                    auto duration = annotation.duration ? nb::cast(annotation.duration->count()) : nb::none();
+                    auto text = nb::bytes(annotation.text.data(), annotation.text.size());
+                    annotations.append(annotation_ns_type(annotation.onset.count(), duration, text));
                 }
-                return events;
+                return annotations;
             },
-            nb::sig("def events(self) -> list[fastbdf.Event]"),
-            "List of Event(onset_s, duration_s, text) with UTF-8 decoded strictly. Use annotations for raw bytes.")
+            nb::sig("def annotations_ns(self) -> list[fastbdf.AnnotationNS]"),
+            "List of AnnotationNS(onset_ns, duration_ns, text) with integer nanoseconds and raw bytes.")
         .def(
             "sample_rate",
             [](const PythonReader& self, const Channel& channel) {

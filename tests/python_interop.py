@@ -134,8 +134,8 @@ def read_fastbdf(path, headers, codes, events):
         assert not marker.startswith((b"BDF+", b"EDF+"))
 
     with fastbdf.Reader(path) as file:
-        assert file.events == events
-        assert file.annotations == [
+        assert file.annotations == events
+        assert file.annotations_ns == [
             (round(t * 1e9), None if d is None else round(d * 1e9), s.encode())
             for t, d, s in events
         ]
@@ -188,7 +188,7 @@ def write_fastbdf(path, kind, headers, codes, events):
         )
         writer.write_packed_records(packed)
         for onset, duration, text in events:
-            writer.add_event(onset, text, duration_s=duration)
+            writer.add_annotation(onset_s=onset, text=text, duration_s=duration)
         assert writer.records_written == 4
     assert writer.closed
 
@@ -200,7 +200,7 @@ def check_one_shot(path):
         data,
         sample_rate_hz=8,
         labels=["A", "B"],
-        events=EVENTS,
+        annotations=EVENTS,
         start=datetime(2024, 1, 1),
     )
     read = edfio.read_bdf if path.suffix == ".bdf" else edfio.read_edf

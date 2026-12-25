@@ -59,13 +59,16 @@ def check_recording(path):
         assert writer.info.signals[0].samples_per_record == 4
         assert info.signals[0].samples_per_record == 0
         writer.write_digital([samples])
-        writer.add_event(0.5, "trigger")
+        writer.add_annotation(onset_s=0.5, text="trigger")
     with fastbdf.Reader(path) as reader:
         assert type(reader.header) is fastbdf.RecordingInfo
         assert type(reader.header.signals[0]) is fastbdf.Signal
         np.testing.assert_array_equal(reader.read_digital("Status"), samples)
         assert reader.header.start_ns == start
-        assert reader.events == [(0.5, None, "trigger")]
+        assert reader.annotations == [fastbdf.Annotation(0.5, None, "trigger")]
+        assert reader.annotations_ns == [
+            fastbdf.AnnotationNS(500_000_000, None, b"trigger")
+        ]
 
 
 if __name__ == "__main__":
@@ -75,8 +78,11 @@ if __name__ == "__main__":
         check_recording(Path(directory) / "status.bdf")
         path = Path(directory) / "quick.edf"
         fastbdf.write(
-            path, np.arange(4, dtype=np.int16), sample_rate_hz=4, events=[(0, "start")]
+            path,
+            np.arange(4, dtype=np.int16),
+            sample_rate_hz=4,
+            annotations=[(0, "start")],
         )
         with fastbdf.Reader(path) as reader:
             assert reader.sample_rate("Ch1") == 4
-            assert reader.events == [(0, None, "start")]
+            assert reader.annotations == [(0, None, "start")]

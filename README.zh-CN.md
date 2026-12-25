@@ -1,6 +1,6 @@
 # <img src="docs/assets/fastbdf.svg" width="60" height="60" alt=""> <img src="docs/assets/fastbdf-wordmark.svg" width="223" height="60" alt="fastbdf">
 
-**用 C++20 和 NumPy 读写 EDF、BDF 生理信号。** 按通道和时间窗读取长记录，保留各通道的采样率、标定信息和事件时间。
+**用 C++20 和 NumPy 读写 EDF、BDF 生理信号。** 按通道和时间窗读取长记录，保留各通道的采样率、标定信息和注释时间。
 
 [![PyPI](https://img.shields.io/pypi/v/fastbdf?label=PyPI)](https://pypi.org/project/fastbdf/)
 [![Python versions](https://img.shields.io/badge/Python-3.10%2B-405fff)](https://pypi.org/project/fastbdf/#files)
@@ -30,7 +30,7 @@
 
 | 功能 | **fastbdf** | [edfio](https://edfio.readthedocs.io/en/stable/) | [pyEDFlib](https://pyedflib.readthedocs.io/en/latest/ref/edfreader.html) | [MNE](https://mne.tools/stable/generated/mne.io.read_raw_edf.html) | [EDFlib](https://gitlab.com/Teuniz/EDFlib/-/blob/v1.27/edflib.h) | [BioSig](https://biosig.sourceforge.net/) |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
-| 读取 EDF、BDF 及 Plus 事件 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 读取 EDF、BDF 及 Plus 注释 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | 读取原始数字码 | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
 | 混合采样率时间窗 | **一次读取，保留原采样率** | 逐通道 | 逐通道 | 上采样 | 逐通道 | 共同网格 |
 | 复用输出缓冲区 | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
@@ -40,7 +40,7 @@
 | EDF+D 采集中断 | **保留时间间隔** | 连续处理 | 拒绝打开 | 连续处理 | 拒绝打开 | 按记录读取 |
 | 写入 EDF、BDF | ✓ | ✓ | ✓ | 通过 edfio | 仅 Plus | ✓ |
 | 采集中逐条写入记录 | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
-| 关闭前刷新记录和 Plus 事件 | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| 关闭前刷新记录和 Plus 注释 | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | [内置头部匿名化](docs/python-usage.zh-CN.md#文件头匿名化) | ✓ | ✓ | ✓ | ✓ | ✗ | 可忽略姓名 |
 
 在[混合采样率示例](docs/library-comparison.md#按名称提取混合采样率的片段)中，fastbdf 一次读取同一秒的两个通道，分别得到 **32 个和 14 个样本**。MNE 将两路放在同一个 `Raw` 中时，每路得到 32 个样本。
@@ -101,7 +101,7 @@ import fastbdf
 import numpy as np
 
 data = np.array([[0.5, 1.0, -0.5, 0.0], [1.0, 2.0, 3.0, 4.0]])
-fastbdf.write("pair.edf", data, sample_rate_hz=4, labels=["Fp1", "Fp2"], unit="uV", events=[(0.25, "start")])
+fastbdf.write("pair.edf", data, sample_rate_hz=4, labels=["Fp1", "Fp2"], unit="uV", annotations=[(0.25, "start")])
 ```
 
 <details>
@@ -117,13 +117,13 @@ int main()
     using namespace std::chrono_literals;
     const double data[][4] = {{0.5, 1.0, -0.5, 0.0}, {1.0, 2.0, 3.0, 4.0}};
     fastbdf::write("pair.edf", data, 4,
-                   {.labels = {"Fp1", "Fp2"}, .unit = "uV", .events = {{250ms, {}, "start"}}});
+                   {.labels = {"Fp1", "Fp2"}, .unit = "uV", .annotations = {{250ms, {}, "start"}}});
 }
 ```
 
 </details>
 
-需要自定义记录时长、增加注释容量、混合采样率或流式写入时，使用 `Writer`。下面两个示例都会在当前目录创建或覆盖 `example.bdf`，写入两种采样率的波形和一条文本事件。
+需要自定义记录时长、增加注释容量、混合采样率或流式写入时，使用 `Writer`。下面两个示例都会在当前目录创建或覆盖 `example.bdf`，写入两种采样率的波形和一条文本注释。
 
 <details>
 <summary>Python · 创建并读回 BDF+ 文件</summary>
@@ -141,14 +141,14 @@ with fastbdf.Writer("example.bdf", info) as writer:
     writer.write_digital(
         [np.array([-200, 0, 200, 400], np.int32), np.array([20], np.int16)]
     )
-    writer.add_event(0.25, "stimulus")
+    writer.add_annotation(onset_s=0.25, text="stimulus")
 
 with fastbdf.Reader("example.bdf") as reader:
     eeg, temp = reader.read_physical(["EEG", "Temp"], fastbdf.TimeRange(0, 1), as_list=True)
-    event = reader.events[0]
-    print(f"{eeg.size} EEG samples, {temp.size} temperature sample, {event.text}")
+    annotation = reader.annotations[0]
+    print(f"{eeg.size} EEG samples, {temp.size} temperature sample, {annotation.text}")
     assert (eeg.size, temp.size) == (4, 1)
-    assert event.text == "stimulus"
+    assert annotation.text == "stimulus"
 ```
 
 `read_digital` 默认返回 `int32` 数字码，EDF 和 EDF+ 还支持 `dtype=np.int16`。`read_physical` 返回标定后的物理值。安装包自带类型提示，支持 IDE 补全、mypy 和 Pyright。例如，`read_physical("EEG", dtype=np.float32)` 的返回类型会推断为 `NDArray[np.float32]`。
@@ -204,7 +204,7 @@ C++ 的 `read_physical` 将标定后的物理值写入 `float` 或 `double` 缓�
 
 在 C++ 中，`ReaderOptions::access` 默认为 `fastbdf::FileAccess::positional`。要映射已录完的文件，使用 `fastbdf::Reader reader(path, {.access = fastbdf::FileAccess::mapped});`。
 
-录制中调用 `writer.flush()`，成功后即可读到完整记录和已添加的事件。若空间不足，Writer 会报错并保留尚未写入的事件。显式调用 `close()` 可以回填记录数并捕获收尾错误。C++ Writer 析构时也会尝试关闭文件，包括因异常退出作用域时。
+录制中调用 `writer.flush()`，成功后即可读到完整记录和已添加的注释。若空间不足，Writer 会报错并保留尚未写入的注释。显式调用 `close()` 可以回填记录数并捕获收尾错误。C++ Writer 析构时也会尝试关闭文件，包括因异常退出作用域时。
 
 </details>
 
@@ -251,9 +251,9 @@ C++ 的 `read_physical` 将标定后的物理值写入 `float` 或 `double` 缓�
 
 | 第三方库 | 测试覆盖的文件交换场景 |
 |---|---|
-| edfio、pyEDFlib | 双向读写 EDF、BDF、EDF+C、BDF+C，核对数字码、物理标定和 Plus 事件。 |
+| edfio、pyEDFlib | 双向读写 EDF、BDF、EDF+C、BDF+C，核对数字码、物理标定和 Plus 注释。 |
 | EDFlib（C） | 双向交换连续 Plus 文件；也能读取 fastbdf 写出的经典 EDF 和 BDF。 |
-| MNE-Python | 能读取 fastbdf 的波形和事件。fastbdf 也能读取 MNE 通过 edfio 导出的 EDF+。 |
+| MNE-Python | 能读取 fastbdf 的波形和注释。fastbdf 也能读取 MNE 通过 edfio 导出的 EDF+。 |
 | BioSig | 能读取 fastbdf 写出的四种连续格式，混合采样率通道按原始采样点核对。 |
 
 ## 文档

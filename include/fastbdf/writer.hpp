@@ -194,7 +194,7 @@ public:
         }
     }
 
-    /// Write a UTF-8 event into the first available space, or queue it for the next complete record.
+    /// Write a UTF-8 annotation into the first available space, or queue it for the next complete record.
     /// Each TAL must fit in one annotation channel, including any timekeeping already in that channel.
     /// For EDFlib 1.27 interoperability, callers must limit descriptions to 512 UTF-8 bytes for its reader
     /// and to 40 UTF-8 bytes if the text will be written again with its writer.
@@ -211,7 +211,7 @@ public:
         auto tal = detail::annotation_tal(info_, annotation);
         if (pending_.empty()) {
             if (auto pos = cursor_.reserve(info_, options_, records_, tal.size())) {
-                // Late event. Patch only unused bytes and restore the waveform append position.
+                // Late annotation. Patch only unused bytes and restore the waveform append position.
                 output_.seekp(static_cast<std::streamoff>(layout_.header_bytes + cursor_.record * layout_.record_bytes +
                                                           layout_.annotation_offset + *pos));
                 write_bytes(tal.data(), tal.size());
@@ -227,8 +227,8 @@ public:
         }
     }
 
-    /// Flush complete records and events. The header count stays unknown until close().
-    /// If events still need space, throw Error and keep them for subsequent records.
+    /// Flush complete records and annotations. The header count stays unknown until close().
+    /// If annotations still need space, throw Error and keep them for subsequent records.
     void flush()
     {
         ensure_open();
@@ -564,7 +564,7 @@ struct WriteMetadata
 {
     std::vector<std::string> labels; ///< Empty selects Ch1, Ch2, ... in file order.
     std::string unit; ///< Physical unit shared by all channels.
-    std::vector<Annotation> events; ///< UTF-8 events relative to the recording start, Plus formats only.
+    std::vector<Annotation> annotations; ///< UTF-8 annotations relative to the recording start, Plus formats only.
     std::optional<Format> format; ///< By default .edf selects EDF+ and .bdf selects BDF+.
     std::chrono::sys_time<std::chrono::nanoseconds> start = std::chrono::system_clock::now();
 };
@@ -599,7 +599,7 @@ void write(const std::filesystem::path& path, const R& channels, double sample_r
              .sample_rate_hz = sample_rate_hz});
     }
 
-    // Use the same duration and event packing as Writer before truncating the destination.
+    // Use the same duration and annotation packing as Writer before truncating the destination.
     info.record_duration = detail::choose_record_duration(info.signals);
     const auto per_record = detail::samples_at(info.signals.front().sample_rate_hz, info.record_duration);
     if (!per_record || samples % per_record) throw Error("Expected whole records at the requested sample rate");
@@ -608,21 +608,21 @@ void write(const std::filesystem::path& path, const R& channels, double sample_r
         throw Error("EDF record count exceeds eight digits");
     const bool plus = info.format == Format::edf_plus || info.format == Format::bdf_plus;
     if (plus) detail::record_onset(info, records - 1);
-    if (!metadata.events.empty()) {
-        if (!plus) throw Error("Events require EDF+ or BDF+");
+    if (!metadata.annotations.empty()) {
+        if (!plus) throw Error("annotations require EDF+ or BDF+");
         detail::AnnotationCursor cursor;
-        for (const auto& event : metadata.events) {
-            if (event.duration && event.duration->count() < 0) throw Error("negative annotation duration");
-            if (!std::ranges::all_of(event.text, detail::valid_annotation_byte))
-                throw Error("Event text contains a control character forbidden in EDF+ annotations");
-            const auto bytes = detail::annotation_tal(info, event).size();
+        for (const auto& annotation : metadata.annotations) {
+            if (annotation.duration && annotation.duration->count() < 0) throw Error("negative annotation duration");
+            if (!std::ranges::all_of(annotation.text, detail::valid_annotation_byte))
+                throw Error("Annotation text contains a forbidden control character");
+            const auto bytes = detail::annotation_tal(info, annotation).size();
             if (!cursor.reserve(info, {}, records, bytes)) throw detail::annotation_capacity_error(info, {}, bytes);
         }
     }
 
     auto writer = Writer::create(path, std::move(info));
-    for (auto& event : metadata.events)
-        writer.add_annotation(std::move(event));
+    for (auto& annotation : metadata.annotations)
+        writer.add_annotation(std::move(annotation));
     if constexpr (DigitalSample<T>)
         writer.write_digital(rows);
     else

@@ -954,7 +954,7 @@ TEST_F(NativeTest, WritesCompleteDigitalChannelsAndEvents)
     const auto start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1} + 125ms;
     const std::vector<std::vector<std::int32_t>> codes{{-8388608, 0, 8388607}, {12, 34, 56}};
     const WriteMetadata metadata{
-        .labels = {"A", "B"}, .unit = "uV", .events = {{250ms, 125ms, "start"}}, .start = start};
+        .labels = {"A", "B"}, .unit = "uV", .annotations = {{250ms, 125ms, "start"}}, .start = start};
     fastbdf::write(path, codes, 3, metadata);
 
     const Reader reader(path);
@@ -1012,16 +1012,16 @@ TEST_F(NativeTest, InvalidCompleteRecordingPreservesDestination)
     const std::vector<std::vector<float>> unequal{{1, 2}, {3}};
     EXPECT_THROW(fastbdf::write(path, unequal, 2), Error);
     EXPECT_THROW(fastbdf::write(path, codes, 4), Error);
-    EXPECT_THROW(fastbdf::write(path, codes, 2, {.events = {{0s, {}, std::string(120, 'x')}}}), Error);
+    EXPECT_THROW(fastbdf::write(path, codes, 2, {.annotations = {{0s, {}, std::string(120, 'x')}}}), Error);
     auto invalid_path = path;
     invalid_path += std::string{"\0.edf", 5};
     EXPECT_THROW(fastbdf::write(invalid_path, codes, 2), Error);
     EXPECT_THROW(fastbdf::write(path, std::vector<float>{}, 2), Error);
     EXPECT_THROW(fastbdf::write(path, std::vector<std::int32_t>{32768}, 1), Error);
     EXPECT_THROW(fastbdf::write(path, codes, 2, {.labels = {"A", "B"}}), Error);
-    EXPECT_THROW(fastbdf::write(path, codes, 2, {.events = {{0s, -1ns, "negative"}}}), Error);
-    EXPECT_THROW(fastbdf::write(path, codes, 2, {.events = {{0s, {}, "bad\x14"}}}), Error);
-    EXPECT_THROW(fastbdf::write(path, codes, 2, {.events = {{0s, {}, "event"}}, .format = Format::edf}), Error);
+    EXPECT_THROW(fastbdf::write(path, codes, 2, {.annotations = {{0s, -1ns, "negative"}}}), Error);
+    EXPECT_THROW(fastbdf::write(path, codes, 2, {.annotations = {{0s, {}, "bad\x14"}}}), Error);
+    EXPECT_THROW(fastbdf::write(path, codes, 2, {.annotations = {{0s, {}, "event"}}, .format = Format::edf}), Error);
     const Reader reader(path);
     std::array<std::int32_t, 2> out{};
     ASSERT_EQ(reader.read_digital_at(0, 0, out), 2);
@@ -1034,7 +1034,7 @@ TEST_F(NativeTest, CompleteRecordingUsesWriterDefaults)
     const auto start = std::chrono::sys_days{std::chrono::year{2024} / 1 / 1};
     const std::array<std::int16_t, 10> samples{};
     const std::string text(110, 'x'); // A 115-byte event and 5 bytes of timekeeping fill one record.
-    fastbdf::write(path, samples, 2.5, {.events = {{0s, {}, text}, {2s, {}, text}}, .start = start});
+    fastbdf::write(path, samples, 2.5, {.annotations = {{0s, {}, text}, {2s, {}, text}}, .start = start});
     const Reader reader(path);
     EXPECT_EQ(reader.header().record_duration, 2s);
     EXPECT_EQ(reader.record_count(), 2);
