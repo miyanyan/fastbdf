@@ -11,11 +11,18 @@
   raise `ValueError` for invalid bounds. Use `Reader.sample_time` for exact
   sample times, `sample_index_at_or_after` for elapsed nanosecond lookups and
   `record_onsets_ns` for the raw onsets of discontinuous recordings.
-- Use `BDF_STATUS_LABEL`, `BDF_STATUS_TRIGGER_MASK` and `BDF_STATUS_SYSTEM_MASK`
-  to read BioSemi trigger and status bits.
+- Use `BDF_STATUS_LABEL` to read the full BioSemi Status words with `read_digital`.
 - Catch native errors as `fastbdf.Error` (a `RuntimeError` subclass) and
   inspect `code` for the C++ `Errc` category. Access to a closed reader now
   raises `fastbdf.Error` with `Errc.invalid_state`.
+
+### BioSemi Status masks
+
+- Removed the public C++ and Python masks. For BioSemi recordings, use
+  `word & 0xFFFF` for trigger inputs and `(word & 0xFF0000) >> 16` for device
+  status. The [C++](docs/cpp-usage.md#bdf-的-status-触发通道) and
+  [Python](docs/python-usage.md#bdf-status-channel) examples show how to read
+  the original signed 24-bit values.
 
 ### Breaking changes to Plus annotations
 

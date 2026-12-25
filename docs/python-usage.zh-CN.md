@@ -216,6 +216,8 @@ with fastbdf.Writer("triggers.bdf", info) as writer:
     writer.add_annotation(onset_s=0.5, text="备注")
 with fastbdf.Reader("triggers.bdf") as reader:
     words = reader.read_digital(fastbdf.BDF_STATUS_LABEL)
-    codes = words & fastbdf.BDF_STATUS_TRIGGER_MASK
-    system = (words & fastbdf.BDF_STATUS_SYSTEM_MASK) >> 16
+    codes = words & 0xFFFF
+    system = (words & 0xFF0000) >> 16
 ```
+
+`read_digital` 将有符号 24 位样本扩展为 `int32`。读取 [BioSemi 状态位](https://www.biosemi.com/faq/trigger_signals.htm)时，先用 `0xFF0000` 取出第 16 至 23 位再右移。即使第 23 位为 1，结果仍在 0 到 255 之间。只需要原始值时，直接使用 `words`。

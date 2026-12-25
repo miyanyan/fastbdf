@@ -382,8 +382,6 @@ NB_MODULE(fastbdf, m)
     });
 
     m.attr("BDF_STATUS_LABEL") = bdf_status::label;
-    m.attr("BDF_STATUS_TRIGGER_MASK") = bdf_status::trigger_mask;
-    m.attr("BDF_STATUS_SYSTEM_MASK") = bdf_status::system_mask;
 
     m.def("anonymize", &fastbdf::anonymize, "source"_a, "destination"_a, nb::call_guard<nb::gil_scoped_release>(),
           nb::sig("def anonymize(source: _Path, destination: _Path) -> None"),
@@ -466,7 +464,11 @@ NB_MODULE(fastbdf, m)
              "digital_range"_a = nb::none(), "transducer"_a = "", "prefilter"_a = "")
         .def_static(
             "bdf_status", [](double hz) { return SignalSpec::bdf_status(checked_rate(hz)); }, nb::kw_only(),
-            "sample_rate_hz"_a, "Create a BDF/BDF+ Status channel at the given rate in Hz.")
+            "sample_rate_hz"_a,
+            "Create a BioSemi Status signal for the last waveform channel of a BDF or BDF+ recording. "
+            "read_digital(BDF_STATUS_LABEL) returns signed 24-bit words in an int32 array. "
+            "BioSemi uses bits 0-15 for trigger inputs (words & 0xFFFF) and bits 16-23 for device status "
+            "((words & 0xFF0000) >> 16). BDF+ text annotations are stored separately.")
         .def_ro("label", &SignalSpec::label)
         .def_ro("unit", &SignalSpec::unit)
         .def_ro("transducer", &SignalSpec::transducer)

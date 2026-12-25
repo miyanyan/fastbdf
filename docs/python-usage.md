@@ -216,6 +216,8 @@ with fastbdf.Writer("triggers.bdf", info) as writer:
     writer.add_annotation(onset_s=0.5, text="note")  # optional BDF+ text annotation
 with fastbdf.Reader("triggers.bdf") as reader:
     words = reader.read_digital(fastbdf.BDF_STATUS_LABEL)
-    codes = words & fastbdf.BDF_STATUS_TRIGGER_MASK
-    system = (words & fastbdf.BDF_STATUS_SYSTEM_MASK) >> 16
+    codes = words & 0xFFFF
+    system = (words & 0xFF0000) >> 16
 ```
+
+`read_digital` sign-extends each 24-bit sample to `int32`. For the [BioSemi status bits](https://www.biosemi.com/faq/trigger_signals.htm), masking bits 16–23 before shifting keeps the result between 0 and 255 even when bit 23 is set. Use `words` directly to keep the original values.
