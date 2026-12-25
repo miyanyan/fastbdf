@@ -4,6 +4,7 @@
 #include <iterator>
 #include <limits>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -61,6 +62,26 @@ TEST_F(WriterTest, WriteHelperMatchesDirectWriter)
 
     fastbdf::write(path, samples, 3, {.start = recording.start});
     EXPECT_EQ(contents(path), contents(direct));
+}
+
+TEST_F(WriterTest, ChecksHeaderFieldWidthsBeforeOverwriting)
+{
+    info.format = Format::edf;
+    info.patient.assign(80, 'P');
+    info.signals[0].label.assign(16, 'A');
+    Writer::create(path, info).close();
+
+    const auto bytes = contents(path);
+    EXPECT_EQ(bytes.substr(8, 80), info.patient);
+    EXPECT_EQ(bytes.substr(256, 16), info.signals[0].label);
+    EXPECT_EQ(bytes.substr(272, 16), "x               ");
+
+    info.patient += 'P';
+    EXPECT_THROW(Writer::create(path, info), Error);
+    info.patient.pop_back();
+    info.signals[0].label += 'A';
+    EXPECT_THROW(Writer::create(path, info), Error);
+    EXPECT_EQ(contents(path), bytes);
 }
 
 TEST_P(AnnotationPositions, ClipsSamplesAndPreservesLifecycleAndAnnotations)

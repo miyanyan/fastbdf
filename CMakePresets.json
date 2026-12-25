@@ -8,6 +8,7 @@
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_VERIFY_INTERFACE_HEADER_SETS": "ON",
         "FASTBDF_TESTS": "ON",
         "FASTBDF_INTEROP": "ON",
         "FASTBDF_BENCHMARKS": "OFF"

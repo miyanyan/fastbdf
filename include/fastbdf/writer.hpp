@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include <fastbdf/detail/header_layout.hpp>
 #include <fastbdf/detail/prepare_recording.hpp>
 #include <fastbdf/detail/sample_codec.hpp>
 #include <fastbdf/detail/tal.hpp>
@@ -247,7 +248,7 @@ public:
 
         constexpr auto record_count = detail::fixed_header::record_count;
         output_.seekp(record_count.offset);
-        const auto count = detail::field(std::to_string(records_), record_count.width);
+        const auto count = record_count.encode(std::to_string(records_));
         output_.write(count.data(), static_cast<std::streamsize>(count.size()));
 
         output_.flush();
