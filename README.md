@@ -246,6 +246,7 @@ Whole-file timings include open, decoding or encoding, and close. Each case reus
 ## Documentation
 
 - [Python API and examples](docs/python-usage.md) · [C++ API guide (中文)](docs/cpp-usage.md)
+- [Header anonymization in Python](docs/python-usage.md#anonymize-a-recording-header) · [C++ (中文)](docs/cpp-usage.md#文件头匿名化)
 - [Cross-library interoperability (中文)](docs/library-comparison.md) · [EDFlib API coverage (中文)](docs/edflib-1.27.md)
 - [Reader workloads (中文)](docs/reader-performance.md) · [Writer batching (中文)](docs/writer-performance.md)
 - [Contributing and running tests](CONTRIBUTING.md) · [License](LICENSE)
