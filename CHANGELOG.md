@@ -1,52 +1,68 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
+This release changes the C++ and Python APIs for reading and writing recordings.
+When upgrading from 0.0.2, update channel selection, sample ranges and writer
+configuration before rebuilding your application.
+
+### Reading
+
+- Replace C++ `select_unique` with `Reader::select` and `read_digital_into`
+  or `read_physical_into` with `read_digital` or `read_physical`. For positional
+  reads, replace `read_at` with `read_digital_at` or `read_physical_at`. For a
+  cursor, replace `read` with `read_digital` or `read_physical`. Check the
+  sample count returned by positional and cursor reads.
+- C++ and Python can read all channels into preallocated rows of different
+  lengths in one call. Physical samples keep each channel's original unit.
+  EDF and EDF+ support 16-bit and 32-bit digital output. BDF and BDF+ require
+  32-bit digital output.
 - C++ `read_digital` and `read_physical` accept a `SampleRange{start, stop}`
   in native sample indices or a `TimeRange` in elapsed time. Omit the range
-  to read through the entire recording. The former `SampleRange` concept
-  for contiguous writer inputs is now called `SampleBuffer`.
-
-- Stream EDF+ and BDF+ annotations during recording in C++ and Python.
-  A successful `flush()` makes all added events and complete records readable
-  before `close()`. If events still need space, `flush()` reports an error
-  and keeps them queued for later records.
-
+  to read the entire recording. The former `SampleRange` concept for
+  contiguous writer inputs is now called `SampleBuffer`.
 - C++ `Reader(path, options)` takes a `ReaderOptions` aggregate in place of
   positional policy arguments. For example, `Reader(path, {.access = FileAccess::mapped})`
   keeps lazy annotation loading and strict record counts. Python now also
   defaults to `AnnotationMode.lazy`. Use `annotation_mode=fastbdf.AnnotationMode.all`
   to validate events when opening a file.
-
-- Write equal-rate channels in one call with `fastbdf::write()` in C++ or
-  `fastbdf.write()` in Python. The helper uses the default record duration
-  and annotation capacity of `Writer` and requires whole records.
-  C++ callers can pass `WriteMetadata` (formerly `WriteOptions`) for
-  labels, the shared unit, events, format and start time.
-
-- C++ and Python writers can close a waveform recording with no samples or
-  events. Its header declares zero records. Annotation-only EDF+ and BDF+
-  files now default to a record duration of zero seconds.
-
-- C++ and Python `Writer` now accept `write_digital` and `write_physical`
-  for a channel or a batch. Use `write_digital_record` or `write_physical_record`
-  for one complete record. Use `write_mixed` for a batch containing both
-  digital codes and physical values. These replace `write_samples`, `write_signals`
-  and `write_record`. Packed writes and the one-shot `write` helper are unchanged.
-
-- Replace `Writer::finish()` with `close()` in C++ and `writer.finish()` with
-  `writer.close()` in Python. Use `is_open()` in C++ or `writer.closed` in Python
-  to check the file state. These replace `finished()` and `writer.finished`.
-  Writers also attempt to finalize during C++ stack unwinding and when a
-  Python `with` block raises an exception. Call `close()`
-  explicitly or use Python's `with` statement to catch finalization errors.
-
 - Python `Reader.read_physical` and `Reader.read_digital` now accept a single
   channel, a sequence or all waveforms. Replace `*_window` and `*_into` calls
   with `TimeRange` or `SampleRange` and `out=`. Both ranges use an exclusive stop.
   A former `start, count` pair becomes `SampleRange(start, start + count)`.
-  EDF and EDF+ support `read_digital(dtype=np.int16)` or an `int16` output
-  array. The default remains `int32` for all formats.
+  Digital output defaults to `int32`.
+- Mapped readers decode waveform samples directly from the file mapping.
+  Only map files that remain unchanged while the reader is open.
+
+### Writing
+
+- Set `sample_rate_hz` for each signal. Writers choose a compatible record
+  duration automatically unless you specify one. They calculate
+  `samples_per_record` from the rate and duration. When migrating, divide
+  the old per-record sample count by the record duration in seconds to get Hz.
+- Write equal-rate channels in one call with `fastbdf::write()` in C++ or
+  `fastbdf.write()` in Python. The helper uses the default record duration
+  and annotation capacity of `Writer` and requires whole records.
+  C++ callers can pass `WriteMetadata` for labels, the shared unit, events,
+  format and start time.
+- C++ and Python `Writer` now accept `write_digital` and `write_physical`
+  for a channel or a batch. Use `write_digital_record` or `write_physical_record`
+  for one complete record. Use `write_mixed` for a batch containing both
+  digital codes and physical values. These replace `write_samples`, `write_signals`
+  and `write_record`. Packed writes are unchanged.
+- Stream EDF+ and BDF+ annotations during recording. A successful `flush()`
+  makes all added events and complete records readable before `close()`.
+  If events still need space, `flush()` reports an error and keeps them
+  queued for later records.
+- Writers can close a waveform recording with no samples or events. Its
+  header declares zero records. Annotation-only EDF+ and BDF+ files now
+  default to a record duration of zero seconds.
+- Replace `Writer::finish()` with `close()` in C++ and `writer.finish()` with
+  `writer.close()` in Python. Use `is_open()` in C++ or `writer.closed` in Python
+  to check the file state. These replace `finished()` and `writer.finished`.
+  Writers also attempt to finalize during C++ stack unwinding and when a
+  Python `with` block raises an exception. Call `close()` explicitly or use
+  Python's `with` statement to catch finalization errors.
 
 ## 0.0.2
 

@@ -17,7 +17,7 @@ if(FASTBDF_BENCHMARKS)
     list(APPEND VCPKG_MANIFEST_FEATURES benchmarks)
 endif()
 
-project(fastbdf VERSION 0.0.2
+project(fastbdf VERSION 0.1.0
     DESCRIPTION "Header-only C++20 EDF and BDF signal I/O"
     HOMEPAGE_URL "https://github.com/miyanyan/fastbdf"
     LANGUAGES CXX)
