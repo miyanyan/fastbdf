@@ -8,3 +8,11 @@ set_target_properties(roundtrip PROPERTIES CXX_EXTENSIONS OFF)
 
 enable_testing()
 add_test(NAME roundtrip COMMAND roundtrip)
+
+if(MSVC AND NOT WINDOWS_STORE)
+    # Check UWP API availability and linking without running a packaged app.
+    add_executable(roundtrip_uwp roundtrip.cpp)
+    target_compile_definitions(roundtrip_uwp PRIVATE WINAPI_FAMILY=WINAPI_FAMILY_APP)
+    target_link_libraries(roundtrip_uwp PRIVATE fastbdf::fastbdf WindowsApp)
+    target_link_options(roundtrip_uwp PRIVATE /APPCONTAINER)
+endif()

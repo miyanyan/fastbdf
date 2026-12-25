@@ -15,6 +15,9 @@
 #        define FASTBDF_UNDEF_NOMINMAX
 #    endif
 #    include <windows.h>
+#    if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP) && !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+#        include <fileapifromapp.h>
+#    endif
 #    ifdef FASTBDF_UNDEF_NOMINMAX
 #        undef NOMINMAX
 #        undef FASTBDF_UNDEF_NOMINMAX
@@ -39,8 +42,13 @@ public:
     explicit FileSource(const std::filesystem::path& path)
     {
 #ifdef _WIN32
-        handle_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        constexpr DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+#    if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP) && !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+        handle_ = CreateFileFromAppW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED,
+                                     nullptr);
+#    else
+        handle_ = CreateFileW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+#    endif
         if (handle_ == INVALID_HANDLE_VALUE) fail("open", GetLastError());
 
         LARGE_INTEGER length;
