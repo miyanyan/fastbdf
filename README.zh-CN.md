@@ -195,6 +195,8 @@ C++ 的 `read_physical` 将标定后的物理值写入 `float` 或 `double` 缓�
 
 **真实文件** · [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=sleep-edf) 包含 22 小时 5 分钟的混合采样率信号，[BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=biosemi) 包含 5 分 28 秒的 65 通道信号。每项全量读取测量 9 次。主图选取两个平台、两份文件中，fastbdf 默认读取相对最快第三方库领先最多的一项。BioSig 仅在 Linux 上参与测试。Windows 11 上读取同一份 BioSemi 文件，fastbdf C++ 用时 17.45 ms，fastbdf Python 用时 18.29 ms，最快的第三方库 MNE 用时 94.30 ms。
 
+**Python 复用缓冲区** · 通道采样率不同时，可以给每个通道准备一个数组，调用一次 `reader.read_physical(out=rows)`。在[单独的 Sleep-EDF 测试](benchmarks/comparison/README.md#reusing-python-buffers-at-different-sample-rates)中，v0.0.2 需要按采样率分两次读取全部 7 个通道。改为一次读取后，Windows 11 上的耗时中位数从 35.12 ms 降至 **18.00 ms**，Linux（WSL2）上从 12.84 ms 降至 11.94 ms。
+
 ### 写入对比
 
 7 个接口把同一组 10 分钟的合成信号分别写成 EDF 和 BDF。C++ 和 Python 映射同一份输入文件，在计时前准备好 fastbdf 的通道和记录视图。两列使用相同的时间刻度，加速比按各接口耗时除以同格式的 fastbdf C++ 耗时计算。

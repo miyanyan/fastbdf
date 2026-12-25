@@ -58,6 +58,17 @@ The [native driver](../bench.cpp) uses Google Benchmark and the [Python driver](
 - BioSig enables the Status channel explicitly. It reads whole records on a common grid and extracts native sample positions. Its random reads use a fully decoded cache because BioSig 3.0.2 failed on nonsequential Sleep-EDF reads.
 - pyEDFlib fills preallocated arrays with `readsignal` and `read_digital_signal`.
 
+### Reusing Python buffers at different sample rates
+
+The public charts group Sleep-EDF channels into two matrices by sample count. The separate full-read comparison in the README uses the same preallocated `float64` buffers on both versions. With v0.0.2, the driver calls `read_physical_window_into` once per matrix. With [9135235](https://github.com/miyanyan/fastbdf/commit/913523555c278c8baa93e2ab2fb673080d2d3a28), it passes all seven row views to one `reader.read_physical(out=rows)` call. This preserves each channel's sample rate.
+
+We used `physical_buffers` from the [Python driver](../library_reads.py) and timed open, full read and close with the default positional reader and a warm file cache. On a Ryzen 7 9700X we reversed the run order between batches. Each of four batches included one warm-up and nine timed reads per configuration. We verified that all three configurations returned identical samples.
+
+| Median of 36 reads | v0.0.2, grouped | 9135235, grouped | 9135235, one call |
+| --- | ---: | ---: | ---: |
+| Windows 11 | 35.12 ms | 35.46 ms | 18.00 ms |
+| Linux (WSL2) | 12.84 ms | 12.94 ms | 11.94 ms |
+
 ## Regenerate the charts
 
 The latest results were collected on December 15–16, 2026 on one Ryzen 7 9700X under Windows 11 and Ubuntu 24.04 (WSL2). Each platform uses its own filesystem. Compare times within a platform. The reports include versions, recording hashes and individual observations.

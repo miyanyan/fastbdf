@@ -195,6 +195,8 @@ During recording, call `writer.flush()` to make complete records and events read
 
 **Public recordings** · [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=sleep-edf) spans 22 h 5 min at mixed sampling rates. [BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=biosemi) spans 5 min 28 s across 65 channels. We timed nine full reads per configuration. The headline shows the largest lead over the fastest third-party reader across both files and platforms, using default settings. BioSig is included on Linux only. On Windows 11, the same BioSemi read took 17.45 ms with fastbdf C++, 18.29 ms with fastbdf Python and 94.30 ms with MNE, the fastest third-party reader.
 
+**Reusing Python buffers** · For mixed sample rates, pass one array per channel to `reader.read_physical(out=rows)`. In a [separate Sleep-EDF test](benchmarks/comparison/README.md#reusing-python-buffers-at-different-sample-rates), reading all seven channels in one call took **18.00 ms** on Windows 11, down from 35.12 ms with two calls grouped by sample rate in v0.0.2. On Linux (WSL2), the median fell from 12.84 to 11.94 ms.
+
 ### Write benchmarks
 
 Seven interfaces write the same 10 minutes of synthetic signals to EDF and BDF. Both drivers map the same input files and prepare fastbdf channel and record views before timing. Both columns use the same time scale. Each speedup divides the writer’s median time by the fastbdf C++ median for that format.
