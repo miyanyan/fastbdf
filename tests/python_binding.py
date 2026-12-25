@@ -447,6 +447,10 @@ def check_digital_dtype(reader, is_edf):
     np.testing.assert_array_equal(target[2:], 123)
 
 
+def raw_annotations(annotations):
+    return [(a.onset_ns, a.duration_ns, a.text_bytes) for a in annotations]
+
+
 def check_file(path, **reader_options):
     reader = fastbdf.Reader(str(path), **reader_options)
     header = reader.header
@@ -467,7 +471,7 @@ def check_file(path, **reader_options):
     assert [s.unit for s in signals] == ["uV", "V"]
 
     annotations = reader.annotations
-    assert annotations == (
+    assert raw_annotations(annotations) == (
         [(250000000, 125000000, "event α".encode()), (1250000000, None, b"end")]
         if "plus" in path.stem
         else []
@@ -520,7 +524,7 @@ def check_file(path, **reader_options):
         header.record_count = 0
     assert [s.label for s in signals] == ["channel0", "channel1"]
     assert signals[0].digital_min == minimum
-    assert annotations == (
+    assert raw_annotations(annotations) == (
         [(250000000, 125000000, "event α".encode()), (1250000000, None, b"end")]
         if "plus" in path.stem
         else []
@@ -548,21 +552,36 @@ def check_write(root):
     start = datetime(2024, 1, 2, 3, 4, 5, 125000)
     codes = np.arange(32, dtype=np.int32).reshape(16, 2).T
     codes.flags.writeable = False
-    events = [(0.125, "开始" * 5), fastbdf.Event(0.5, 0.25, "middle"), (1, 0, "end")]
+    annotations = [
+        (0.125, "开始" * 5),
+        fastbdf.Annotation(onset_s=0.5, text="middle", duration_s=0.25),
+        (1, 0, "end"),
+    ]
     for ext, fmt in [
         ("EDF", fastbdf.Format.edf_plus),
         ("bdf", fastbdf.Format.bdf_plus),
     ]:
         path = root / f"one-shot.{ext}"
-        fastbdf.write(path, codes, sample_rate_hz=8, events=events, start=start)
+        fastbdf.write(
+            path, codes, sample_rate_hz=8, annotations=annotations, start=start
+        )
         with fastbdf.Reader(path) as reader:
             assert reader.header.format == fmt and reader.header.start == start
             assert reader.header.record_duration_ns == NS_PER_SECOND
             assert reader.header.record_count == 2
             assert reader.sample_rate(0) == 8
-            assert reader.events == [(0.125, None, "开始" * 5), *events[1:]]
+            assert reader.annotations == [
+                fastbdf.Annotation(onset_s=0.125, text="开始" * 5),
+                annotations[1],
+                fastbdf.Annotation(onset_s=1, text="end", duration_s=0),
+            ]
             for i, name in enumerate(["Ch1", "Ch2"]):
                 np.testing.assert_array_equal(reader.read_digital(name), codes[i])
+
+            copy = path.with_stem("copy")
+            fastbdf.write(copy, codes, sample_rate_hz=8, annotations=reader.annotations)
+            with fastbdf.Reader(copy) as copied:
+                assert copied.annotations == reader.annotations
 
         fastbdf.write(path, np.arange(10, dtype=np.int16), sample_rate_hz=2.5)
         with fastbdf.Reader(path) as reader:
@@ -623,8 +642,8 @@ def check_write_validation(path):
     # The helper follows Writer's defaults even when a shorter record would fit.
     invalid(data, hz=8)
     invalid(data, hz=2.5)
-    invalid(events=[(0, "x" * 120)])
-    invalid(events=[(0, "x" * 60), (0.5, "y" * 60)])
+    invalid(annotations=[(0, "x" * 120)])
+    invalid(annotations=[(0, "x" * 60), (0.5, "y" * 60)])
     for values in (
         data[:0],
         data.reshape(1, 1, 4),
@@ -637,15 +656,17 @@ def check_write_validation(path):
         np.array([32768], dtype=np.int32),
     ):
         invalid(values)
+    invalid(events=[(0, "old keyword")])
+    invalid(annotations=[(500_000_000, None, b"wrong units")])
     invalid(labels=[])
     invalid(labels=["this label is longer than sixteen bytes"])
     invalid(start=datetime(1984, 1, 1))
-    invalid(format=fastbdf.Format.edf, events=[(0, "unsupported")])
-    invalid(events=[(0, "bad\x00text")])
-    invalid(events=[(1, -0.1, "bad duration")])
-    invalid(events=[(float("nan"), "bad onset")])
+    invalid(format=fastbdf.Format.edf, annotations=[(0, "unsupported")])
+    invalid(annotations=[(0, "bad\x00text")])
+    invalid(annotations=[(1, -0.1, "bad duration")])
+    invalid(annotations=[(float("nan"), "bad onset")])
     invalid(
-        events=[(9_223_372_036.8, "overflow")],
+        annotations=[(9_223_372_036.8, "overflow")],
         start=datetime(2024, 1, 1, 0, 0, 0, 500000),
     )
     unknown = path.with_suffix(".unknown")
@@ -674,7 +695,7 @@ def check_anonymize(path, metadata):
         assert all(getattr(header, field) == "" for field in metadata)
         assert header.start == datetime(2000, 1, 1, microsecond=123456)
         assert header.subsecond_ns == 123456789
-        assert reader.annotations == [(0, 0, b"zero")]
+        assert raw_annotations(reader.annotations) == [(0, 0, b"zero")]
     assert fastbdf.anonymize(path, inplace=True) is None
     assert path.read_bytes() == result
     path.write_bytes(b"not a recording")
@@ -733,7 +754,7 @@ def check_writer(path):
         writer.write_packed_record(
             np.frombuffer(matrix.astype("<i2").tobytes(), np.uint8)
         )
-        writer.add_annotation(0, b"zero", duration_ns=0)
+        writer.add_annotation(onset_ns=0, text=b"zero", duration_ns=0)
         writer.flush()
         assert writer.records_written == 4 and not writer.closed
     assert writer.closed and writer.records_written == 4
@@ -751,7 +772,7 @@ def check_writer(path):
             with np.testing.assert_raises(AttributeError):
                 signal.prefilter = "new value"
         assert all(getattr(header, field) == value for field, value in metadata.items())
-        assert reader.annotations == [(0, 0, b"zero")]
+        assert raw_annotations(reader.annotations) == [(0, 0, b"zero")]
         output = np.empty(8, dtype=np.int32)
         for channel, values in enumerate(matrix):
             assert reader.read_digital(channel, out=output) is output
@@ -778,13 +799,13 @@ def check_writer(path):
         fastbdf.Writer(path, info) as interrupted,
     ):
         interrupted.write_digital_record(matrix)
-        interrupted.add_annotation(0, b"pending event")
+        interrupted.add_annotation(onset_ns=0, text=b"pending event")
         raise KeyError("body error")
     assert interrupted.closed
     interrupted.close()
     with fastbdf.Reader(path) as reader:
         assert reader.header.declared_record_count == 1
-        assert reader.annotations == [(0, None, b"pending event")]
+        assert raw_annotations(reader.annotations) == [(0, None, b"pending event")]
     rejects(interrupted.write_digital, matrix[1])
     with (
         np.testing.assert_raises_regex(KeyError, "body error"),
@@ -821,44 +842,46 @@ def check_live_annotations(path, file_format):
         start=datetime(2024, 1, 1, microsecond=125000),
     )
     with fastbdf.Writer(path, info) as writer:
-        writer.add_annotation(1, b"early", duration_ns=0)
+        writer.add_annotation(onset_ns=1, text=b"early", duration_ns=0)
         with np.testing.assert_raises_regex(RuntimeError, "complete waveform record"):
             writer.flush()
         writer.write_digital_record(np.array([1, 2], dtype=np.int16))
         writer.flush()
         with fastbdf.Reader(path) as reader:
             assert reader.header.declared_record_count == -1
-            assert reader.annotations == [(1, 0, b"early")]
+            assert raw_annotations(reader.annotations) == [(1, 0, b"early")]
 
-        writer.add_event(0.5, "刺激", duration_s=0.25)
+        writer.add_annotation(onset_s=0.5, text="刺激", duration_s=0.25)
         writer.flush()
         expected = [(1, 0, b"early"), (500_000_000, 250_000_000, "刺激".encode())]
         with fastbdf.Reader(path) as reader:
-            assert reader.annotations == expected
+            assert raw_annotations(reader.annotations) == expected
         writer.write_digital_record(np.array([3, 4], dtype=np.int32))
         writer.flush()
         writer.flush()
         with fastbdf.Reader(path) as reader:
-            assert reader.annotations == expected
+            assert raw_annotations(reader.annotations) == expected
             np.testing.assert_array_equal(reader.read_digital(0), [1, 2, 3, 4])
     with fastbdf.Reader(path) as reader:
         assert reader.header.declared_record_count == 2
-        assert reader.annotations == expected
+        assert raw_annotations(reader.annotations) == expected
 
 
 def check_annotation_only(path, file_format):
     info = fastbdf.RecordingInfo([], format=file_format)
     with fastbdf.Writer(path, info) as writer:
         assert writer.record_duration_ns == 0
-        writer.add_annotation(NS_PER_SECOND, b"mark")
+        writer.add_annotation(onset_ns=NS_PER_SECOND, text=b"mark")
         writer.flush()
         with fastbdf.Reader(path) as reader:
-            assert reader.annotations == [(NS_PER_SECOND, None, b"mark")]
+            assert raw_annotations(reader.annotations) == [
+                (NS_PER_SECOND, None, b"mark")
+            ]
     assert info.record_duration_ns == fastbdf.AUTO_RECORD_DURATION
     with fastbdf.Reader(path) as reader:
         assert reader.header.record_duration_ns == 0
         assert reader.header.record_count == 1
-        assert reader.annotations == [(NS_PER_SECOND, None, b"mark")]
+        assert raw_annotations(reader.annotations) == [(NS_PER_SECOND, None, b"mark")]
 
     info.record_duration_ns = NS_PER_SECOND
     with fastbdf.Writer(path, info) as writer:
@@ -1092,7 +1115,7 @@ def check_default_annotation_mode(path, file_format):
         sample_rate_hz=1,
         format=file_format,
         start=1_704_067_200_000_000_000,
-        events=[(0, "marker")],
+        annotations=[(0, "marker")],
     )
     # Corrupt just the event onset, preserving the record's timekeeping TAL.
     data = path.read_bytes()
@@ -1100,9 +1123,8 @@ def check_default_annotation_mode(path, file_format):
     path.write_bytes(data[:onset] + b"?" + data[onset + 1 :])
     with fastbdf.Reader(path) as reader:
         assert reader.read_digital(0).item() == 42
-        for attr in ("annotations", "events"):
-            with np.testing.assert_raises_regex(RuntimeError, "annotation onset"):
-                getattr(reader, attr)
+        with np.testing.assert_raises_regex(RuntimeError, "annotation onset"):
+            _ = reader.annotations
     with np.testing.assert_raises_regex(RuntimeError, "annotation onset"):
         fastbdf.Reader(path, annotation_mode=fastbdf.AnnotationMode.all)
 
@@ -1119,9 +1141,9 @@ def check_long_annotation(path, file_format):
     assert len(text.encode()) == 110
     with fastbdf.Writer(path, info) as writer:
         writer.write_digital_record(record)
-        writer.add_event(0, text)
+        writer.add_annotation(onset_s=0, text=text)
     with fastbdf.Reader(path) as reader:
-        assert reader.events == [(0, None, text)]
+        assert reader.annotations == [fastbdf.Annotation(onset_s=0, text=text)]
 
     # One extra byte exhausts the record. A larger event exceeds the channel on its own.
     for extra in ("!", "中文注释"):
@@ -1132,30 +1154,32 @@ def check_long_annotation(path, file_format):
             fastbdf.Writer(path, info) as writer,
         ):
             writer.write_digital_record(record)
-            writer.add_event(0, text + extra)
+            writer.add_annotation(onset_s=0, text=text + extra)
     with fastbdf.Writer(path, info, annotation_bytes_per_signal=240) as writer:
         writer.write_digital_record(record)
-        writer.add_event(0, text + "中文注释")
+        writer.add_annotation(onset_s=0, text=text + "中文注释")
     with fastbdf.Reader(path) as reader:
-        assert reader.events == [(0, None, text + "中文注释")]
+        assert reader.annotations == [
+            fastbdf.Annotation(onset_s=0, text=text + "中文注释")
+        ]
 
     text = "开始" * 88 + "\n!"
     encoded = text.encode("utf-8")
     assert len(encoded) == 530
     with fastbdf.Writer(path, info, annotation_bytes_per_signal=540) as writer:
         writer.write_digital_record(record)
-        writer.add_annotation(0, text)
+        writer.add_annotation(onset_ns=0, text=text)
     with fastbdf.Reader(path) as reader:
-        assert reader.annotations == [(0, None, encoded)]
+        assert raw_annotations(reader.annotations) == [(0, None, encoded)]
     with (
         np.testing.assert_raises_regex(RuntimeError, "capacity"),
         fastbdf.Writer(path, info, annotation_bytes_per_signal=540) as writer,
     ):
         writer.write_digital_record(record)
-        writer.add_annotation(0, text + "!")
+        writer.add_annotation(onset_ns=0, text=text + "!")
 
 
-def check_rates_and_events(path, file_format):
+def check_rates_and_annotations(path, file_format):
     rate = fastbdf.Signal(
         "EEG", sample_rate_hz=2.5, unit="uV", physical_range=(-80, 80)
     )
@@ -1186,14 +1210,27 @@ def check_rates_and_events(path, file_format):
                 np.arange(expected_samples + duration, dtype=np.int32)
             )
             for invalid in (float("inf"), float("-inf"), float("nan"), 1e10, -1e10):
-                rejects(writer.add_event, invalid, "bad onset")
-                rejects(writer.add_event, 0, "bad duration", duration_s=invalid)
-            rejects(writer.add_event, 0, "bad duration", duration_s=-0.1e-9)
-            rejects(writer.add_event, 0, b"bytes")
-            rejects(writer.add_event, 0, "invalid\x00text")
-            writer.add_event(-0.125, text, duration_s=0.25)
-            writer.add_event(onset_s=0.6e-9, text="instant", duration_s=0)
-            writer.add_annotation(500_000_000, b"legacy")
+                rejects(writer.add_annotation, onset_s=invalid, text="bad onset")
+                rejects(
+                    writer.add_annotation,
+                    onset_s=0,
+                    text="bad duration",
+                    duration_s=invalid,
+                )
+            rejects(
+                writer.add_annotation,
+                onset_s=0,
+                text="bad duration",
+                duration_s=-0.1e-9,
+            )
+            rejects(writer.add_annotation, onset_s=0, text=b"bytes")
+            rejects(writer.add_annotation, onset_s=0, text="invalid\x00text")
+            # A positional onset in 0.1.0 was measured in nanoseconds.
+            with np.testing.assert_raises(TypeError):
+                writer.add_annotation(500_000_000, "old units")
+            writer.add_annotation(onset_s=-0.125, text=text, duration_s=0.25)
+            writer.add_annotation(onset_s=0.6e-9, text="instant", duration_s=0)
+            writer.add_annotation(onset_ns=500_000_000, text=b"legacy")
         with fastbdf.Reader(path, fastbdf.AnnotationMode.lazy) as reader:
             header = reader.header
             assert type(header) is fastbdf.RecordingInfo
@@ -1208,20 +1245,19 @@ def check_rates_and_events(path, file_format):
                 sig.physical_max,
             ) == (expected_samples, "uV", -80, 80)
             assert reader.sample_rate(0) == 2.5 and reader.sample_rate(1) == 1
-            assert reader.annotations == [
-                (-125_000_000, 250_000_000, text.encode()),
-                (1, 0, b"instant"),
-                (500_000_000, None, b"legacy"),
-            ]
-            events = reader.events
-        assert isinstance(events[0], fastbdf.Event)
-        assert (events[0].onset_s, events[0].duration_s, events[0].text) == (
-            -0.125,
-            0.25,
-            text,
-        )
-        assert events[1:] == [(1e-9, 0.0, "instant"), (0.5, None, "legacy")]
-        rejects(getattr, reader, "events")
+            annotations = reader.annotations
+        assert isinstance(annotations[0], fastbdf.Annotation)
+        assert raw_annotations(annotations) == [
+            (-125_000_000, 250_000_000, text.encode()),
+            (1, 0, b"instant"),
+            (500_000_000, None, b"legacy"),
+        ]
+        assert [(a.onset_s, a.duration_s, a.text) for a in annotations] == [
+            (-0.125, 0.25, text),
+            (1e-9, 0.0, "instant"),
+            (0.5, None, "legacy"),
+        ]
+        rejects(getattr, reader, "annotations")
         assert (layout.record_count, layout.declared_record_count) == (0, -1)
         assert (writer.info.record_count, writer.info.declared_record_count) == (1, 1)
         with fastbdf.Writer(path.with_stem("copy"), header) as copy:
@@ -1266,12 +1302,58 @@ def check_rates_and_events(path, file_format):
     with fastbdf.Writer(path, info) as writer:
         assert writer.record_duration_ns == 100 * NS_PER_SECOND
         writer.write_digital_record(np.zeros(7, dtype=np.int32))
-        writer.add_annotation(0, b"\xff")
     with fastbdf.Reader(path) as reader:
         assert reader.signals[0].samples_per_record == 7
-        with np.testing.assert_raises(UnicodeDecodeError):
-            _ = reader.events
-        assert reader.annotations == [(0, None, b"\xff")]
+
+
+def check_annotation_objects(path, file_format):
+    # These offsets differ by one nanosecond but round to the same float.
+    ns = 2**53
+    marker = fastbdf.Annotation(onset_ns=ns + 1, text=b"\xff", duration_ns=0)
+    assert marker.onset_s == fastbdf.Annotation(onset_ns=ns, text="x").onset_s
+    assert marker != fastbdf.Annotation(onset_ns=ns, text=b"\xff", duration_ns=0)
+    assert marker != fastbdf.Annotation(onset_ns=ns + 1, text=b"\xff")
+    assert marker.onset_ns == ns + 1
+    with np.testing.assert_raises(AttributeError):
+        marker.onset_ns = 0
+
+    info = fastbdf.RecordingInfo(
+        [fastbdf.Signal("EEG", sample_rate_hz=1)], format=file_format
+    )
+    samples = np.array([42], dtype=np.int16)
+    with fastbdf.Writer(path, info) as writer:
+        for factory in (fastbdf.Annotation, writer.add_annotation):
+            rejects(factory, text="missing onset")
+            rejects(factory, onset_ns=1, onset_s=1, text="two onsets")
+            rejects(factory, onset_s=1, text="mixed", duration_ns=0)
+            rejects(factory, onset_ns=1, text="mixed", duration_s=0)
+            rejects(factory, onset_ns=1, text="negative", duration_ns=-1)
+            rejects(factory, onset_ns=2**63, text="overflow")
+            rejects(factory, onset_ns=1, text=123)
+            rejects(factory, onset_ns=1, text=b"bad\x14text")
+        writer.write_digital_record(samples)
+        writer.add_annotation(marker)
+    with fastbdf.Reader(path, mapped=True) as reader:
+        annotations = reader.annotations
+        assert annotations == [marker]
+        assert reader.annotations == annotations
+    del reader
+    (annotation,) = annotations
+    assert annotation.onset_ns == ns + 1
+    assert annotation.duration_ns == 0
+    assert annotation.text_bytes == b"\xff"
+    with np.testing.assert_raises(UnicodeDecodeError):
+        _ = annotation.text
+
+    fastbdf.write(path, samples, sample_rate_hz=1, annotations=annotations)
+    assert annotation.text_bytes == b"\xff"
+    with fastbdf.Reader(path) as reader:
+        assert reader.annotations == [marker]
+    with fastbdf.Writer(path, info) as writer:
+        writer.add_annotation(annotation)
+        writer.write_digital_record(samples)
+    with fastbdf.Reader(path) as reader:
+        assert reader.annotations == [marker]
 
 
 def check_rate_tolerance(path):
@@ -1385,7 +1467,7 @@ def check_bdf_status(path, fmt):
     with fastbdf.Writer(path, info) as writer:
         writer.write_digital([np.zeros_like(samples), samples])
         if fmt == fastbdf.Format.bdf_plus:
-            writer.add_event(0.5, "note")
+            writer.add_annotation(onset_s=0.5, text="note")
 
     with fastbdf.Reader(path) as reader:
         expected_start = (
@@ -1394,7 +1476,7 @@ def check_bdf_status(path, fmt):
         assert reader.header.start_ns == expected_start
         assert reader.sample_rate("Status") == 1000
         np.testing.assert_array_equal(reader.read_digital("Status"), samples)
-        assert [event.text for event in reader.events] == (
+        assert [a.text for a in reader.annotations] == (
             ["note"] if fmt == fastbdf.Format.bdf_plus else []
         )
 
@@ -1484,12 +1566,15 @@ def main():
         ):
             check_gap(Path(directory) / f"gap.{suffix}", file_format)
             check_live_annotations(Path(directory) / f"live.{suffix}", file_format)
+            check_annotation_objects(Path(directory) / f"objects.{suffix}", file_format)
             check_annotation_only(Path(directory) / f"events.{suffix}", file_format)
             check_default_annotation_mode(
                 Path(directory) / f"lazy.{suffix}", file_format
             )
             check_long_annotation(Path(directory) / f"long.{suffix}", file_format)
-            check_rates_and_events(Path(directory) / f"rates.{suffix}", file_format)
+            check_rates_and_annotations(
+                Path(directory) / f"rates.{suffix}", file_format
+            )
         subprocess.run([str(executable), "generate", directory], check=True)
         for stem in ["edf", "bdf", "edf_plus", "bdf_plus"]:
             suffix = ".bdf" if stem.startswith("bdf") else ".edf"

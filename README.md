@@ -1,6 +1,6 @@
 # <img src="docs/assets/fastbdf.svg" width="60" height="60" alt=""> <img src="docs/assets/fastbdf-wordmark.svg" width="223" height="60" alt="fastbdf">
 
-**EDF and BDF I/O for C++20 and NumPy.** Read a time window from a long recording, stream samples to disk and preserve each channel’s sampling rate, calibration and events.
+**EDF and BDF I/O for C++20 and NumPy.** Read a time window from a long recording, stream samples to disk and preserve each channel’s sampling rate, calibration and annotations.
 
 [![PyPI](https://img.shields.io/pypi/v/fastbdf?label=PyPI)](https://pypi.org/project/fastbdf/)
 [![Python versions](https://img.shields.io/badge/Python-3.10%2B-405fff)](https://pypi.org/project/fastbdf/#files)
@@ -30,7 +30,7 @@
 
 | Feature | **fastbdf** | [edfio](https://edfio.readthedocs.io/en/stable/) | [pyEDFlib](https://pyedflib.readthedocs.io/en/latest/ref/edfreader.html) | [MNE](https://mne.tools/stable/generated/mne.io.read_raw_edf.html) | [EDFlib](https://gitlab.com/Teuniz/EDFlib/-/blob/v1.27/edflib.h) | [BioSig](https://biosig.sourceforge.net/) |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
-| Read EDF/BDF and Plus events | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Read EDF/BDF and Plus annotations | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Raw digital waveform samples | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
 | Mixed-rate time window | **One call, native rates** | Per channel | Per channel | Upsampled | Per channel | Shared grid |
 | Reuse output buffers | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
@@ -40,7 +40,7 @@
 | EDF+D time gaps | **Preserved** | Joined | Rejected | Joined | Rejected | By record |
 | Write EDF/BDF | ✓ | ✓ | ✓ | Via edfio | Plus only | ✓ |
 | Write one record at a time | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
-| Flush records and Plus events before close | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| Flush records and Plus annotations before close | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | [Built-in header anonymization](docs/python-usage.md#anonymize-a-recording-header) | ✓ | ✓ | ✓ | ✓ | ✗ | Ignore names |
 
 For the same second of [mixed-rate data](tests/python_interop.py), one fastbdf call fills two arrays with **32 and 14 samples**. Loading both channels into one MNE `Raw` gives 32 samples each.
@@ -101,7 +101,7 @@ import fastbdf
 import numpy as np
 
 data = np.array([[0.5, 1.0, -0.5, 0.0], [1.0, 2.0, 3.0, 4.0]])
-fastbdf.write("pair.edf", data, sample_rate_hz=4, labels=["Fp1", "Fp2"], unit="uV", events=[(0.25, "start")])
+fastbdf.write("pair.edf", data, sample_rate_hz=4, labels=["Fp1", "Fp2"], unit="uV", annotations=[(0.25, "start")])
 ```
 
 <details>
@@ -117,13 +117,13 @@ int main()
     using namespace std::chrono_literals;
     const double data[][4] = {{0.5, 1.0, -0.5, 0.0}, {1.0, 2.0, 3.0, 4.0}};
     fastbdf::write("pair.edf", data, 4,
-                   {.labels = {"Fp1", "Fp2"}, .unit = "uV", .events = {{250ms, {}, "start"}}});
+                   {.labels = {"Fp1", "Fp2"}, .unit = "uV", .annotations = {{250ms, {}, "start"}}});
 }
 ```
 
 </details>
 
-Use `Writer` for custom record durations, more annotation space, mixed rates or streaming data. Both examples below create or overwrite `example.bdf` with two sampling rates and a text event.
+Use `Writer` for custom record durations, more annotation space, mixed rates or streaming data. Both examples below create or overwrite `example.bdf` with two sampling rates and a text annotation.
 
 <details>
 <summary>Python · Write and read back a BDF+ file</summary>
@@ -141,14 +141,14 @@ with fastbdf.Writer("example.bdf", info) as writer:
     writer.write_digital(
         [np.array([-200, 0, 200, 400], np.int32), np.array([20], np.int16)]
     )
-    writer.add_event(0.25, "stimulus")
+    writer.add_annotation(onset_s=0.25, text="stimulus")
 
 with fastbdf.Reader("example.bdf") as reader:
     eeg, temp = reader.read_physical(["EEG", "Temp"], fastbdf.TimeRange(0, 1), as_list=True)
-    event = reader.events[0]
-    print(f"{eeg.size} EEG samples, {temp.size} temperature sample, {event.text}")
+    annotation = reader.annotations[0]
+    print(f"{eeg.size} EEG samples, {temp.size} temperature sample, {annotation.text}")
     assert (eeg.size, temp.size) == (4, 1)
-    assert event.text == "stimulus"
+    assert annotation.text == "stimulus"
 ```
 
 Use `read_digital` for integer sample codes and `read_physical` for calibrated values. Digital reads default to `int32`. EDF and EDF+ also accept `dtype=np.int16`. The package includes type hints for IDEs, mypy and Pyright. For example, `read_physical("EEG", dtype=np.float32)` returns an `NDArray[np.float32]`.
@@ -204,7 +204,7 @@ When every selected channel has the same sampling rate, pass `fastbdf::MatrixVie
 
 In C++, `ReaderOptions::access` defaults to `fastbdf::FileAccess::positional`. To map a finished recording, use `fastbdf::Reader reader(path, {.access = fastbdf::FileAccess::mapped});`.
 
-During recording, call `writer.flush()` to make complete records and events readable. If events still need space, the writer raises an error and keeps them queued. Call `close()` explicitly to finalize the record count and catch errors. The C++ destructor also attempts to close the file during stack unwinding.
+During recording, call `writer.flush()` to make complete records and annotations readable. If annotations still need space, the writer raises an error and keeps them queued. Call `close()` explicitly to finalize the record count and catch errors. The C++ destructor also attempts to close the file during stack unwinding.
 
 </details>
 
@@ -251,9 +251,9 @@ Whole-file timings include open, decoding or encoding, and close. Each case reus
 
 | Library | File exchange covered by the test suite |
 |---|---|
-| edfio and pyEDFlib | Both directions for EDF, BDF, EDF+C and BDF+C, including digital codes, calibration and Plus events. |
+| edfio and pyEDFlib | Both directions for EDF, BDF, EDF+C and BDF+C, including digital codes, calibration and Plus annotations. |
 | EDFlib (C) | Both directions for continuous Plus files. EDFlib also reads classic files written by fastbdf. |
-| MNE-Python | Reads fastbdf waveforms and events. fastbdf reads EDF+ exported by MNE through edfio. |
+| MNE-Python | Reads fastbdf waveforms and annotations. fastbdf reads EDF+ exported by MNE through edfio. |
 | BioSig | Reads all four continuous formats written by fastbdf, with mixed-rate samples checked on their native grids. |
 
 ## Documentation

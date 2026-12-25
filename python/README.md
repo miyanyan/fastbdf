@@ -41,14 +41,14 @@ with fastbdf.Reader("example.bdf") as reader:
 ```
 
 The [quick start](https://github.com/miyanyan/fastbdf#quick-start)
-creates `example.bdf` with two sampling rates and a text event.
+creates `example.bdf` with two sampling rates and a text annotation.
 
 ## Anonymize a recording header
 
 `fastbdf.anonymize("samples.edf", "copy.edf")` creates a new copy with
 patient and recording identifiers cleared and the start date and time reset
 to 2000-01-01 00:00:00 at whole-second precision. Check signal labels and
-event text separately before sharing. Both are preserved along with the samples.
+annotation text separately before sharing. Both are preserved along with the samples.
 
 ## Documentation
 

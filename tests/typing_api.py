@@ -31,8 +31,19 @@ def check_reader(path: Path) -> None:
         assert_type(reader.signals[0].samples_per_record, int)
         assert_type(reader.signals[0].sample_rate_hz, float)
         assert_type(reader.header.ignored_tail_bytes, int)
-        assert_type(reader.events[0].duration_s, float | None)
-        assert_type(reader.annotations[0], tuple[int, int | None, bytes])
+        assert_type(reader.annotations, list[fastbdf.Annotation])
+        assert_type(reader.annotations[0].onset_s, float)
+        assert_type(reader.annotations[0].duration_s, float | None)
+        assert_type(reader.annotations[0].text, str)
+        assert_type(reader.annotations[0].onset_ns, int)
+        assert_type(reader.annotations[0].duration_ns, int | None)
+        assert_type(reader.annotations[0].text_bytes, bytes)
+        fastbdf.write(
+            "copy.edf",
+            np.zeros(4, np.int16),
+            sample_rate_hz=4,
+            annotations=reader.annotations,
+        )
         window = fastbdf.TimeRange(0, 1)
         exact = fastbdf.TimeRange.from_ns(0, 100)
         samples = fastbdf.SampleRange(0, 32)
@@ -90,7 +101,10 @@ def check_writer(path: Path) -> None:
         sample_rate_hz=4,
         labels=["A", "B"],
         unit="uV",
-        events=[(0, "start"), fastbdf.Event(1, 0.25, "stimulus")],
+        annotations=[
+            (0, "start"),
+            fastbdf.Annotation(onset_s=1, text="stimulus", duration_s=0.25),
+        ],
         format=fastbdf.Format.edf_plus,
         start=datetime(2024, 1, 1),
     )
@@ -126,8 +140,10 @@ def check_writer(path: Path) -> None:
         values: NDArray[np.float32] = np.zeros(4, np.float32)
         writer.write_physical(codes)  # type: ignore[arg-type]
         writer.write_digital(values)  # type: ignore[arg-type]
-        writer.add_annotation(0, b"start")
-        writer.add_event(0.25, "stimulus", duration_s=0.5)
+        annotation = fastbdf.Annotation(onset_ns=1, text=b"start", duration_ns=0)
+        assert_type(writer.add_annotation(annotation), None)
+        writer.add_annotation(onset_ns=0, text=b"start")
+        writer.add_annotation(onset_s=0.25, text="stimulus", duration_s=0.5)
         assert_type(writer.records_written, int)
         assert_type(writer.closed, bool)
     assert_type(writer.close(), None)
@@ -163,11 +179,16 @@ def check_rejections(
     reader.read_digital([0], as_list=True, out=codes)  # type: ignore[call-overload]
     physical = np.empty(8, np.float32)
     reader.read_digital(0, out=physical)  # type: ignore[arg-type]
-    writer.add_event(0, b"start")  # type: ignore[arg-type]
-    writer.add_annotation(0, 123)  # type: ignore[arg-type]
+    fastbdf.Annotation(onset_s=0, text="start", duration_ns=0)  # type: ignore[call-overload]
+    fastbdf.Annotation(onset_ns=0, onset_s=0, text="start")  # type: ignore[call-overload]
+    reader.annotations[0].text = "changed"  # type: ignore[misc]
+    writer.add_annotation(onset_s=0, text=b"start")  # type: ignore[call-overload]
+    writer.add_annotation(0, "start")  # type: ignore[call-overload]
+    writer.add_annotation(onset_ns=0.25, text="start")  # type: ignore[call-overload]
+    writer.add_annotation(onset_ns=1, text="start", duration_s=1)  # type: ignore[call-overload]
     unsupported: NDArray[np.uint32] = np.zeros(4, np.uint32)
     fastbdf.write("bad.edf", unsupported, sample_rate_hz=4)  # type: ignore[arg-type]
     fastbdf.write("bad.edf", codes)  # type: ignore[call-arg]
-    fastbdf.write("bad.edf", codes, sample_rate_hz=4, events=[(0, b"x")])  # type: ignore[list-item]
+    fastbdf.write("bad.edf", codes, sample_rate_hz=4, annotations=[(0, b"x")])  # type: ignore[list-item]
     writer.write_digital([unsupported])  # type: ignore[list-item]
     writer.write_digital(unsupported.reshape(2, 2))  # type: ignore[arg-type]

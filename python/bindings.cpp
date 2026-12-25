@@ -48,13 +48,6 @@ std::size_t channel_id(const Reader& reader, const Channel& channel)
     return reader.select(std::get<std::string>(channel));
 }
 
-// The caller keeps the shared reader alive while lazy event parsing performs file I/O.
-const std::vector<Annotation>& read_annotations(const Reader& reader)
-{
-    nb::gil_scoped_release release;
-    return reader.annotations();
-}
-
 template<class Framework = nb::numpy, class T>
 auto owned_array(std::unique_ptr<T[]> data, std::size_t size)
 {
@@ -368,7 +361,7 @@ NB_MODULE(fastbdf, m)
     m.def("anonymize", &fastbdf::anonymize, "source"_a, "destination"_a, nb::call_guard<nb::gil_scoped_release>(),
           nb::sig("def anonymize(source: _Path, destination: _Path) -> None"),
           "Create a new file with patient and recording IDs removed and the start reset to 2000-01-01 midnight. "
-          "Signal headers, subsecond timing and event text are preserved.");
+          "Signal headers, subsecond timing and annotation text are preserved.");
     m.def(
         "anonymize",
         [](const std::filesystem::path& source, bool inplace) {
@@ -452,15 +445,11 @@ NB_MODULE(fastbdf, m)
 
     bind_writer(m);
 
-    auto event_type = nb::module_::import_("collections")
-                          .attr("namedtuple")("Event", "onset_s duration_s text", "module"_a = "fastbdf");
-    m.attr("Event") = event_type;
-
     nb::class_<PythonReader> cls(m, "Reader");
     cls.def(nb::init<const std::filesystem::path&, AnnotationMode, bool, RecordCountPolicy>(), "path"_a,
             "annotation_mode"_a = ReaderOptions{}.annotations, nb::kw_only(), "mapped"_a = false,
             "record_count_policy"_a = RecordCountPolicy::strict,
-            "Events are parsed on first access to annotations or events by default. "
+            "By default, annotations are parsed and cached on first access. "
             "Use annotation_mode=AnnotationMode.all to parse them at open. "
             "mapped=False (default) reads by file offset. Set mapped=True to create a read-only memory mapping "
             "at open. Keep the file unchanged until close(). Set record_count_policy=RecordCountPolicy.infer "
@@ -493,32 +482,11 @@ NB_MODULE(fastbdf, m)
             "annotations",
             [](const PythonReader& self) {
                 auto reader = self.get();
-                nb::list events;
-                for (const auto& event : read_annotations(*reader)) {
-                    auto duration = event.duration ? nb::cast(event.duration->count()) : nb::none();
-                    events.append(
-                        nb::make_tuple(event.onset.count(), duration, nb::bytes(event.text.data(), event.text.size())));
-                }
-                return events;
+                nb::gil_scoped_release release;
+                // Copy the cached vector while the shared reader is alive, then move its entries into Python.
+                return reader->annotations();
             },
-            nb::sig("def annotations(self) -> list[tuple[int, int | None, bytes]]"),
-            "List of (onset_ns, duration_ns_or_None, text_bytes).")
-        .def_prop_ro(
-            "events",
-            [event_type](const PythonReader& self) {
-                auto reader = self.get();
-                nb::list events;
-                for (const auto& event : read_annotations(*reader)) {
-                    const auto onset = std::chrono::duration<double>(event.onset).count();
-                    auto duration =
-                        event.duration ? nb::cast(std::chrono::duration<double>(*event.duration).count()) : nb::none();
-                    auto text = nb::bytes(event.text.data(), event.text.size()).attr("decode")("utf-8");
-                    events.append(event_type(onset, duration, text));
-                }
-                return events;
-            },
-            nb::sig("def events(self) -> list[fastbdf.Event]"),
-            "List of Event(onset_s, duration_s, text) with UTF-8 decoded strictly. Use annotations for raw bytes.")
+            nb::rv_policy::move, "Annotations relative to recording start. Each entry remains valid after close().")
         .def(
             "sample_rate",
             [](const PythonReader& self, const Channel& channel) {

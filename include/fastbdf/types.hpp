@@ -33,12 +33,12 @@ enum class FileAccess
     mapped      ///< Map the file read-only at open. Keep it unchanged until the reader is destroyed.
 };
 
-/// Choose when the reader loads Plus events. Record timing is handled independently.
+/// Choose when the reader loads Plus annotations. Record timing is handled independently.
 enum class AnnotationMode
 {
-    none,                 ///< Skip event text.
-    lazy,                 ///< Parse and cache events on the first Reader::annotations() call.
-    all,                  ///< Load all events when opening the file.
+    none,                 ///< Skip annotation text.
+    lazy,                 ///< Parse and cache annotations on the first Reader::annotations() call.
+    all,                  ///< Load all annotations when opening the file.
     until_recording_ends  ///< Stop after a "Recording ends" marker for a single annotation channel.
 };
 
@@ -81,7 +81,7 @@ struct WriterOptions
     NonFinitePolicy non_finite = NonFinitePolicy::reject;
 };
 
-/// EDF stores signed 16-bit samples and BDF stores signed 24-bit samples. Plus formats support events.
+/// EDF stores signed 16-bit samples and BDF stores signed 24-bit samples. Plus formats support annotations.
 enum class Format
 {
     edf,
@@ -162,7 +162,7 @@ struct SampleRange
 /// BioSemi convention for the last waveform channel in a BDF recording.
 /// Each sample stores a little-endian 24-bit word. Fastbdf reads it as a
 /// sign-extended int32_t. Mask the digital sample to extract either field.
-/// BDF+ text events are stored separately in the "BDF Annotations" channel.
+/// BDF+ text annotations are stored separately in the "BDF Annotations" channel.
 /// See https://www.biosemi.com/faq/file_format.htm and https://www.biosemi.com/faq/trigger_signals.htm
 namespace bdf_status
 {
@@ -279,7 +279,7 @@ struct RecordingInfo
     }
 };
 
-/// A Plus event with an onset relative to the first record, optional duration and text.
+/// A Plus annotation with an onset relative to the first record, optional duration and text.
 struct Annotation
 {
     std::chrono::nanoseconds onset{};

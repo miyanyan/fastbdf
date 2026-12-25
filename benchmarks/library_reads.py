@@ -104,10 +104,7 @@ def open_close(engine, path, bdf, groups):
 
 def read_events(engine, reader):
     if engine in ("fastbdf", "fastbdf-mapped"):
-        return tuple(
-            (t / 1e9, None if d is None else d / 1e9, text.decode("utf-8"))
-            for t, d, text in reader.annotations
-        )
+        return tuple((a.onset_s, a.duration_s, a.text) for a in reader.annotations)
     if engine == "pyEDFlib":
         return tuple(
             (float(t), None if d < 0 else float(d), str(text))

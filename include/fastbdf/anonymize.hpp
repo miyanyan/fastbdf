@@ -53,7 +53,7 @@ catch (const Error& error) {
 } // namespace detail
 
 /// Copy a recording to a new file, clearing patient and recording IDs and replacing the start
-/// date and whole seconds with 2000-01-01 00:00:00. Signal headers and event text are unchanged.
+/// date and whole seconds with 2000-01-01 00:00:00. Signal headers and annotation text are unchanged.
 inline void anonymize(const std::filesystem::path& source, const std::filesystem::path& destination)
 {
     const detail::FileSource file(source);

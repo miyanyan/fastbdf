@@ -146,7 +146,7 @@ public:
     /// Waveform channels in file order. The index is the channel ID. Annotations are listed separately.
     const std::vector<SignalSpec>& signals() const noexcept { return header_.info.signals; }
 
-    /// Cached Plus events relative to the first record. In lazy mode the first call parses the events
+    /// Cached Plus annotations relative to the first record. In lazy mode the first call parses the annotations
     /// and can throw Error if the annotation data is malformed.
     const std::vector<Annotation>& annotations() const
     {
