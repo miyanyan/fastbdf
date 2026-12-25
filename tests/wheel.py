@@ -49,10 +49,11 @@ def check_runtime():
 def check_recording(path):
     start = 1_704_067_199_999_999_999
     info = fastbdf.RecordingInfo(
-        [fastbdf.Signal.bdf_status(sample_rate_hz=4)],
+        [],
         format=fastbdf.Format.bdf_plus,
         start=start,
     )
+    info.add_signal(fastbdf.Signal.bdf_status(sample_rate_hz=4))
     samples = np.array([0, 1, 65535, -(1 << 23)], dtype=np.int32)
     with fastbdf.Writer(path, info) as writer:
         assert type(writer.info) is fastbdf.RecordingInfo
@@ -63,7 +64,11 @@ def check_recording(path):
     with fastbdf.Reader(path) as reader:
         assert type(reader.header) is fastbdf.RecordingInfo
         assert type(reader.header.signals[0]) is fastbdf.Signal
-        np.testing.assert_array_equal(reader.read_digital("Status"), samples)
+        np.testing.assert_array_equal(
+            reader.read_digital(fastbdf.BDF_STATUS_LABEL), samples
+        )
+        assert reader.sample_time(0, 1).seconds == 0.25
+        assert reader.sample_index_at_or_after(0, 250_000_000) == 1
         assert reader.header.start_ns == start
         (annotation,) = reader.annotations
     assert type(annotation) is fastbdf.Annotation

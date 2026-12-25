@@ -282,8 +282,10 @@ def check_physical_windows(reader, ids, expected_physical):
         (0, 1e10),
     ]:
         rejects(TimeRange, start, stop)
-    rejects(TimeRange.from_ns, -1, 0)
-    rejects(TimeRange.from_ns, 3, 2)
+    for ctor in (TimeRange, TimeRange.from_ns):
+        for bounds in ((-1, 0), (3, 2)):
+            with np.testing.assert_raises(ValueError):
+                ctor(*bounds)
     rejects(reader.read_physical, ["channel1"], 0, 1)
     with np.testing.assert_raises_regex(RuntimeError, "not found.*no-such-channel"):
         reader.read_physical(["channel1", "no-such-channel"], TimeRange(0, 1))
@@ -466,7 +468,7 @@ def check_file(path, **reader_options):
         assert header.recording == stream.read(80).decode("ascii").strip()
 
     signals = reader.signals
-    assert isinstance(signals, list)
+    assert isinstance(signals, tuple)
     assert [s.label for s in signals] == ["channel0", "channel1"]
     assert [s.unit for s in signals] == ["uV", "V"]
 
@@ -893,23 +895,35 @@ def check_gap(path, file_format):
     info = fastbdf.RecordingInfo(
         [fastbdf.Signal("EEG", sample_rate_hz=2)],
         format=file_format,
-        start=datetime(2024, 1, 1),
+        start=datetime(2024, 1, 1, microsecond=125000),
     )
     with fastbdf.Writer(path, info) as writer:
         writer.write_digital_record(np.array([1, 2], dtype=np.int32))
         writer.write_digital_record(np.array([3, 4], dtype=np.int32))
     # Mark the file discontinuous and move its second record from 1 s to 3 s.
     raw = path.read_bytes()
-    assert raw[192:197] in (b"EDF+C", b"BDF+C") and raw.count(b"+1\x14\x14\x00") == 1
+    assert (
+        raw[192:197] in (b"EDF+C", b"BDF+C") and raw.count(b"+1.125\x14\x14\x00") == 1
+    )
     path.write_bytes(
-        raw[:196] + b"D" + raw[197:].replace(b"+1\x14\x14\x00", b"+3\x14\x14\x00")
+        raw[:196]
+        + b"D"
+        + raw[197:].replace(b"+1.125\x14\x14\x00", b"+3.125\x14\x14\x00")
     )
     copy = path.with_stem("anonymous-gap")
     fastbdf.anonymize(path, copy)
     assert copy.read_bytes()[184:] == path.read_bytes()[184:]
     with fastbdf.Reader(copy) as reader:
         assert reader.header.discontinuous
-        assert reader.header.start == datetime(2000, 1, 1)
+        assert reader.header.start == datetime(2000, 1, 1, microsecond=125000)
+        # Raw TAL times include the subsecond offset. Sample queries start at zero.
+        assert reader.record_onsets_ns == [125_000_000, 3_125_000_000]
+        assert reader.sample_time(0, 0).seconds == 0
+        assert reader.sample_time("EEG", 2).seconds == 3
+        assert reader.sample_index_at_or_after("EEG", time_ns=1_000_000_000) == 2
+        assert reader.sample_index_at_or_after(0, 3_000_000_000) == 2
+        assert reader.sample_index_at_or_after(0, 3_000_000_001) == 3
+        assert reader.sample_index_at_or_after(0, 4_000_000_000) == 4
         assert [
             reader.record_start_ns(i) for i in range(reader.header.record_count)
         ] == [0, 3_000_000_000]
@@ -1409,6 +1423,63 @@ def check_large_layout(path):
         assert reader.read_digital(0, SampleRange(5_999_999, 6_000_000)).item() == 42
 
 
+def check_signal_config_and_timing(path):
+    eeg = fastbdf.Signal("EEG", sample_rate_hz=3, physical_range=(-120, 80))
+    assert eeg.physical_range == (-120.0, 80.0)
+    assert eeg.digital_range is None
+    info = fastbdf.RecordingInfo([eeg], format=fastbdf.Format.edf_plus)
+    original = info.signals
+    with np.testing.assert_raises(AttributeError):
+        original.append(eeg)
+    info.add_signal(fastbdf.Signal("TEMP", sample_rate_hz=1, digital_range=(-10, 10)))
+    assert len(original) == 1 and original[0].label == "EEG"
+    assert [s.label for s in info.signals] == ["EEG", "TEMP"]
+    with fastbdf.Writer(path, info) as writer:
+        layout = writer.signals
+        assert isinstance(layout, tuple)
+        assert layout[0].digital_range == (-32768, 32767)
+        assert layout[1].digital_range == (-10, 10)
+        writer.write_digital_record(np.array([0, 1, 2, 3], dtype=np.int16))
+    assert info.signals[0].digital_range is None
+
+    for window in (TimeRange(0.25, 0.5), TimeRange.from_ns(250_000_000, 500_000_000)):
+        assert (window.start_s, window.stop_s) == (0.25, 0.5)
+        assert (window.start_ns, window.stop_ns) == (250_000_000, 500_000_000)
+    with fastbdf.Reader(path) as reader:
+        assert reader.record_onsets_ns == []
+        assert reader.signals[0].physical_range == eeg.physical_range
+        assert reader.header.signals[1].digital_range == (-10, 10)
+        t = reader.sample_time("EEG", index=1)
+        assert reader.sample_time(1, 0).seconds == 0
+        assert reader.sample_index_at_or_after(0, 333_333_333) == 1
+        assert reader.sample_index_at_or_after("EEG", 333_333_334) == 2
+        assert reader.sample_index_at_or_after("TEMP", 1) == 1
+        rejects(reader.sample_index_at_or_after, 0, -1)
+        rejects(reader.sample_time, 0, 3)
+    assert isinstance(t, fastbdf.SampleTime)
+    assert (t.whole_nanoseconds, t.numerator, t.denominator) == (333_333_333, 1, 3)
+    assert abs(t.seconds - 1 / 3) < 1e-15
+
+
+def check_error_codes(path):
+    assert issubclass(fastbdf.Error, RuntimeError)
+    with np.testing.assert_raises(fastbdf.Error) as missing:
+        fastbdf.Reader(path)
+    assert missing.exception.code == fastbdf.Errc.io
+    path.write_bytes(b"truncated")
+    with np.testing.assert_raises(fastbdf.Error) as malformed:
+        fastbdf.Reader(path)
+    assert malformed.exception.code == fastbdf.Errc.invalid_file
+    fastbdf.write(path, np.arange(3, dtype=np.int16), sample_rate_hz=3)
+    with fastbdf.Reader(path) as reader:
+        with np.testing.assert_raises(fastbdf.Error) as bad_channel:
+            reader.sample_time("missing", 0)
+        assert bad_channel.exception.code == fastbdf.Errc.invalid_argument
+    with np.testing.assert_raises(fastbdf.Error) as closed:
+        reader.sample_count(0)
+    assert closed.exception.code == fastbdf.Errc.invalid_state
+
+
 def check_editable_snapshots(path):
     info = fastbdf.RecordingInfo(
         [fastbdf.Signal("EEG", sample_rate_hz=4)],
@@ -1474,7 +1545,17 @@ def check_bdf_status(path, fmt):
             start_ns if fmt == fastbdf.Format.bdf_plus else start_ns - 999_999_999
         )
         assert reader.header.start_ns == expected_start
-        assert reader.sample_rate("Status") == 1000
+        assert fastbdf.BDF_STATUS_LABEL == status.label == "Status"
+        assert reader.sample_rate(fastbdf.BDF_STATUS_LABEL) == 1000
+        assert fastbdf.BDF_STATUS_TRIGGER_MASK == 0x00FFFF
+        assert fastbdf.BDF_STATUS_SYSTEM_MASK == 0xFF0000
+        words = reader.read_digital(fastbdf.BDF_STATUS_LABEL)
+        np.testing.assert_array_equal(
+            words[indices] & fastbdf.BDF_STATUS_TRIGGER_MASK, codes
+        )
+        np.testing.assert_array_equal(
+            (words[500:] & fastbdf.BDF_STATUS_SYSTEM_MASK) >> 16, 128
+        )
         np.testing.assert_array_equal(reader.read_digital("Status"), samples)
         assert [a.text for a in reader.annotations] == (
             ["note"] if fmt == fastbdf.Format.bdf_plus else []
@@ -1544,6 +1625,8 @@ def main():
         check_write(Path(directory))
         check_write_validation(Path(directory) / "existing.edf")
         check_writer(Path(directory) / "python.edf")
+        check_signal_config_and_timing(Path(directory) / "timing.edf")
+        check_error_codes(Path(directory) / "errors.edf")
         check_editable_snapshots(Path(directory) / "snapshots.edf")
         check_rate_tolerance(Path(directory) / "rate-tolerance.edf")
         check_large_layout(Path(directory) / "large.bdf")

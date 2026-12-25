@@ -14,6 +14,10 @@ def check_anonymize(path: Path) -> None:
     assert_type(fastbdf.anonymize(path, inplace=True), None)
 
 
+def check_error(error: fastbdf.Error) -> None:
+    assert_type(error.code, fastbdf.Errc)
+
+
 def check_reader(path: Path) -> None:
     assert_type(
         fastbdf.Reader(path, annotation_mode=fastbdf.AnnotationMode.all), fastbdf.Reader
@@ -22,6 +26,21 @@ def check_reader(path: Path) -> None:
         path, record_count_policy=fastbdf.RecordCountPolicy.infer
     ) as reader:
         assert_type(reader.header, fastbdf.RecordingInfo)
+        assert_type(reader.signals, tuple[fastbdf.Signal, ...])
+        assert_type(reader.header.signals, tuple[fastbdf.Signal, ...])
+        assert_type(reader.signals[0].physical_range, tuple[float, float])
+        assert_type(reader.signals[0].digital_range, tuple[int, int] | None)
+        assert_type(reader.record_onsets_ns, list[int])
+        time = reader.sample_time("EEG", index=1)
+        assert_type(time, fastbdf.SampleTime)
+        assert_type(time.whole_nanoseconds, int)
+        assert_type(time.numerator, int)
+        assert_type(time.denominator, int)
+        assert_type(time.seconds, float)
+        assert_type(reader.sample_index_at_or_after(0, time_ns=10), int)
+        assert_type(fastbdf.BDF_STATUS_LABEL, str)
+        assert_type(fastbdf.BDF_STATUS_TRIGGER_MASK, int)
+        assert_type(fastbdf.BDF_STATUS_SYSTEM_MASK, int)
         header = reader.header
         header.patient_code = "changed"
         header.record_duration_ns = 500_000_000
@@ -45,6 +64,8 @@ def check_reader(path: Path) -> None:
             annotations=reader.annotations,
         )
         window = fastbdf.TimeRange(0, 1)
+        assert_type(window.start_s, float)
+        assert_type(window.stop_s, float)
         exact = fastbdf.TimeRange.from_ns(0, 100)
         samples = fastbdf.SampleRange(0, 32)
         assert_type(reader.sample_count(0, window), int)
@@ -114,15 +135,17 @@ def check_writer(path: Path) -> None:
     status = fastbdf.Signal.bdf_status(sample_rate_hz=4)
     assert_type(status.sample_rate_hz, float)
     info = fastbdf.RecordingInfo(
-        [eeg, status],
+        [eeg],
         format=fastbdf.Format.bdf_plus,
         record_duration_ns=fastbdf.AUTO_RECORD_DURATION,
     )
     assert_type(info.record_duration_ns, int)
+    assert_type(info.add_signal(status), None)
     info.patient_code = "X"
     with fastbdf.Writer(path, info, non_finite=fastbdf.NonFinitePolicy.clamp) as writer:
         assert_type(writer.record_duration_ns, int)
         assert_type(writer.info, fastbdf.RecordingInfo)
+        assert_type(writer.signals, tuple[fastbdf.Signal, ...])
         snapshot = writer.info
         snapshot.patient_code = "changed"
         snapshot.subsecond_ns = 123_000_000
@@ -159,6 +182,10 @@ def check_rejections(
     fastbdf.Signal("EEG", 4)  # type: ignore[call-arg]
     fastbdf.Signal("EEG", samples_per_record=4)  # type: ignore[call-arg]
     fastbdf.Signal.bdf_status(4)  # type: ignore[call-arg]
+    info.signals.append(reader.signals[0])  # type: ignore[attr-defined]
+    info.add_signal("EEG")  # type: ignore[arg-type]
+    reader.sample_index_at_or_after("EEG", 0.1)  # type: ignore[arg-type]
+    reader.sample_time(0, 1).numerator = 1  # type: ignore[misc]
     info.record_duration_ns = None  # type: ignore[assignment]
     writer.record_duration_ns = 100  # type: ignore[misc]
     fastbdf.Reader("input.edf", record_count_policy="infer")  # type: ignore[arg-type]

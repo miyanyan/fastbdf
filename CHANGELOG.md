@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Python timing and metadata
+
+- `RecordingInfo.signals`, `Reader.signals` and `Writer.signals` now return
+  tuple snapshots. Use `info.add_signal(signal)` to extend a configuration.
+  Read calibration endpoints with `signal.physical_range` and `signal.digital_range`.
+- Read `TimeRange.start_s` and `stop_s` in seconds. Both time range constructors
+  raise `ValueError` for invalid bounds. Use `Reader.sample_time` for exact
+  sample times, `sample_index_at_or_after` for elapsed nanosecond lookups and
+  `record_onsets_ns` for the raw onsets of discontinuous recordings.
+- Use `BDF_STATUS_LABEL`, `BDF_STATUS_TRIGGER_MASK` and `BDF_STATUS_SYSTEM_MASK`
+  to read BioSemi trigger and status bits.
+- Catch native errors as `fastbdf.Error` (a `RuntimeError` subclass) and
+  inspect `code` for the C++ `Errc` category. Access to a closed reader now
+  raises `fastbdf.Error` with `Errc.invalid_state`.
+
 ### Breaking changes to Plus annotations
 
 | 0.1.0 | New API |
