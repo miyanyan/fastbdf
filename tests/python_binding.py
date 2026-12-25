@@ -653,6 +653,35 @@ def check_write_validation(path):
     assert not unknown.exists()
 
 
+def check_anonymize(path, metadata):
+    destination = path.with_name("匿名.edf")
+    original = path.read_bytes()
+    rejects(fastbdf.anonymize, path)
+    rejects(fastbdf.anonymize, path, True)
+    rejects(fastbdf.anonymize, path, inplace=False)
+    rejects(fastbdf.anonymize, path, inplace=1)
+    rejects(fastbdf.anonymize, path, destination, inplace=True)
+    assert not destination.exists()
+    assert fastbdf.anonymize(str(path), destination) is None
+    assert path.read_bytes() == original
+    result = destination.read_bytes()
+    assert result[:8] == original[:8] and result[184:] == original[184:]
+    assert result[8:88] == b"X X X X".ljust(80)
+    assert result[88:168] == b"Startdate 01-JAN-2000 X X X".ljust(80)
+    assert result[168:184] == b"01.01.0000.00.00"
+    with fastbdf.Reader(destination) as reader:
+        header = reader.header
+        assert all(getattr(header, field) == "" for field in metadata)
+        assert header.start == datetime(2000, 1, 1, microsecond=123456)
+        assert header.subsecond_ns == 123456789
+        assert reader.annotations == [(0, 0, b"zero")]
+    assert fastbdf.anonymize(path, inplace=True) is None
+    assert path.read_bytes() == result
+    path.write_bytes(b"not a recording")
+    rejects(fastbdf.anonymize, path, inplace=True)
+    assert path.read_bytes() == b"not a recording"
+
+
 def check_writer(path):
     default = fastbdf.Signal("default", sample_rate_hz=2)
     assert default.digital_min is None and default.digital_max is None
@@ -727,6 +756,7 @@ def check_writer(path):
         for channel, values in enumerate(matrix):
             assert reader.read_digital(channel, out=output) is output
             np.testing.assert_array_equal(output, np.tile(values, 4))
+    check_anonymize(path, metadata)
     with (
         np.testing.assert_raises_regex(RuntimeError, "partially written"),
         fastbdf.Writer(path, info) as partial,
@@ -836,10 +866,10 @@ def check_annotation_only(path, file_format):
     assert writer.records_written == 1
 
 
-def check_gap(path):
+def check_gap(path, file_format):
     info = fastbdf.RecordingInfo(
         [fastbdf.Signal("EEG", sample_rate_hz=2)],
-        format=fastbdf.Format.edf_plus,
+        format=file_format,
         start=datetime(2024, 1, 1),
     )
     with fastbdf.Writer(path, info) as writer:
@@ -847,11 +877,16 @@ def check_gap(path):
         writer.write_digital_record(np.array([3, 4], dtype=np.int32))
     # Mark the file discontinuous and move its second record from 1 s to 3 s.
     raw = path.read_bytes()
-    assert raw[192:197] == b"EDF+C" and raw.count(b"+1\x14\x14\x00") == 1
+    assert raw[192:197] in (b"EDF+C", b"BDF+C") and raw.count(b"+1\x14\x14\x00") == 1
     path.write_bytes(
-        raw[:192] + b"EDF+D" + raw[197:].replace(b"+1\x14\x14\x00", b"+3\x14\x14\x00")
+        raw[:196] + b"D" + raw[197:].replace(b"+1\x14\x14\x00", b"+3\x14\x14\x00")
     )
-    with fastbdf.Reader(path) as reader:
+    copy = path.with_stem("anonymous-gap")
+    fastbdf.anonymize(path, copy)
+    assert copy.read_bytes()[184:] == path.read_bytes()[184:]
+    with fastbdf.Reader(copy) as reader:
+        assert reader.header.discontinuous
+        assert reader.header.start == datetime(2000, 1, 1)
         assert [
             reader.record_start_ns(i) for i in range(reader.header.record_count)
         ] == [0, 3_000_000_000]
@@ -1285,6 +1320,11 @@ def check_large_layout(path):
         writer.write_digital_record(samples)
     with fastbdf.Reader(path) as reader:
         assert reader.read_digital(0, SampleRange(5_999_999, 6_000_000)).item() == 42
+    # The final sample falls in a partial copy block.
+    copy = path.with_stem("anonymous-large")
+    fastbdf.anonymize(path, copy)
+    with fastbdf.Reader(copy) as reader:
+        assert reader.read_digital(0, SampleRange(5_999_999, 6_000_000)).item() == 42
 
 
 def check_editable_snapshots(path):
@@ -1425,7 +1465,6 @@ def main():
         check_editable_snapshots(Path(directory) / "snapshots.edf")
         check_rate_tolerance(Path(directory) / "rate-tolerance.edf")
         check_large_layout(Path(directory) / "large.bdf")
-        check_gap(Path(directory) / "gap.edf")
         for fmt in (fastbdf.Format.bdf, fastbdf.Format.bdf_plus):
             check_bdf_status(Path(directory) / "status.bdf", fmt)
         for fmt in (
@@ -1443,6 +1482,7 @@ def main():
             ("edf", fastbdf.Format.edf_plus),
             ("bdf", fastbdf.Format.bdf_plus),
         ):
+            check_gap(Path(directory) / f"gap.{suffix}", file_format)
             check_live_annotations(Path(directory) / f"live.{suffix}", file_format)
             check_annotation_only(Path(directory) / f"events.{suffix}", file_format)
             check_default_annotation_mode(

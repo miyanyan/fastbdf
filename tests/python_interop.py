@@ -286,6 +286,9 @@ def main():
                 target = root / f"{name}-{source.name}"
                 write(target, headers, codes, events)
                 read_fastbdf(target, headers, codes, events)
+                anonymous = root / f"anonymous-{target.name}"
+                fastbdf.anonymize(target, anonymous)
+                read(anonymous, headers, codes, events)
                 print(f"PASS fastbdf <-> {name}: {source.name}")
         for suffix in ("edf", "bdf"):
             check_one_shot(root / f"one-shot.{suffix}")

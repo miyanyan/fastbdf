@@ -9,6 +9,11 @@ from numpy.typing import NDArray
 from typing_extensions import assert_type
 
 
+def check_anonymize(path: Path) -> None:
+    assert_type(fastbdf.anonymize(path, "copy.edf"), None)
+    assert_type(fastbdf.anonymize(path, inplace=True), None)
+
+
 def check_reader(path: Path) -> None:
     assert_type(
         fastbdf.Reader(path, annotation_mode=fastbdf.AnnotationMode.all), fastbdf.Reader
@@ -132,6 +137,9 @@ def check_rejections(
     reader: fastbdf.Reader, writer: fastbdf.Writer, info: fastbdf.RecordingInfo
 ) -> None:
     # Strict mode reports unused ignores if the stubs start accepting these calls.
+    fastbdf.anonymize("input.edf")  # type: ignore[call-overload]
+    fastbdf.anonymize("input.edf", inplace=False)  # type: ignore[call-overload]
+    fastbdf.anonymize("input.edf", "out.edf", inplace=True)  # type: ignore[call-overload]
     fastbdf.Signal("EEG", 4)  # type: ignore[call-arg]
     fastbdf.Signal("EEG", samples_per_record=4)  # type: ignore[call-arg]
     fastbdf.Signal.bdf_status(4)  # type: ignore[call-arg]

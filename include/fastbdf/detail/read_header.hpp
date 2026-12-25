@@ -157,7 +157,7 @@ inline std::chrono::sys_seconds parse_start_time(std::string_view date, std::str
     return std::chrono::sys_days{d} + std::chrono::hours{hh} + std::chrono::minutes{mm} + std::chrono::seconds{ss};
 }
 
-inline ReadHeader read_header(const FileSource& file, RecordCountPolicy count_policy)
+inline ReadHeader read_header(const auto& file, RecordCountPolicy count_policy)
 {
     ReadHeader header;
     std::array<char, fixed_header::size> fixed{};

@@ -156,6 +156,20 @@ For 2.5 Hz, automatic selection gives five samples in two seconds. Explicitly re
 
 EDF+ and BDF+ reserve 120 bytes per annotation channel in each record by default, including event text, timing and separators. Each event must fit in one channel of one record. For longer annotations, increase the capacity when creating the file, for example with `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`. If events do not fit, `flush()`, `close()` or normal exit from `with` raises an error.
 
+## Anonymize a recording header
+
+```python
+import fastbdf
+
+fastbdf.anonymize("input.edf", "copy.edf")
+```
+
+The destination must be new. To edit the original instead, close all readers and writers and call `fastbdf.anonymize("input.edf", inplace=True)`. The in-place write is not atomic. An interrupted write can leave a partially edited header.
+
+Both forms validate the header and record count first. They clear the patient and recording fields, including free text, and set the start date and time to `2000-01-01 00:00:00` at whole-second precision. Plus files use `X` for unknown identifiers. The subsecond offset, acquisition gaps, waveforms and events are preserved byte for byte, including in EDF+D and BDF+D.
+
+**Check remaining metadata before sharing.** Only bytes 8 through 183 change. Signal labels, other signal metadata and event text can still identify a person.
+
 ## BDF Status channel
 
 For sample-aligned triggers, append a `Status` signal to the waveform channels in a BDF or BDF+ recording. Write one signed 24-bit word per sample using an `int32` array. Under the BioSemi convention, the low 16 bits hold trigger codes and the high 8 bits hold system status.
