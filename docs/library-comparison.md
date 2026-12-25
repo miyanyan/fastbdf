@@ -44,6 +44,27 @@ ctest --test-dir build/biosig --output-on-failure
 
 其中 `labels = ["channel1", "channel0"]`。fastbdf 和 edfio 都要求文件中的目标标签唯一。文件有重名时，fastbdf 的索引接口可以单独选中其中任意一个通道。
 
+### 复用输出数组
+
+假设 `reader` 是已打开的 `fastbdf.Reader`。先按每个通道的实际样本数分配数组，再一次填入两行。下次读取的通道顺序和样本数相同时，可以复用这些数组。
+
+```python
+import fastbdf
+import numpy as np
+
+labels = ["channel1", "channel0"]
+window = fastbdf.TimeRange(0.5, 1.5)
+rows = [np.empty(reader.sample_count(ch, window), dtype=np.float64) for ch in labels]
+reader.read_physical(labels, window, out=rows)
+assert [len(row) for row in rows] == [14, 32]
+```
+
+pyEDFlib 0.1.42 的 [`readsignal` 和 `read_digital_signal`](https://pyedflib.readthedocs.io/en/latest/ref/edfreader.html) 也能写入预分配的数组。注意 `readsignal` 的小写 `s`。用同一组物理值缓冲区时，分别调用 `reader.readsignal(1, 7, 14, rows[0])` 和 `reader.readsignal(0, 16, 32, rows[1])`。
+
+### 在同一时间轴上分析
+
+MNE-Python 1.13.2 的 [`Raw` 使用统一采样率](https://mne.tools/stable/generated/mne.io.read_raw_edf.html)。将两个通道一起载入时，14 Hz 通道会上采样到 32 Hz。此时 `raw.get_data(start=16, stop=48)` 的形状为 `(2, 32)`。若需逐点核对原始数据，可按采样率分别打开文件。EEG 通道的 [`get_data()` 默认单位为 V](https://mne.tools/stable/documentation/implementation.html)，和文件单位为 `uV` 的通道比较前要换算单位。
+
 ## 读取单个通道
 
 读取已打开文件的整路原始数字码时，三者均直接返回 NumPy 数组。以该文件的首个通道 `channel0` 为例：
@@ -57,4 +78,4 @@ ctest --test-dir build/biosig --output-on-failure
 
 - edfio 提供独立的 Python/NumPy 实现，其文档注明会将不连续记录视为连续。本表只覆盖连续文件。fastbdf 的间断时间窗由单独的原生测试验证。[edfio 格式支持与限制](https://edfio.readthedocs.io/en/stable/)
 - pyEDFlib 基于 EDFlib，这组对照覆盖 Python 接口、NumPy 输出及其写出的文件。项目另以 C API 直接验证 EDFlib 1.27。[pyEDFlib 项目说明](https://pyedflib.readthedocs.io/en/latest/) · [EDFlib 逐项对照](edflib-1.27.md)
-- MNE 按采样率分组读取，保留每个通道的原始采样点，再将单位换回文件标定单位。[公开数据集结果](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=sleep-edf)
+- [项目基准中的 MNE 适配器](../benchmarks/library_reads.py) 按采样率分组打开文件，保留每个通道的原始采样点，再将单位换回文件标定单位。[公开数据集结果](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=sleep-edf)

@@ -9,7 +9,7 @@
 [![Wheels](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml/badge.svg?event=push)](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-405fff)](LICENSE)
 
-[English](README.md) · **简体中文** · [Python 指南](docs/python-usage.zh-CN.md) · [C++ 指南](docs/cpp-usage.md) · [基准测试](#基准测试) · [更新日志](CHANGELOG.md)
+[English](README.md) · **简体中文** · [Python 指南](docs/python-usage.zh-CN.md) · [C++ 指南](docs/cpp-usage.md) · [功能对比](#功能对比) · [基准测试](#基准测试) · [更新日志](CHANGELOG.md)
 
 <p align="center">
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig">
@@ -188,6 +188,21 @@ C++ 的 `read_physical` 将标定后的物理值写入 `float` 或 `double` 缓�
 录制中调用 `writer.flush()`，成功后即可读到完整记录和已添加的事件。若空间不足，Writer 会报错并保留尚未写入的事件。显式调用 `close()` 可以回填记录数并捕获收尾错误。C++ Writer 析构时也会尝试关闭文件，包括因异常退出作用域时。
 
 </details>
+
+## 功能对比
+
+[测试文件](tests/python_interop.py)中有 32 Hz 和 14 Hz 两个通道。取同一秒的波形时，fastbdf 一次调用就能填满两个数组，分别保留 **32 个和 14 个样本**。
+
+| 库 | 混合采样率时间窗 | 读取样本 | 写入与编辑 |
+|---|---|---|---|
+| **fastbdf** · C++20 / Python | 一次指定时间窗，每个通道返回一行 | 读取数字码或文件原单位的物理值，可复用输出缓冲区 | 整文件写入，或边采集边写记录和事件。`flush()` 成功后，完整记录和事件即可读。 |
+| [edfio 0.4.18](https://edfio.readthedocs.io/en/stable/) | 逐通道按秒切片 | [数字码或物理值的 NumPy 切片](https://edfio.readthedocs.io/en/stable/generated/edfio.EdfSignal.html) | 修改头部、删除通道、匿名化，再写出 EDF 或 BDF。 |
+| [pyEDFlib 0.1.42](https://pyedflib.readthedocs.io/en/latest/ref/edfreader.html) | 逐通道指定起始样本和样本数 | `readSignal` 返回数组，`readsignal` 和 `read_digital_signal` 可写入已有数组 | [写出经典格式和 Plus 格式](https://pyedflib.readthedocs.io/en/latest/ref/edfwriter.html)，Plus 文件可写注释。 |
+| [MNE-Python 1.13.2](https://mne.tools/stable/generated/mne.io.read_raw_edf.html) | 同一个 `Raw` 会把本例的 14 Hz 通道上采样到 32 Hz | `get_data()` 返回物理值，[EEG 默认单位为 V](https://mne.tools/stable/documentation/implementation.html) | 滤波、按事件分段，或[通过 edfio 导出 EDF](https://mne.tools/stable/generated/mne.export.export_raw.html)。 |
+| [EDFlib 1.27](https://gitlab.com/Teuniz/EDFlib/-/blob/v1.27/edflib.h) · C | 逐通道按样本定位和读取 | 将数字码或物理值读入调用方缓冲区 | 按通道或整条记录写入 EDF+、BDF+。 |
+| [BioSig 3.0.2](https://biosig.sourceforge.net/) · C | `sread` 将各通道放到[共同采样网格](tests/biosig.cpp)上 | 可选择标定前或标定后的值 | 用 `swrite` [按记录写入 EDF 或 BDF](benchmarks/comparison/peers.c)。 |
+
+读取 **EDF+D** 时，fastbdf 按实际时间定位，跳过采集中断，只返回录到的样本。[edfio 将 EDF+D 视为连续记录](https://edfio.readthedocs.io/en/stable/#known-limitations)。另见[各库调用示例](docs/library-comparison.md#按名称提取混合采样率的片段)、[格式支持](#格式支持)和[跨库互操作](#跨库互操作)。
 
 ## 基准测试
 

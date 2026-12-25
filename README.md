@@ -9,7 +9,7 @@
 [![Wheels](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml/badge.svg?event=push)](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-405fff)](LICENSE)
 
-**English** · [简体中文](README.zh-CN.md) · [Python guide](docs/python-usage.md) · [C++ guide (中文)](docs/cpp-usage.md) · [Benchmarks](#benchmarks) · [Release notes](CHANGELOG.md)
+**English** · [简体中文](README.zh-CN.md) · [Python guide](docs/python-usage.md) · [C++ guide (中文)](docs/cpp-usage.md) · [Feature comparison](#feature-comparison) · [Benchmarks](#benchmarks) · [Release notes](CHANGELOG.md)
 
 <p align="center">
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig">
@@ -188,6 +188,21 @@ In C++, `ReaderOptions::access` defaults to `fastbdf::FileAccess::positional`. T
 During recording, call `writer.flush()` to make complete records and events readable. If events still need space, the writer raises an error and keeps them queued. Call `close()` explicitly to finalize the record count and catch errors. The C++ destructor also attempts to close the file during stack unwinding.
 
 </details>
+
+## Feature comparison
+
+Our [test recording](tests/python_interop.py) has a 32 Hz channel and a 14 Hz channel. For the same one-second window, fastbdf can fill two arrays of **32 and 14 samples** in one call.
+
+| Library | Mixed-rate window | Sample access | Writing and editing |
+|---|---|---|---|
+| **fastbdf** · C++20 / Python | One time range, one row per channel | Read codes or values in file units into reusable buffers | Write a whole file or stream data. Read complete records and events after a successful `flush()`. |
+| [edfio 0.4.18](https://edfio.readthedocs.io/en/stable/) | Slice each signal in seconds | [Digital or physical NumPy slices](https://edfio.readthedocs.io/en/stable/generated/edfio.EdfSignal.html) | Edit headers, drop signals, anonymize and rewrite EDF or BDF. |
+| [pyEDFlib 0.1.42](https://pyedflib.readthedocs.io/en/latest/ref/edfreader.html) | Pass a start index and count per channel | `readSignal` returns an array. `readsignal` and `read_digital_signal` fill caller buffers. | [Write classic or Plus files](https://pyedflib.readthedocs.io/en/latest/ref/edfwriter.html). Plus files can include annotations. |
+| [MNE-Python 1.13.2](https://mne.tools/stable/generated/mne.io.read_raw_edf.html) | One `Raw` upsamples the 14 Hz channel to 32 Hz | `get_data()` returns physical values, [EEG in volts by default](https://mne.tools/stable/documentation/implementation.html) | Filter and epoch signals, or [export EDF through edfio](https://mne.tools/stable/generated/mne.export.export_raw.html). |
+| [EDFlib 1.27](https://gitlab.com/Teuniz/EDFlib/-/blob/v1.27/edflib.h) · C | Seek and read each signal in samples | Digital or physical samples in caller buffers | Write EDF+ or BDF+ by signal or record. |
+| [BioSig 3.0.2](https://biosig.sourceforge.net/) · C | `sread` uses a [shared grid](tests/biosig.cpp) across channels | Select uncalibrated or calibrated values | [Write EDF or BDF records](benchmarks/comparison/peers.c) with `swrite`. |
+
+For **EDF+D** recordings, fastbdf time windows respect acquisition gaps and return only recorded samples. [edfio treats EDF+D as continuous](https://edfio.readthedocs.io/en/stable/#known-limitations). See [format support](#format-support) and [file exchange tests](#interoperability).
 
 ## Benchmarks
 
