@@ -9,6 +9,10 @@ set_target_properties(roundtrip PROPERTIES CXX_EXTENSIONS OFF)
 enable_testing()
 add_test(NAME roundtrip COMMAND roundtrip)
 
+if(WIN32)
+    target_sources(roundtrip PRIVATE windows_headers.cpp)
+endif()
+
 if(MSVC AND NOT WINDOWS_STORE)
     # Check UWP API availability and linking without running a packaged app.
     add_executable(roundtrip_uwp roundtrip.cpp)

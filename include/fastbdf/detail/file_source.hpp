@@ -14,9 +14,18 @@
 #        define NOMINMAX
 #        define FASTBDF_UNDEF_NOMINMAX
 #    endif
+// Avoid pulling in Winsock 1 before a caller includes <winsock2.h>.
+#    ifndef WIN32_LEAN_AND_MEAN
+#        define WIN32_LEAN_AND_MEAN
+#        define FASTBDF_UNDEF_WIN32_LEAN_AND_MEAN
+#    endif
 #    include <windows.h>
 #    if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP) && !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #        include <fileapifromapp.h>
+#    endif
+#    ifdef FASTBDF_UNDEF_WIN32_LEAN_AND_MEAN
+#        undef WIN32_LEAN_AND_MEAN
+#        undef FASTBDF_UNDEF_WIN32_LEAN_AND_MEAN
 #    endif
 #    ifdef FASTBDF_UNDEF_NOMINMAX
 #        undef NOMINMAX
