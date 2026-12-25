@@ -12,6 +12,11 @@
     _Float32 = Literal["float32", "f4", "f", "single"]
     _Float64 = type[float] | Literal["float64", "f8", "d", "double", "float"]
 
+# The exception translator adds the native category to each exception instance.
+^fastbdf\.Error$:
+    class Error(RuntimeError):
+        code: Errc
+
 ^fastbdf\.RecordingInfo\.__init__$:
     def __init__(self, signals: Sequence[Signal], *, format: Format,
                  record_duration_ns: int = ..., start: datetime.datetime | int | None = None) -> None:

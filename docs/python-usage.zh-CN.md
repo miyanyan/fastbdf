@@ -102,6 +102,12 @@ with fastbdf.Reader("python-example.bdf") as reader:
 
 `out` 接受可写、对齐且 C 连续的数组或互不重叠的数组列表。每行须匹配实际长度，各行类型须相同。两种读取方法都从 `out` 推断输出类型，显式指定的 `dtype` 须与之匹配。读满时返回原对象。单通道 `SampleRange(start)` 使用输出容量作为读取上限，遇到文件尾返回有效前缀视图，尾部不变。关闭 Reader 后数组仍可使用。
 
+`TimeRange` 同时提供 `start_s`、`stop_s` 和精确的整数 `start_ns`、`stop_ns`。秒和纳秒构造方式在起点为负或终点早于起点时都会抛出 `ValueError`。
+
+`reader.sample_time(channel, index)` 返回相对第一条记录的 `SampleTime`，计入采集中断。`t.seconds` 为浮点近似值。精确时间为 `t.whole_nanoseconds + t.numerator / t.denominator` 纳秒。例如 3 Hz 通道的第 2 个样本（下标 1）位于 333,333,333 又 1/3 纳秒处。
+
+`reader.sample_index_at_or_after(channel, time_ns)` 用经过的整数纳秒定位样本。查询时间落在间断内时，返回下一个样本的下标。超过最后一个样本时，返回该通道的样本总数。两种查询都接受通道下标或唯一标签。EDF+D 和 BDF+D 的 `reader.record_onsets_ns` 是文件里的原始记录起点，含首条记录的亚秒偏移。连续文件中该列表为空。
+
 `header = reader.header` 保存一份独立的元数据副本，关闭 Reader 后仍可使用。`RecordingInfo` 默认采用当前 UTC 时间，`start` 接受 `datetime` 显示的日期时间，也接受从 1970-01-01 起算的整数纳秒。读取 `header.start_ns` 可取得同一尺度下的完整时间戳。`header.start` 返回文件中的日期和时间，为无时区的 `datetime`，精确到微秒。`header.subsecond_ns` 返回同一时间点的秒内纳秒数。EDF+/BDF+ 保留该小数部分，普通 EDF/BDF 保存整秒。可通过 `format`、`record_duration_ns`、`record_count` 和 `discontinuous` 查看记录布局，通过 `patient`、`recording` 读取原始标识文本，Plus 文件还提供 `patient_name`、`technician` 等结构化字段。
 
 `Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `close()` 检查待写注释并回填记录数。若代码块抛出异常，Writer 仍会尝试关闭文件，并保留原始异常。若最后一条记录只写了部分通道，收尾会失败。在 `with` 之外，请显式调用 `close()` 以捕获错误。关闭成功后可以重复调用。只读属性 `writer.closed` 表示文件是否已关闭，写入中断后也可能为 `True`。
@@ -119,6 +125,10 @@ with fastbdf.Reader("python-example.bdf") as reader:
 若采集时需要继续写入，可用 `fastbdf.Writer(path, info, non_finite=fastbdf.NonFinitePolicy.clamp)`。该策略跳过预扫描，将 NaN 和负无穷映射到物理量程下限，正无穷映射到上限。读回时无法区分替换值与真实的饱和样本。若设备用 NaN 表示缺失，请另行记录缺失区间。
 
 用 `enumerate(reader.signals)` 可以按文件顺序查看波形通道的 ID 和属性。跨多条记录读取少数通道时，按 ID 升序请求物理相邻的通道，可以减少 I/O 调用。返回的行始终按传入顺序排列。
+
+`info.signals`、`reader.signals` 和 `writer.signals` 返回元组快照。在打开 Writer 前调用 `info.add_signal(signal)` 追加通道，已有快照保持不变。`signal.physical_range` 和 `signal.digital_range` 返回与构造参数相同的端点元组。省略数字量程时，`digital_range` 在创建 Writer 前为 `None`，之后可在 `writer.signals` 中查看按文件格式确定的量程。
+
+C++ 抛出的异常在 Python 中为 `fastbdf.Error`，可用 `RuntimeError` 捕获。`exc.code` 对应 `fastbdf.Errc` 的 `invalid_argument`、`invalid_file`、`io` 或 `invalid_state`，无需解析错误消息。Python 参数类型和取值检查仍可抛出 `TypeError` 或 `ValueError`。
 
 ## 按 Hz 建通道，用秒和字符串读写注释
 
@@ -196,16 +206,16 @@ fastbdf.anonymize("input.edf", "copy.edf")
 import fastbdf
 import numpy as np
 
-signals = [
-    fastbdf.Signal("Cz", sample_rate_hz=1000),
-    fastbdf.Signal.bdf_status(sample_rate_hz=1000),
-]
-info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
+eeg = fastbdf.Signal("Cz", sample_rate_hz=1000)
+info = fastbdf.RecordingInfo([eeg], format=fastbdf.Format.bdf_plus)
+info.add_signal(fastbdf.Signal.bdf_status(sample_rate_hz=1000))
 status = np.zeros(1000, dtype=np.int32)
 status[5::10] = 7
 with fastbdf.Writer("triggers.bdf", info) as writer:
     writer.write_digital([np.zeros_like(status), status])
     writer.add_annotation(onset_s=0.5, text="备注")
 with fastbdf.Reader("triggers.bdf") as reader:
-    codes = reader.read_digital("Status") & 0xffff
+    words = reader.read_digital(fastbdf.BDF_STATUS_LABEL)
+    codes = words & fastbdf.BDF_STATUS_TRIGGER_MASK
+    system = (words & fastbdf.BDF_STATUS_SYSTEM_MASK) >> 16
 ```

@@ -101,7 +101,7 @@ struct PythonWriter
 
     Writer& get()
     {
-        if (!writer) throw nb::value_error("Writer is closed");
+        if (!writer) throw Error("Writer is closed", Errc::invalid_state);
         return *writer;
     }
 
@@ -392,7 +392,12 @@ void bind_writer(nb::module_& m)
              "start defaults to the current UTC time. Pass a datetime's displayed calendar fields or integer Unix "
              "nanoseconds.")
         .def_ro("format", &PythonRecordingInfo::format)
-        .def_ro("signals", &PythonRecordingInfo::signals)
+        .def_prop_ro(
+            "signals", [](const PythonRecordingInfo& info) { return signal_snapshot(info.signals); },
+            "A tuple of waveform signals in file order. Use add_signal to append to this configuration.")
+        .def(
+            "add_signal", [](PythonRecordingInfo& info, SignalSpec signal) { info.add_signal(std::move(signal)); },
+            "signal"_a, "Append a waveform signal. Opening a writer recalculates samples per record.")
         .def_prop_ro("start", &start_datetime, nb::sig("def start(self) -> datetime.datetime"),
                      "Date and time truncated to microseconds.")
         .def_prop_ro(
@@ -436,7 +441,7 @@ void bind_writer(nb::module_& m)
         .def(
             "__enter__",
             [](PythonWriter& self) -> PythonWriter& {
-                if (self.closed()) throw nb::value_error("Writer is closed");
+                if (self.closed()) throw Error("Writer is closed", Errc::invalid_state);
                 return self;
             },
             nb::rv_policy::reference)
@@ -460,7 +465,7 @@ void bind_writer(nb::module_& m)
             },
             "Each access returns an independent RecordingInfo copy. Edits leave the open writer unchanged.")
         .def_prop_ro("record_duration_ns", [](PythonWriter& self) { return self.get().info().record_duration.count(); })
-        .def_prop_ro("signals", [](PythonWriter& self) { return self.get().info().signals; })
+        .def_prop_ro("signals", [](PythonWriter& self) { return signal_snapshot(self.get().info().signals); })
         .def_prop_ro("records_written", [](PythonWriter& self) { return self.get().records_written(); })
         .def_prop_ro("closed", &PythonWriter::closed, "True when the output file is closed.")
         .def(

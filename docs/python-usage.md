@@ -102,9 +102,15 @@ Omit the range for a full read. Both ranges include the start and exclude the st
 
 Pass a writable, aligned, C-contiguous array or a list of non-overlapping arrays as `out`. Rows must share a dtype and match the actual sample counts. Both read methods infer the dtype from `out`. An explicit `dtype` must match. A full fill returns the same object. For a single channel, `SampleRange(start)` reads up to the buffer capacity. A short read returns a view of the filled prefix and leaves the tail untouched. Arrays remain usable after closing the reader.
 
+`TimeRange` exposes `start_s` and `stop_s` alongside the exact integer `start_ns` and `stop_ns`. Both constructors raise `ValueError` for a negative start or a stop before the start.
+
+`reader.sample_time(channel, index)` returns a `SampleTime` relative to the first record, including gaps. `t.seconds` is a floating-point approximation. The exact time is `t.whole_nanoseconds + t.numerator / t.denominator` nanoseconds. For example, sample index 1 at 3 Hz falls at 333,333,333 and 1/3 nanoseconds.
+
+`reader.sample_index_at_or_after(channel, time_ns)` takes elapsed integer nanoseconds. A time in a gap maps to the next sample. After the last sample it returns the channel sample count. Both queries accept a channel index or a unique label. For EDF+D and BDF+D, `reader.record_onsets_ns` gives the raw record onsets including the initial subsecond offset. This list is empty for continuous files.
+
 `header = reader.header` saves an independent copy of the metadata that remains available after closing the reader. `RecordingInfo` defaults to the current UTC time. Pass a `datetime` for its displayed date and time, or pass integer nanoseconds since 1970-01-01 as `start` for full precision. `header.start_ns` returns the full timestamp on that same scale. `header.start` returns the calendar fields in the file as a naive `datetime` truncated to microseconds. `header.subsecond_ns` gives the fractional part of the same timestamp in nanoseconds. EDF+/BDF+ preserve this fraction. Classic EDF/BDF store whole seconds. Inspect `format`, `record_duration_ns`, `record_count` and `discontinuous` for the recording layout. `patient` and `recording` contain the original identification text. Plus files also expose structured fields such as `patient_name` and `technician`.
 
-`Writer` creates or overwrites the given path. A successful `with` block calls `close()` to check for pending annotations and write the record count. If the block raises an exception, the writer still attempts to finalize the file and preserves the original exception. A partial record can prannotation finalization. Outside a `with` block, call `close()` explicitly to catch errors. You can repeat a successful `close()`. The read-only `writer.closed` property reports whether the file is closed, even after an interrupted write.
+`Writer` creates or overwrites the given path. A successful `with` block calls `close()` to check for pending annotations and write the record count. If the block raises an exception, the writer still attempts to finalize the file and preserves the original exception. A partial record can prevent finalization. Outside a `with` block, call `close()` explicitly to catch errors. You can repeat a successful `close()`. The read-only `writer.closed` property reports whether the file is closed, even after an interrupted write.
 
 `add_annotation()` fills available space in complete records in insertion order. Remaining annotations are written with subsequent records. Call `writer.flush()` to make complete records and annotations readable. If annotations are still queued, `flush()` raises `RuntimeError` and retains them. If you just need more records, write them and retry. After a successful flush, pause writing and open a fresh `Reader` to see the annotations. The header count stays at `-1` until `close()`.
 
@@ -119,6 +125,10 @@ By default, `fastbdf.NonFinitePolicy.reject` checks floating-point samples befor
 To keep recording despite non-finite samples, use `fastbdf.Writer(path, info, non_finite=fastbdf.NonFinitePolicy.clamp)`. This skips the pre-scan and maps NaN and negative infinity to the lower physical endpoint and positive infinity to the upper endpoint. These replacements are indistinguishable from saturated samples on readback. If your device uses NaN for missing data, record the affected intervals separately.
 
 Use `enumerate(reader.signals)` to see waveform channel IDs and properties in file order. When reading a few channels across several records, requesting physically adjacent channels in ascending ID order can reduce I/O calls. Output rows always follow the requested order.
+
+`info.signals`, `reader.signals` and `writer.signals` return tuple snapshots. Call `info.add_signal(signal)` before opening a writer. Existing snapshots stay unchanged. `signal.physical_range` and `signal.digital_range` return endpoint tuples matching the constructor arguments. An omitted digital range is `None` on the input signal. Inspect `writer.signals` for the range resolved from the file format.
+
+A native library error raises `fastbdf.Error`, a subclass of `RuntimeError`. Check `exc.code` against `fastbdf.Errc.invalid_argument`, `invalid_file`, `io` or `invalid_state`. Python argument checks can still raise `TypeError` or `ValueError`.
 
 ## Specify rates in Hz and annotations in seconds
 
@@ -196,16 +206,16 @@ For sample-aligned triggers, append a `Status` signal to the waveform channels i
 import fastbdf
 import numpy as np
 
-signals = [
-    fastbdf.Signal("Cz", sample_rate_hz=1000),
-    fastbdf.Signal.bdf_status(sample_rate_hz=1000),
-]
-info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.bdf_plus)
+eeg = fastbdf.Signal("Cz", sample_rate_hz=1000)
+info = fastbdf.RecordingInfo([eeg], format=fastbdf.Format.bdf_plus)
+info.add_signal(fastbdf.Signal.bdf_status(sample_rate_hz=1000))
 status = np.zeros(1000, dtype=np.int32)
 status[5::10] = 7  # 100 one-sample pulses in the first second
 with fastbdf.Writer("triggers.bdf", info) as writer:
     writer.write_digital([np.zeros_like(status), status])
     writer.add_annotation(onset_s=0.5, text="note")  # optional BDF+ text annotation
 with fastbdf.Reader("triggers.bdf") as reader:
-    codes = reader.read_digital("Status") & 0xffff
+    words = reader.read_digital(fastbdf.BDF_STATUS_LABEL)
+    codes = words & fastbdf.BDF_STATUS_TRIGGER_MASK
+    system = (words & fastbdf.BDF_STATUS_SYSTEM_MASK) >> 16
 ```

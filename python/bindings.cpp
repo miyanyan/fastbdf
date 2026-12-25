@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <numeric>
@@ -115,7 +116,8 @@ TimeRange window_range(double start_s, double stop_s)
 
 TimeRange window_range(std::int64_t start_ns, std::int64_t stop_ns)
 {
-    if (start_ns < 0 || stop_ns < start_ns) throw Error("Invalid time range");
+    if (start_ns < 0) throw nb::value_error("start_ns must be nonnegative");
+    if (stop_ns < start_ns) throw nb::value_error("stop_ns must be at or after start_ns");
     return {std::chrono::nanoseconds{start_ns}, std::chrono::nanoseconds{stop_ns}};
 }
 
@@ -170,7 +172,7 @@ public:
 
     std::shared_ptr<const Reader> get() const
     {
-        if (!reader_) throw nb::value_error("Reader is closed");
+        if (!reader_) throw Error("Reader is closed", Errc::invalid_state);
         return reader_;
     }
 
@@ -358,6 +360,31 @@ bool use_narrow_dtype(nb::object dtype, nb::handle out, const char* narrow, cons
 
 NB_MODULE(fastbdf, m)
 {
+    nb::enum_<Errc>(m, "Errc")
+        .value("invalid_argument", Errc::invalid_argument)
+        .value("invalid_file", Errc::invalid_file)
+        .value("io", Errc::io)
+        .value("invalid_state", Errc::invalid_state);
+
+    auto error_type = nb::steal(PyErr_NewException("fastbdf.Error", PyExc_RuntimeError, nullptr));
+    if (!error_type.is_valid()) throw nb::python_error();
+    m.attr("Error") = error_type;
+    nb::register_exception_translator([](const std::exception_ptr& exception, void*) {
+        try {
+            std::rethrow_exception(exception);
+        }
+        catch (const Error& error) {
+            nb::object type = nb::module_::import_("fastbdf").attr("Error");
+            auto instance = type(error.what());
+            instance.attr("code") = nb::cast(error.code());
+            PyErr_SetObject(type.ptr(), instance.ptr());
+        }
+    });
+
+    m.attr("BDF_STATUS_LABEL") = bdf_status::label;
+    m.attr("BDF_STATUS_TRIGGER_MASK") = bdf_status::trigger_mask;
+    m.attr("BDF_STATUS_SYSTEM_MASK") = bdf_status::system_mask;
+
     m.def("anonymize", &fastbdf::anonymize, "source"_a, "destination"_a, nb::call_guard<nb::gil_scoped_release>(),
           nb::sig("def anonymize(source: _Path, destination: _Path) -> None"),
           "Create a new file with patient and recording IDs removed and the start reset to 2000-01-01 midnight. "
@@ -379,8 +406,24 @@ NB_MODULE(fastbdf, m)
         .def_static(
             "from_ns", [](std::int64_t start_ns, std::int64_t stop_ns) { return window_range(start_ns, stop_ns); },
             "start_ns"_a, "stop_ns"_a)
+        .def_prop_ro("start_s", [](TimeRange value) { return std::chrono::duration<double>(value.begin).count(); })
+        .def_prop_ro("stop_s", [](TimeRange value) { return std::chrono::duration<double>(value.end).count(); })
         .def_prop_ro("start_ns", [](TimeRange value) { return value.begin.count(); })
         .def_prop_ro("stop_ns", [](TimeRange value) { return value.end.count(); });
+
+    nb::class_<SampleTime>(m, "SampleTime",
+                           "Exact elapsed time in nanoseconds: whole_nanoseconds + numerator / denominator.")
+        .def_prop_ro("whole_nanoseconds", [](SampleTime t) { return t.whole_nanoseconds.count(); })
+        .def_ro("numerator", &SampleTime::numerator)
+        .def_ro("denominator", &SampleTime::denominator)
+        .def_prop_ro(
+            "seconds",
+            [](SampleTime t) {
+                return (static_cast<double>(t.whole_nanoseconds.count()) +
+                        static_cast<double>(t.numerator) / t.denominator) /
+                       1e9;
+            },
+            "Approximate elapsed seconds from the first record, including gaps.");
 
     nb::class_<SampleRange>(m, "SampleRange", "Half-open native sample indices. Omit stop to read through EOF.")
         .def(nb::new_([](std::uint64_t start, std::optional<std::uint64_t> stop) {
@@ -431,6 +474,13 @@ NB_MODULE(fastbdf, m)
         .def_ro("sample_rate_hz", &SignalSpec::sample_rate_hz)
         .def_ro("samples_per_record", &SignalSpec::samples_per_record,
                 "Zero for a new signal. The writer computes the count from the rate and the record duration.")
+        .def_prop_ro("physical_range",
+                     [](const SignalSpec& s) { return std::pair{s.physical_range.min, s.physical_range.max}; })
+        .def_prop_ro("digital_range",
+                     [](const SignalSpec& s) -> std::optional<std::pair<std::int32_t, std::int32_t>> {
+                         if (!s.digital_range) return std::nullopt;
+                         return std::pair{s.digital_range->min, s.digital_range->max};
+                     })
         .def_prop_ro("physical_min", [](const SignalSpec& s) { return s.physical_range.min; })
         .def_prop_ro("physical_max", [](const SignalSpec& s) { return s.physical_range.max; })
         .def_prop_ro("digital_min",
@@ -475,7 +525,7 @@ NB_MODULE(fastbdf, m)
             },
             "Each access returns an independent RecordingInfo copy. Edits leave the reader and source file unchanged.")
         .def_prop_ro(
-            "signals", [](const PythonReader& self) { return self.get()->signals(); },
+            "signals", [](const PythonReader& self) { return signal_snapshot(self.get()->signals()); },
             "Waveform channels in file order. Use enumerate(reader.signals) to get (channel_id, signal) pairs. "
             "Annotation channels are excluded.")
         .def_prop_ro(
@@ -501,6 +551,35 @@ NB_MODULE(fastbdf, m)
                 return range_size(*r, channel_id(*r, channel), range);
             },
             "channel"_a, "range"_a = nb::none())
+        .def(
+            "sample_time",
+            [](const PythonReader& self, const Channel& channel, std::uint64_t index) {
+                auto reader = self.get();
+                return reader->sample_time(channel_id(*reader, channel), index);
+            },
+            "channel"_a, "index"_a, "Exact elapsed time of a native sample, including recording gaps.")
+        .def(
+            "sample_index_at_or_after",
+            [](const PythonReader& self, const Channel& channel, std::int64_t time_ns) {
+                auto reader = self.get();
+                return reader->sample_index_at_or_after(channel_id(*reader, channel),
+                                                        std::chrono::nanoseconds{time_ns});
+            },
+            "channel"_a, "time_ns"_a,
+            "First sample at or after the elapsed nanoseconds. Gaps advance to the next sample. "
+            "Returns the channel sample count past the last sample.")
+        .def_prop_ro(
+            "record_onsets_ns",
+            [](const PythonReader& self) {
+                auto reader = self.get();
+                const auto& onsets = reader->record_onsets();
+                std::vector<std::int64_t> result;
+                result.reserve(onsets.size());
+                for (auto onset : onsets)
+                    result.push_back(onset.count());
+                return result;
+            },
+            "Raw record onsets including the initial subsecond offset. Empty for continuous recordings.")
         .def(
             "record_start_ns",
             [](const PythonReader& self, std::uint64_t record) { return self.get()->record_start(record).count(); },
