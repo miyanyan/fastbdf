@@ -2,6 +2,23 @@
 
 [跨库基准报告](../benchmarks/comparison/README.md)介绍了默认读取、内存映射和各库读写同一文件的计时方法。
 
+## 功能对比依据
+
+[中文 README](../README.zh-CN.md#功能对比) 和 [English README](../README.md#feature-comparison) 比较以下版本的公开接口。✓ 表示可以直接完成该操作，✗ 表示这些接口没有直接提供该操作。应用层可以自行换算、复制或重采样。表中的读取能力针对波形通道，原始数字码指文件中未经标定的样本值。
+
+| 库和版本 | 对照范围 |
+|---|---|
+| fastbdf 0.1.0 | [C++ Reader](../include/fastbdf/reader.hpp)、[Python Reader](python-usage.zh-CN.md) 和 [Writer](../include/fastbdf/writer.hpp)。读取时保留文件单位，可直接输出 `float32` 或 `float64`。 |
+| edfio 0.4.18 | [信号切片](https://edfio.readthedocs.io/en/stable/generated/edfio.EdfSignal.html)返回 NumPy 数组。从本地路径读取时，EDF 用内存映射，BDF 解包为内存中的整数数组。可[编辑和匿名化文件头](https://edfio.readthedocs.io/en/stable/)。 |
+| pyEDFlib 0.1.42 | [EdfReader](https://pyedflib.readthedocs.io/en/latest/ref/edfreader.html) 可逐通道填入数组。[高层接口](https://pyedflib.readthedocs.io/en/latest/ref/highlevel.html)可一次读完整文件并返回不同长度的数组，也提供 `anonymize_edf`。[EdfWriter](https://pyedflib.readthedocs.io/en/latest/ref/edfwriter.html) 可逐条写入记录。 |
+| MNE-Python 1.13.2 | [Raw](https://mne.tools/stable/generated/mne.io.Raw.html) 的 `get_data()` 返回标定值，`anonymize()` 处理测量信息。[预加载到映射文件](https://mne.tools/stable/generated/mne.io.read_raw_edf.html)使用单独的工作文件。[export_raw](https://mne.tools/stable/generated/mne.export.export_raw.html) 通过 edfio 导出 EDF 和 BDF。 |
+| EDFlib 1.27 | [C 接口](edflib-1.27.md)按通道读取，物理值写入 `double` 缓冲区。写入接口只创建 EDF+ 和 BDF+。 |
+| BioSig 3.0.2 | [C 接口测试](../tests/biosig.cpp)使用 `sread`，通过 `UCAL` 选择标定前后的值，输出类型为 `double`。[写入基准](../benchmarks/comparison/peers.c)使用 `swrite`。`FLAG.ANONYMOUS` 控制是否忽略姓名。 |
+
+- **预分配**指调用方在读取之前准备好输出数组。一次读入不同长度的数组要求在一次波形读取调用中按各自的采样率填入这些数组。下文给出了 32 Hz 和 14 Hz 的示例。
+- **EDF+D 时间间隔**用两条各 1 秒的记录说明。相对起点为 0 秒和 2 秒时，fastbdf 在 `[1, 2)` 窗口返回空行，在 `[2, 3)` 读到第二条记录。edfio 和 MNE 的连续时间轴把第二条放在第 1 秒，pyEDFlib 和 EDFlib 拒绝打开。BioSig 的 `sread` 按记录号返回两条记录。参见 [fastbdf 时间窗测试](../tests/reader.cpp) 和 [edfio 的限制](https://edfio.readthedocs.io/en/stable/#known-limitations)。
+- **关闭前刷新**要求写入器仍打开时，通过一次公开调用让新读取器看到完整记录及已加入的 Plus 事件。fastbdf 的 `flush()` 成功后可暂停写入并重新打开文件。如果事件空间不足，调用报错并保留待写事件。详见 [Writer 用法](python-usage.zh-CN.md)。
+
 ## 文件互读
 
 下表覆盖两个写入方向。fastbdf 分别用 C++ 和 Python Writer 生成文件，交给对应 Python 库读取。对照库也从数字样本新建文件，交给 fastbdf Reader 读取。

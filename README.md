@@ -24,9 +24,28 @@
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig"><strong>Compare readers and platforms ↗</strong></a> · <a href="#write-benchmarks">Compare writers ↓</a>
 </p>
 
-- **Read on each channel’s sample grid.** A one-second window can return 256 EEG samples and one temperature sample in their original units. Select channels by label or index.
-- **Choose where samples go.** Read into NumPy arrays or reusable C++ buffers. Use positional I/O for individual windows or memory-map a finished file for repeated reads.
-- **Keep events with the recording.** Store UTF-8 labels and optional durations in EDF+/BDF+ annotations, or use a BioSemi Status channel for sample-aligned trigger codes.
+## Feature comparison
+
+✓ Direct support · ✗ No direct API · [Versions and checks (中文)](docs/library-comparison.md#功能对比依据)
+
+| Feature | **fastbdf** | [edfio](https://edfio.readthedocs.io/en/stable/) | [pyEDFlib](https://pyedflib.readthedocs.io/en/latest/ref/edfreader.html) | [MNE](https://mne.tools/stable/generated/mne.io.read_raw_edf.html) | [EDFlib](https://gitlab.com/Teuniz/EDFlib/-/blob/v1.27/edflib.h) | [BioSig](https://biosig.sourceforge.net/) |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Read EDF/BDF and Plus events | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Raw digital waveform samples | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
+| Mixed-rate time window | **One call, native rates** | Per channel | Per channel | Upsampled | Per channel | Shared grid |
+| Reuse output buffers | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
+| One call into unequal-length buffers | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| Read physical values as `float32` | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| Memory-map the source file | ✓ | EDF only | ✗ | ✗ | ✗ | ✗ |
+| EDF+D time gaps | **Preserved** | Joined | Rejected | Joined | Rejected | By record |
+| Write EDF/BDF | ✓ | ✓ | ✓ | Via edfio | Plus only | ✓ |
+| Write one record at a time | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
+| Flush records and Plus events before close | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| Built-in header anonymization | ✗ | ✓ | ✓ | ✓ | ✗ | Ignore names |
+
+For the same second of [mixed-rate data](tests/python_interop.py), one fastbdf call fills two arrays with **32 and 14 samples**. Loading both channels into one MNE `Raw` gives 32 samples each.
+
+fastbdf reads and writes 16-bit EDF, 24-bit BDF and their continuous Plus variants. EDF+D and BDF+D are read-only. Store events as UTF-8 annotations with optional durations or [BioSemi Status codes](docs/python-usage.md#bdf-status-channel).
 
 ## Installation
 
@@ -189,21 +208,6 @@ During recording, call `writer.flush()` to make complete records and events read
 
 </details>
 
-## Feature comparison
-
-Our [test recording](tests/python_interop.py) has a 32 Hz channel and a 14 Hz channel. For the same one-second window, fastbdf can fill two arrays of **32 and 14 samples** in one call.
-
-| Library | Mixed-rate window | Sample access | Writing and editing |
-|---|---|---|---|
-| **fastbdf** · C++20 / Python | One time range, one row per channel | Read codes or values in file units into reusable buffers | Write a whole file or stream data. Read complete records and events after a successful `flush()`. |
-| [edfio 0.4.18](https://edfio.readthedocs.io/en/stable/) | Slice each signal in seconds | [Digital or physical NumPy slices](https://edfio.readthedocs.io/en/stable/generated/edfio.EdfSignal.html) | Edit headers, drop signals, anonymize and rewrite EDF or BDF. |
-| [pyEDFlib 0.1.42](https://pyedflib.readthedocs.io/en/latest/ref/edfreader.html) | Pass a start index and count per channel | `readSignal` returns an array. `readsignal` and `read_digital_signal` fill caller buffers. | [Write classic or Plus files](https://pyedflib.readthedocs.io/en/latest/ref/edfwriter.html). Plus files can include annotations. |
-| [MNE-Python 1.13.2](https://mne.tools/stable/generated/mne.io.read_raw_edf.html) | One `Raw` upsamples the 14 Hz channel to 32 Hz | `get_data()` returns physical values, [EEG in volts by default](https://mne.tools/stable/documentation/implementation.html) | Filter and epoch signals, or [export EDF through edfio](https://mne.tools/stable/generated/mne.export.export_raw.html). |
-| [EDFlib 1.27](https://gitlab.com/Teuniz/EDFlib/-/blob/v1.27/edflib.h) · C | Seek and read each signal in samples | Digital or physical samples in caller buffers | Write EDF+ or BDF+ by signal or record. |
-| [BioSig 3.0.2](https://biosig.sourceforge.net/) · C | `sread` uses a [shared grid](tests/biosig.cpp) across channels | Select uncalibrated or calibrated values | [Write EDF or BDF records](benchmarks/comparison/peers.c) with `swrite`. |
-
-For **EDF+D** recordings, fastbdf time windows respect acquisition gaps and return only recorded samples. [edfio treats EDF+D as continuous](https://edfio.readthedocs.io/en/stable/#known-limitations). See [format support](#format-support) and [file exchange tests](#interoperability).
-
 ## Benchmarks
 
 **Interactive charts** · [Linux (WSL2)](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=linux) · [Windows 11](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&platform=windows)
@@ -242,14 +246,6 @@ Medians cover seven warm-cache runs on a Ryzen 7 9700X under Linux (WSL2). Explo
 Whole-file timings include open, decoding or encoding, and close. Each case reuses the same caller-provided buffers from warm-up through all measurements. Allocations inside each library are timed. The charts compare memory mapping, float32 output and write policies. Whiskers show the 25th to 75th percentiles.
 
 [Method and reproduction](benchmarks/comparison/README.md) · [Linux results](docs/results/linux/table-en.md) · [Windows results](docs/results/windows/table-en.md)
-
-## Format support
-
-| Format | Read | Write |
-|---|---|---|
-| EDF (16-bit) and BDF (24-bit) | Digital codes and calibrated values | Integer codes or physical values |
-| Continuous EDF+ and BDF+ | Waveforms, UTF-8 events and optional durations | Waveforms and events |
-| Discontinuous EDF+ and BDF+ | Time windows skip acquisition gaps | Continuous output only |
 
 ## Interoperability
 
