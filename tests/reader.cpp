@@ -486,8 +486,12 @@ TEST_F(ReaderTest, MovesMappedViewAndReleasesItOnDestruction)
     {
         Reader source(path, {.access = FileAccess::mapped});
         Reader destination(std::move(source));
+        EXPECT_EQ(destination.sample_time(0, 2).whole_nanoseconds, 2s);
         source = std::move(destination);
         ASSERT_EQ(source.annotations().size(), 1u);
+        std::vector<std::vector<std::int32_t>> rows;
+        source.read_digital(TimeRange{500ms, 2500ms}, rows);
+        EXPECT_EQ(rows, (std::vector<std::vector<std::int32_t>>{{10, -10}, {0}}));
         std::array<std::int32_t, 4> codes{};
         EXPECT_EQ(source.read_digital_at(0, 0, codes), codes.size());
         EXPECT_EQ(codes, (std::array<std::int32_t, 4>{-10, 10, -10, 10}));

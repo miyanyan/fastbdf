@@ -3,13 +3,20 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <limits>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
-#include <fastbdf/detail/file_source.hpp>
 #include <fastbdf/detail/header_layout.hpp>
 #include <fastbdf/detail/time.hpp>
+#include <fastbdf/types.hpp>
 
 namespace fastbdf::detail
 {
@@ -34,6 +41,12 @@ struct ReadHeader
     std::uint64_t ignored_tail_bytes{};
     unsigned width{};
     bool discontinuous{};
+
+    const Channel& channel(std::size_t signal) const
+    {
+        if (signal >= data_channels.size()) throw Error("Signal index out of range");
+        return channels[data_channels[signal]];
+    }
 };
 
 inline std::int64_t integer(std::string_view s, const char* field)

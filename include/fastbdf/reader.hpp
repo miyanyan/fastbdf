@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <initializer_list>
 #include <ios>
 #include <limits>
@@ -17,8 +19,11 @@
 #include <utility>
 #include <vector>
 
+#include <fastbdf/detail/file_source.hpp>
 #include <fastbdf/detail/read_header.hpp>
+#include <fastbdf/detail/read_window.hpp>
 #include <fastbdf/detail/sample_codec.hpp>
+#include <fastbdf/detail/sample_time.hpp>
 #include <fastbdf/detail/tal.hpp>
 #include <fastbdf/matrix_view.hpp>
 #include <fastbdf/types.hpp>
@@ -60,7 +65,7 @@ public:
             : reader_(&reader)
             , id_(id)
         {
-            reader.channel(id);
+            reader.header_.channel(id);
         }
 
         Cursor(const Reader&&, std::size_t) = delete;
@@ -204,80 +209,32 @@ public:
     /// Total samples on this channel, excluding gaps.
     std::uint64_t sample_count(std::size_t id) const
     {
-        return detail::product(header_.records, channel(id).spec.samples_per_record);
+        return detail::product(header_.records, header_.channel(id).spec.samples_per_record);
     }
 
     /// Samples in a half-open time or index window, excluding gaps and clipping the stop at EOF.
     template<ReadRange Range = TimeRange>
     std::uint64_t sample_count(std::size_t channel, Range range) const
     {
-        const auto [first, end] = sample_bounds(channel, range);
+        const auto [first, end] = timeline().sample_bounds(channel, range);
         return end - first;
     }
 
     /// Elapsed time from the first record, including gaps.
-    std::chrono::nanoseconds record_start(std::uint64_t record) const
-    {
-        if (record >= header_.records) throw Error("Record index out of range");
-        if (header_.discontinuous) return record_onsets_[static_cast<std::size_t>(record)] - header_.info.subsecond();
-
-        const auto duration = header_.info.record_duration.count();
-        if (duration && record > static_cast<std::uint64_t>((std::chrono::nanoseconds::max)().count() / duration))
-            throw Error("Record start exceeds nanosecond range");
-        return std::chrono::nanoseconds{static_cast<std::int64_t>(record) * duration};
-    }
+    std::chrono::nanoseconds record_start(std::uint64_t record) const { return timeline().record_start(record); }
 
     /// Time relative to the first record, retaining fractions of a nanosecond.
-    SampleTime sample_time(std::size_t id, std::uint64_t index) const
-    {
-        const auto samples = channel(id).spec.samples_per_record;
-        const auto start = record_start(index / samples);
-        auto offset = time_within_record(static_cast<std::uint32_t>(index % samples), samples,
-                                         header_.info.record_duration.count());
-        if (offset.whole_nanoseconds > (std::chrono::nanoseconds::max)() - start)
-            throw Error("Sample time exceeds nanosecond range");
-        offset.whole_nanoseconds += start;
-        return offset;
-    }
+    SampleTime sample_time(std::size_t id, std::uint64_t index) const { return timeline().sample_time(id, index); }
 
     /// Find the first sample at or after a nonnegative elapsed time.
     /// A time in a gap maps to the next sample. Beyond EOF this returns sample_count(id).
     std::uint64_t sample_index_at_or_after(std::size_t id, std::chrono::nanoseconds time) const
     {
-        const auto spr = channel(id).spec.samples_per_record;
-        if (time < std::chrono::nanoseconds::zero()) throw Error("Negative sample lookup time");
-        if (!header_.records) return 0;
-
-        const auto duration = header_.info.record_duration.count();
-        std::uint64_t record;
-        if (header_.discontinuous) {
-            auto next = std::upper_bound(record_onsets_.begin(), record_onsets_.end(), time,
-                                         [&](std::chrono::nanoseconds t, std::chrono::nanoseconds onset) {
-                                             return t < onset - header_.info.subsecond();
-                                         });
-            record = static_cast<std::uint64_t>(next - record_onsets_.begin() - 1);
-        }
-        else {
-#if defined(__GNUC__) || defined(__clang__)
-            // On a continuous grid a checked multiply gives the absolute sample directly.
-            std::uint64_t scaled;
-            if (!__builtin_mul_overflow(static_cast<std::uint64_t>(time.count()), spr, &scaled)) {
-                const auto period = static_cast<std::uint64_t>(duration);
-                const auto index = scaled / period + (scaled % period != 0);
-                return (std::min)(index, detail::product(header_.records, spr));
-            }
-#endif
-            record = static_cast<std::uint64_t>(time.count() / duration);
-        }
-        if (record >= header_.records) return sample_count(id);
-
-        const auto delta = time - record_start(record);
-        if (delta >= header_.info.record_duration) return (record + 1) * spr;
-        return record * spr + sample_offset_at_or_after(delta, spr, static_cast<std::uint64_t>(duration));
+        return timeline().sample_index_at_or_after(id, time);
     }
 
     /// Native sampling frequency in Hz.
-    double sample_rate(std::size_t id) const { return channel(id).spec.sample_rate_hz; }
+    double sample_rate(std::size_t id) const { return header_.channel(id).spec.sample_rate_hz; }
 
     /// Resolve a waveform label to its zero-based index in signals(). Missing or ambiguous labels throw Error.
     std::size_t select(std::string_view label) const
@@ -502,14 +459,9 @@ public:
     }
 
 private:
-    // Prefer per-channel reads when the requested data occupies under roughly
-    // one quarter of a record. Otherwise amortize I/O across whole records.
-    static constexpr unsigned sparse_read_divisor = 4;
-    static constexpr std::uint64_t target_batch_bytes = 8 * 1024 * 1024;
-
     std::uint64_t records_per_batch() const
     {
-        return std::max<std::uint64_t>(1, target_batch_bytes / header_.record_bytes);
+        return std::max<std::uint64_t>(1, detail::target_batch_bytes / header_.record_bytes);
     }
 
     detail::FileSource file_;
@@ -529,44 +481,7 @@ private:
         }
     }
 
-    // For index < samples, the whole part fits within duration. The leftover
-    // product fits in 64 bits because both factors fit in 32 bits.
-    static SampleTime time_within_record(std::uint32_t index, std::uint32_t samples, std::uint64_t duration)
-    {
-        const auto part = index * (duration % samples);
-        const auto whole = index * (duration / samples) + part / samples;
-        return {std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(whole)},
-                static_cast<std::uint32_t>(part % samples), samples};
-    }
-
-    // First sample at or after elapsed nanoseconds within a record.
-    static std::uint64_t sample_offset_at_or_after(std::chrono::nanoseconds elapsed_time, std::uint32_t samples,
-                                                   std::uint64_t duration)
-    {
-        const auto elapsed = static_cast<std::uint64_t>(elapsed_time.count());
-        if (elapsed <= (std::numeric_limits<std::uint64_t>::max)() / samples) {
-            const auto product = elapsed * samples;
-            return product / duration + (product % duration != 0);
-        }
-
-        // For an integer nanosecond target, comparing whole nanoseconds is exact.
-        std::uint32_t first = 0;
-        std::uint32_t last = samples;
-        while (first < last) {
-            const auto i = first + (last - first) / 2;
-            if (time_within_record(i, samples, duration).whole_nanoseconds < elapsed_time)
-                first = i + 1;
-            else
-                last = i;
-        }
-        return first;
-    }
-
-    const detail::Channel& channel(std::size_t signal) const
-    {
-        if (signal >= header_.data_channels.size()) throw Error("Signal index out of range");
-        return header_.channels[header_.data_channels[signal]];
-    }
+    detail::SampleTimeline timeline() const { return {header_, record_onsets_}; }
 
     // Mapped reads use the file view directly. Positional reads borrow the stack buffer
     // when possible and keep any larger allocation local to the call.
@@ -584,7 +499,7 @@ private:
     template<class Row>
     std::size_t read_at_impl(std::size_t signal, std::uint64_t first, Row out) const
     {
-        const auto& ch = channel(signal);
+        const auto& ch = header_.channel(signal);
         const auto spr = ch.spec.samples_per_record;
         const auto total = detail::product(header_.records, spr);
         if (first > total) throw Error("Sample offset out of range");
@@ -614,8 +529,9 @@ private:
         const bool nearby_records =
             small_read && !file_.mapped() &&
             last_record - first_record <= min_record_bytes_for_split_read / header_.record_bytes;
-        if (first_record == last_record || header_.record_bytes > target_batch_bytes ||
-            (!nearby_records && channel_bytes * sparse_read_divisor < header_.record_bytes) || short_boundary_read) {
+        if (first_record == last_record || header_.record_bytes > detail::target_batch_bytes ||
+            (!nearby_records && channel_bytes * detail::sparse_read_divisor < header_.record_bytes) ||
+            short_boundary_read) {
             // At most the first fragment and the following record determine the largest read.
             const auto first_part = (std::min<std::size_t>)(count, spr - offset);
             const auto largest = (std::max)(first_part, (std::min<std::size_t>)(spr, count - first_part));
@@ -668,8 +584,6 @@ private:
         return written;
     }
 
-    using SampleBounds = std::pair<std::uint64_t, std::uint64_t>;
-
     std::vector<std::size_t> all_channels() const
     {
         std::vector<std::size_t> ids(signals().size());
@@ -677,35 +591,11 @@ private:
         return ids;
     }
 
-    static void validate_range(TimeRange range)
-    {
-        if (range.begin.count() < 0 || range.end < range.begin) throw Error("Invalid time range");
-    }
-
-    static void validate_range(SampleRange range)
-    {
-        if (range.stop && *range.stop < range.start) throw Error("Invalid sample range");
-    }
-
-    SampleBounds sample_bounds(std::size_t channel, TimeRange range) const
-    {
-        validate_range(range);
-        return {sample_index_at_or_after(channel, range.begin), sample_index_at_or_after(channel, range.end)};
-    }
-
-    SampleBounds sample_bounds(std::size_t channel, SampleRange range) const
-    {
-        validate_range(range);
-        const auto total = sample_count(channel);
-        if (range.start > total) throw Error("Sample offset out of range");
-        return {range.start, (std::min)(range.stop.value_or(total), total)};
-    }
-
     template<Sample T>
     void read_channel(std::size_t channel, ReadRange auto range, std::vector<T>& out) const
     {
         detail::validate_sample_output<T>(header_.width);
-        const auto [first, end] = sample_bounds(channel, range);
+        const auto [first, end] = timeline().sample_bounds(channel, range);
         if (end - first > out.max_size()) throw Error("Requested window too large");
         out.resize(static_cast<std::size_t>(end - first));
         read_at_impl(channel, first, std::span(out));
@@ -715,7 +605,7 @@ private:
     void read_channel(std::size_t channel, ReadRange auto range, std::span<T> out) const
     {
         detail::validate_sample_output<T>(header_.width);
-        const auto [first, end] = sample_bounds(channel, range);
+        const auto [first, end] = timeline().sample_bounds(channel, range);
         if (out.size() != end - first) throw Error("Window output length differs from native sample count");
         read_at_impl(channel, first, out);
     }
@@ -732,51 +622,8 @@ private:
         return {matrix.storage().data() + i * matrix.channel_stride(), matrix.samples(), matrix.sample_stride()};
     }
 
-    template<class T>
-    static void prepare_window(MatrixView<T> out, const std::vector<SampleBounds>& bounds)
-    {
-        if (out.channels() != bounds.size()) throw Error("Matrix must have one row per requested signal");
-        for (const auto& [first, end] : bounds)
-            if (out.samples() != end - first)
-                throw Error("Matrix columns must match each channel's window sample count");
-    }
-
-    template<class T>
-    static void prepare_window(std::vector<std::vector<T>>& out, const std::vector<SampleBounds>& bounds)
-    {
-        out.resize(bounds.size());
-        for (std::size_t i = 0; i < bounds.size(); ++i) {
-            const auto& [begin, end] = bounds[i];
-            out[i].resize(static_cast<std::size_t>(end - begin));
-        }
-    }
-
-    template<class T>
-    static void prepare_window(std::span<const std::span<T>> out, const std::vector<SampleBounds>& bounds)
-    {
-        if (out.size() != bounds.size()) throw Error("Window output must have one row per requested signal");
-        for (std::size_t i = 0; i < bounds.size(); ++i) {
-            const auto& [begin, end] = bounds[i];
-            if (out[i].size() != end - begin) throw Error("Window output length differs from native sample count");
-        }
-        if (overlapping_rows(out)) throw Error("Window output rows overlap");
-    }
-
-    template<class T>
-    static bool overlapping_rows(std::span<const std::span<T>> rows)
-    {
-        std::vector<std::span<T>> sorted;
-        sorted.reserve(rows.size());
-        for (auto row : rows)
-            if (!row.empty()) sorted.push_back(row);
-
-        std::ranges::sort(sorted, std::less<>{}, &std::span<T>::data);
-        return std::ranges::adjacent_find(
-                   sorted, [](auto a, auto b) { return std::less<>{}(b.data(), a.data() + a.size()); }) != sorted.end();
-    }
-
     template<class Row>
-    void decode_window_record(const detail::Channel& ch, SampleBounds bounds, std::uint64_t record,
+    void decode_window_record(const detail::Channel& ch, detail::SampleBounds bounds, std::uint64_t record,
                               const char* channel_data, Row out) const
     {
         const auto& [window_begin, window_end] = bounds;
@@ -793,8 +640,7 @@ private:
     }
 
     template<class Rows>
-    void read_sparse_groups(std::span<const std::size_t> signals, const std::vector<SampleBounds>& bounds, Rows& result,
-                            std::uint64_t first_record, std::uint64_t end_record) const
+    void read_sparse_groups(std::span<const std::size_t> signals, const detail::WindowPlan& plan, Rows& result) const
     {
         struct Row
         {
@@ -805,7 +651,7 @@ private:
         std::vector<Row> rows;
         rows.reserve(signals.size());
         for (std::size_t i = 0; i < signals.size(); ++i)
-            rows.push_back({&channel(signals[i]), i});
+            rows.push_back({&header_.channel(signals[i]), i});
 
         // Sort input locations only; each row still writes directly into its requested destination.
         auto offset = [](const Row& row) { return row.channel->offset; };
@@ -826,17 +672,17 @@ private:
 
             if (count == 1) {
                 const auto i = first.index;
-                read_at_impl(signals[i], bounds[i].first, window_row(result, i));
+                read_at_impl(signals[i], plan.bounds[i].first, window_row(result, i));
             }
             else {
                 const auto size = static_cast<std::size_t>(end - start);
                 if (!file_.mapped()) buffer.resize(size);
-                for (auto r = first_record; r < end_record; ++r) {
+                for (auto r = plan.first_record; r < plan.end_record; ++r) {
                     const auto bytes =
                         file_.read_view(header_.header_bytes + r * header_.record_bytes + start, size, buffer);
                     for (const auto& row : remaining.first(count)) {
                         const auto i = row.index;
-                        decode_window_record(*row.channel, bounds[i], r, bytes.data() + (offset(row) - start),
+                        decode_window_record(*row.channel, plan.bounds[i], r, bytes.data() + (offset(row) - start),
                                              window_row(result, i));
                     }
                 }
@@ -845,87 +691,17 @@ private:
         }
     }
 
-    enum class WindowRead
-    {
-        per_channel,
-        adjacent_channels,
-        file_order_groups,
-        whole_records
-    };
-
-    WindowRead choose_window_read(std::span<const std::size_t> signals, std::uint64_t selected_bytes,
-                                  std::uint64_t record_count) const
-    {
-        if (signals.size() == 1) return WindowRead::per_channel;
-        if (selected_bytes >= header_.record_bytes / sparse_read_divisor) return WindowRead::whole_records;
-        if (record_count < 3 || selected_bytes > target_batch_bytes) return WindowRead::per_channel;
-
-        // Adjacent channels in request order share one contiguous read per record.
-        bool all_adjacent = true;
-        bool can_group_in_file_order = false;
-        for (std::size_t i = 1; i < signals.size(); ++i) {
-            const auto& left = channel(signals[i - 1]);
-            const auto end = left.offset + detail::product(left.spec.samples_per_record, header_.width);
-            const auto next = channel(signals[i]).offset;
-            if (end != next) all_adjacent = false;
-            if (end >= next) can_group_in_file_order = true;
-            if (!all_adjacent && can_group_in_file_order) break;
-        }
-        if (all_adjacent) return WindowRead::adjacent_channels;
-        if (!can_group_in_file_order) return WindowRead::per_channel;
-
-        return WindowRead::file_order_groups;
-    }
-
     template<class Rows>
     void window_into(std::span<const std::size_t> signals, ReadRange auto range, Rows& result) const
     {
         using T = typename decltype(window_row(result, 0))::value_type;
         detail::validate_sample_output<T>(header_.width);
-        if (signals.empty()) validate_range(range);
-
-        std::vector<SampleBounds> bounds;
-        bounds.reserve(signals.size());
-        std::uint64_t selected_bytes = 0;
-        std::uint64_t first_record = header_.records;
-        std::uint64_t end_record = 0;
-        bool mixed_rates = false;
-        std::uint32_t previous_spr = 0;
-        for (auto id : signals) {
-            const auto spr = channel(id).spec.samples_per_record;
-            selected_bytes += detail::product(spr, header_.width);
-            // Equal sample rates share sample and record bounds, including across gaps.
-            if (!bounds.empty() && spr == previous_spr) {
-                bounds.push_back(bounds.back());
-                continue;
-            }
-            if (!bounds.empty()) mixed_rates = true;
-            previous_spr = spr;
-            const auto [lo, hi] = sample_bounds(id, range);
-            if (hi - lo > std::vector<T>{}.max_size()) throw Error("Requested window too large");
-
-            bounds.emplace_back(lo, hi);
-            if (lo < hi) {
-                first_record = (std::min)(first_record, lo / spr);
-                end_record = (std::max)(end_record, (hi - 1) / spr + 1);
-            }
-        }
-
-        if constexpr (std::same_as<Rows, MatrixView<T>>) {
-            if (mixed_rates) throw Error("Matrix channels must have the same sampling rate");
-        }
-        prepare_window(result, bounds);
-        if (first_record >= end_record) return;
-
-        // The same indices can span widely separated records at different sample rates.
-        bool separate = false;
-        if constexpr (std::same_as<decltype(range), SampleRange>)
-            separate = mixed_rates && (range.start != 0 || range.stop.has_value());
-        const auto strategy =
-            separate ? WindowRead::per_channel : choose_window_read(signals, selected_bytes, end_record - first_record);
-        if (strategy == WindowRead::per_channel) {
+        const detail::WindowPlan plan(timeline(), signals, range, std::vector<T>{}.max_size());
+        plan.prepare(result);
+        if (plan.empty()) return;
+        if (plan.strategy == detail::WindowRead::per_channel) {
             for (std::size_t i = 0; i < signals.size(); ++i)
-                read_at_impl(signals[i], bounds[i].first, window_row(result, i));
+                read_at_impl(signals[i], plan.bounds[i].first, window_row(result, i));
             return;
         }
         if constexpr (std::same_as<Rows, MatrixView<T>>) {
@@ -936,49 +712,48 @@ private:
                 for (std::size_t i = 0; i < signals.size(); ++i)
                     rows.push_back(result.storage().subspan(i * result.channel_stride(), result.samples()));
                 auto spans = std::span(rows);
-                return read_window_data(signals, bounds, spans, strategy, selected_bytes, first_record, end_record);
+                return read_window_data(signals, plan, spans);
             }
         }
-        read_window_data(signals, bounds, result, strategy, selected_bytes, first_record, end_record);
+        read_window_data(signals, plan, result);
     }
 
     template<class Rows>
-    void read_window_data(std::span<const std::size_t> signals, const std::vector<SampleBounds>& bounds, Rows& result,
-                          WindowRead strategy, std::uint64_t selected_bytes, std::uint64_t first_record,
-                          std::uint64_t end_record) const
+    void read_window_data(std::span<const std::size_t> signals, const detail::WindowPlan& plan, Rows& result) const
     {
-        if (strategy == WindowRead::file_order_groups) {
-            read_sparse_groups(signals, bounds, result, first_record, end_record);
+        if (plan.strategy == detail::WindowRead::file_order_groups) {
+            read_sparse_groups(signals, plan, result);
             return;
         }
 
-        const bool grouped = strategy == WindowRead::adjacent_channels;
-        const auto batch = grouped ? 1 : (std::min)(records_per_batch(), end_record - first_record);
-        const auto stride = grouped ? selected_bytes : header_.record_bytes;
+        const bool grouped = plan.strategy == detail::WindowRead::adjacent_channels;
+        const auto batch = grouped ? 1 : (std::min)(records_per_batch(), plan.end_record - plan.first_record);
+        const auto stride = grouped ? plan.selected_bytes : header_.record_bytes;
         // Start at the first selected channel, retaining the original end of every read.
         const auto first_id = grouped || signals.front() == 0 ? signals.front() : (std::ranges::min)(signals);
-        const auto offset = channel(first_id).offset;
+        const auto offset = header_.channel(first_id).offset;
         const auto prefix = grouped ? 0 : offset;
         const auto capacity = detail::product(batch, stride) - prefix;
         std::unique_ptr<char[]> heap;
         const auto buffer = prepare_read_buffer(capacity, heap);
-        for (auto r = first_record; r < end_record;) {
-            const auto n = (std::min)(batch, end_record - r);
+        for (auto r = plan.first_record; r < plan.end_record;) {
+            const auto n = (std::min)(batch, plan.end_record - r);
             const auto size = static_cast<std::size_t>(n * stride - prefix);
             const auto bytes =
                 file_.read_view(header_.header_bytes + r * header_.record_bytes + offset, size, buffer, prefix);
 
             for (std::size_t i = 0; i < signals.size(); ++i) {
-                const auto& ch = channel(signals[i]);
+                const auto& ch = header_.channel(signals[i]);
                 const auto row = window_row(result, i);
                 if constexpr (requires { row.data(); }) {
                     const auto spr = ch.spec.samples_per_record;
                     const auto base = r * spr;
-                    if (n > 1 && bounds[i].first <= base && bounds[i].second >= (r + n) * spr) {
+                    if (n > 1 && plan.bounds[i].first <= base && plan.bounds[i].end >= (r + n) * spr) {
                         const auto* first = reinterpret_cast<const unsigned char*>(bytes.data() + (ch.offset - offset));
                         const auto blocks = [&](auto decode_block) {
                             for (std::size_t j = 0; j < n; ++j)
-                                decode_block(first + j * stride, row.subspan(base - bounds[i].first + j * spr, spr));
+                                decode_block(first + j * stride,
+                                             row.subspan(base - plan.bounds[i].first + j * spr, spr));
                         };
                         using T = typename decltype(row)::value_type;
                         if (header_.width == detail::edf_spec.sample_bytes)
@@ -990,7 +765,7 @@ private:
                 }
                 for (auto rec = r; rec < r + n; ++rec) {
                     const auto* data = bytes.data() + (rec - r) * stride + (ch.offset - offset);
-                    decode_window_record(ch, bounds[i], rec, data, row);
+                    decode_window_record(ch, plan.bounds[i], rec, data, row);
                 }
             }
             r += n;

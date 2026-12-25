@@ -11,6 +11,7 @@
 #include <system_error>
 #include <vector>
 
+#include <fastbdf/detail/file_source.hpp>
 #include <fastbdf/detail/read_header.hpp>
 #include <fastbdf/detail/write_header.hpp>
 

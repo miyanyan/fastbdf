@@ -284,4 +284,14 @@ struct Annotation
     std::string text;
 };
 
+/// Metadata for write(). Use Writer for per-channel settings or streaming.
+struct WriteMetadata
+{
+    std::vector<std::string> labels; ///< Empty selects Ch1, Ch2, ... in file order.
+    std::string unit; ///< Physical unit shared by all channels.
+    std::vector<Annotation> annotations; ///< UTF-8 annotations relative to the recording start, Plus formats only.
+    std::optional<Format> format; ///< By default .edf selects EDF+ and .bdf selects BDF+.
+    std::chrono::sys_time<std::chrono::nanoseconds> start = std::chrono::system_clock::now();
+};
+
 } // namespace fastbdf
