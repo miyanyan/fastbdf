@@ -9,7 +9,7 @@
 [![Wheels](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml/badge.svg?event=push)](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-405fff)](LICENSE)
 
-[English](README.md) · **简体中文** · [Python 指南](docs/python-usage.zh-CN.md) · [C++ 指南](docs/cpp-usage.md) · [基准测试](#基准测试) · [更新日志](CHANGELOG.md)
+[English](README.md) · **简体中文** · [Python 指南](docs/python-usage.zh-CN.md) · [C++ 指南](docs/cpp-usage.md) · [功能对比](#功能对比) · [基准测试](#基准测试) · [更新日志](CHANGELOG.md)
 
 <p align="center">
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig">
@@ -24,9 +24,28 @@
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig"><strong>切换平台，查看各库实测结果 ↗</strong></a> · <a href="#写入对比">查看写入对比 ↓</a>
 </p>
 
-- **保留各通道的采样率。** 同一秒的时间窗可以返回 256 个脑电样本和 1 个温度样本，各自保留原始单位。支持按标签或索引选择通道。
-- **复用输出内存。** 直接读入 NumPy 数组或已有的 C++ 缓冲区。可以按文件偏移读取，也可以对已录完的文件建立内存映射，反复读取短片段。
-- **记录事件与触发码。** EDF+/BDF+ 注释可保存 UTF-8 标签和可选持续时间。BioSemi Status 通道可保存与采样点对齐的触发码。
+## 功能对比
+
+✓ 直接支持 · ✗ 无对应的直接接口 · [版本与验证方法](docs/library-comparison.md#功能对比依据)
+
+| 功能 | **fastbdf** | [edfio](https://edfio.readthedocs.io/en/stable/) | [pyEDFlib](https://pyedflib.readthedocs.io/en/latest/ref/edfreader.html) | [MNE](https://mne.tools/stable/generated/mne.io.read_raw_edf.html) | [EDFlib](https://gitlab.com/Teuniz/EDFlib/-/blob/v1.27/edflib.h) | [BioSig](https://biosig.sourceforge.net/) |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| 读取 EDF、BDF 及 Plus 事件 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 读取原始数字码 | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
+| 混合采样率时间窗 | **一次读取，保留原采样率** | 逐通道 | 逐通道 | 上采样 | 逐通道 | 共同网格 |
+| 复用输出缓冲区 | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
+| 一次读入不同长度的预分配数组 | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| 直接读取 `float32` 物理值 | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| 源文件内存映射 | ✓ | 仅 EDF | ✗ | ✗ | ✗ | ✗ |
+| EDF+D 采集中断 | **保留时间间隔** | 连续处理 | 拒绝打开 | 连续处理 | 拒绝打开 | 按记录读取 |
+| 写入 EDF、BDF | ✓ | ✓ | ✓ | 通过 edfio | 仅 Plus | ✓ |
+| 采集中逐条写入记录 | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
+| 关闭前刷新记录和 Plus 事件 | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| [内置头部匿名化](docs/python-usage.zh-CN.md#文件头匿名化) | ✓ | ✓ | ✓ | ✓ | ✗ | 可忽略姓名 |
+
+在[混合采样率示例](docs/library-comparison.md#按名称提取混合采样率的片段)中，fastbdf 一次读取同一秒的两个通道，分别得到 **32 个和 14 个样本**。MNE 将两路放在同一个 `Raw` 中时，每路得到 32 个样本。
+
+fastbdf 读写 16 位 EDF、24 位 BDF 及其连续 Plus 格式。不连续的 EDF+D 和 BDF+D 仅读取。事件可用 UTF-8 注释（时长可选）或 [BioSemi Status 触发码](docs/python-usage.zh-CN.md#bdf-的-status-触发通道)表示。
 
 ## 安装
 
@@ -195,6 +214,8 @@ C++ 的 `read_physical` 将标定后的物理值写入 `float` 或 `double` 缓�
 
 **真实文件** · [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=sleep-edf) 包含 22 小时 5 分钟的混合采样率信号，[BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=zh&dataset=biosemi) 包含 5 分 28 秒的 65 通道信号。每项全量读取测量 9 次。主图选取两个平台、两份文件中，fastbdf 默认读取相对最快第三方库领先最多的一项。BioSig 仅在 Linux 上参与测试。Windows 11 上读取同一份 BioSemi 文件，fastbdf C++ 用时 17.45 ms，fastbdf Python 用时 18.29 ms，最快的第三方库 MNE 用时 94.30 ms。
 
+**Python 复用缓冲区** · 通道采样率不同时，可以给每个通道准备一个数组，调用一次 `reader.read_physical(out=rows)`。在[单独的 Sleep-EDF 测试](benchmarks/comparison/README.md#reusing-python-buffers-at-different-sample-rates)中，v0.0.2 需要按采样率分两次读取全部 7 个通道。改为一次读取后，Windows 11 上的耗时中位数从 35.12 ms 降至 **18.00 ms**，Linux（WSL2）上从 12.84 ms 降至 11.94 ms。
+
 ### 写入对比
 
 7 个接口把同一组 10 分钟的合成信号分别写成 EDF 和 BDF。C++ 和 Python 映射同一份输入文件，在计时前准备好 fastbdf 的通道和记录视图。两列使用相同的时间刻度，加速比按各接口耗时除以同格式的 fastbdf C++ 耗时计算。
@@ -225,14 +246,6 @@ C++ 的 `read_physical` 将标定后的物理值写入 `float` 或 `double` 缓�
 整文件读写包含打开、编解码和关闭。每个用例在预热前分配好调用方缓冲区，预热和正式测量共用同一块内存。库内部分配仍计时。交互图可切换内存映射、float32 和写入策略。误差线覆盖第 25 至 75 百分位。
 
 [测试方法与复现](benchmarks/comparison/README.md) · [Linux 测试结果](docs/results/linux/table-zh.md) · [Windows 测试结果](docs/results/windows/table-zh.md)
-
-## 格式支持
-
-| 格式 | 读取 | 写入 |
-|---|---|---|
-| EDF（16 位）、BDF（24 位） | 数字码及标定后的物理值 | 整数数字码或物理值 |
-| 连续 EDF+、BDF+ | 波形、UTF-8 事件及可选时长 | 波形和事件 |
-| 不连续 EDF+、BDF+ | 按时间窗读取并跳过采集中断 | 仅输出连续记录 |
 
 ## 跨库互操作
 

@@ -56,11 +56,14 @@ def physical(name, reader, seconds, out, full):
     if name == "MNE":
         return reader.get_data(start=0, stop=n, units="uV")
     if name == "fastbdf Python":
-        reader.read_physical(
-            list(range(CHANNELS)),
-            fastbdf.TimeRange.from_ns(0, seconds * 10**9),
-            out=out,
-        )
+        if full:
+            reader.read_physical(out=out)
+        else:
+            reader.read_physical(
+                list(range(CHANNELS)),
+                fastbdf.TimeRange.from_ns(0, seconds * 10**9),
+                out=out,
+            )
     elif name == "edfio":
         for row, signal in zip(out, reader.signals, strict=True):
             row[:] = signal.data if full else signal.get_data_slice(0, seconds)
@@ -261,12 +264,13 @@ def measure(loops, fmt, work, name, requests, duration):
             else None
         )
         mapped = work == "full_mapped"
+        full = work.startswith("full")
         start = perf_counter_ns()
-        with opened(name, path, full=work == "full", mapped=mapped) as reader:
+        with opened(name, path, full=full, mapped=mapped) as reader:
             if work == "annotations":
                 values = events(name, reader)
             elif work != "open":
-                values = physical(name, reader, seconds, out, work == "full")
+                values = physical(name, reader, seconds, out, full)
         del reader
         elapsed = perf_counter_ns() - start
         if work == "annotations":

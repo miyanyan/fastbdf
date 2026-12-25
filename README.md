@@ -9,7 +9,7 @@
 [![Wheels](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml/badge.svg?event=push)](https://github.com/miyanyan/fastbdf/actions/workflows/wheels.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-405fff)](LICENSE)
 
-**English** · [简体中文](README.zh-CN.md) · [Python guide](docs/python-usage.md) · [C++ guide (中文)](docs/cpp-usage.md) · [Benchmarks](#benchmarks) · [Release notes](CHANGELOG.md)
+**English** · [简体中文](README.zh-CN.md) · [Python guide](docs/python-usage.md) · [C++ guide (中文)](docs/cpp-usage.md) · [Feature comparison](#feature-comparison) · [Benchmarks](#benchmarks) · [Release notes](CHANGELOG.md)
 
 <p align="center">
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig">
@@ -24,9 +24,28 @@
   <a href="https://blog.miyan.site/fastbdf/benchmarks/?lang=en&amp;dataset=biosemi&amp;platform=linux&amp;baseline=BioSig"><strong>Compare readers and platforms ↗</strong></a> · <a href="#write-benchmarks">Compare writers ↓</a>
 </p>
 
-- **Read on each channel’s sample grid.** A one-second window can return 256 EEG samples and one temperature sample in their original units. Select channels by label or index.
-- **Choose where samples go.** Read into NumPy arrays or reusable C++ buffers. Use positional I/O for individual windows or memory-map a finished file for repeated reads.
-- **Keep events with the recording.** Store UTF-8 labels and optional durations in EDF+/BDF+ annotations, or use a BioSemi Status channel for sample-aligned trigger codes.
+## Feature comparison
+
+✓ Direct support · ✗ No direct API · [Versions and checks (中文)](docs/library-comparison.md#功能对比依据)
+
+| Feature | **fastbdf** | [edfio](https://edfio.readthedocs.io/en/stable/) | [pyEDFlib](https://pyedflib.readthedocs.io/en/latest/ref/edfreader.html) | [MNE](https://mne.tools/stable/generated/mne.io.read_raw_edf.html) | [EDFlib](https://gitlab.com/Teuniz/EDFlib/-/blob/v1.27/edflib.h) | [BioSig](https://biosig.sourceforge.net/) |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Read EDF/BDF and Plus events | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Raw digital waveform samples | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
+| Mixed-rate time window | **One call, native rates** | Per channel | Per channel | Upsampled | Per channel | Shared grid |
+| Reuse output buffers | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
+| One call into unequal-length buffers | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| Read physical values as `float32` | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| Memory-map the source file | ✓ | EDF only | ✗ | ✗ | ✗ | ✗ |
+| EDF+D time gaps | **Preserved** | Joined | Rejected | Joined | Rejected | By record |
+| Write EDF/BDF | ✓ | ✓ | ✓ | Via edfio | Plus only | ✓ |
+| Write one record at a time | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
+| Flush records and Plus events before close | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| [Built-in header anonymization](docs/python-usage.md#anonymize-a-recording-header) | ✓ | ✓ | ✓ | ✓ | ✗ | Ignore names |
+
+For the same second of [mixed-rate data](tests/python_interop.py), one fastbdf call fills two arrays with **32 and 14 samples**. Loading both channels into one MNE `Raw` gives 32 samples each.
+
+fastbdf reads and writes 16-bit EDF, 24-bit BDF and their continuous Plus variants. EDF+D and BDF+D are read-only. Store events as UTF-8 annotations with optional durations or [BioSemi Status codes](docs/python-usage.md#bdf-status-channel).
 
 ## Installation
 
@@ -195,6 +214,8 @@ During recording, call `writer.flush()` to make complete records and events read
 
 **Public recordings** · [Sleep-EDF](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=sleep-edf) spans 22 h 5 min at mixed sampling rates. [BioSemi](https://blog.miyan.site/fastbdf/benchmarks/?lang=en&dataset=biosemi) spans 5 min 28 s across 65 channels. We timed nine full reads per configuration. The headline shows the largest lead over the fastest third-party reader across both files and platforms, using default settings. BioSig is included on Linux only. On Windows 11, the same BioSemi read took 17.45 ms with fastbdf C++, 18.29 ms with fastbdf Python and 94.30 ms with MNE, the fastest third-party reader.
 
+**Reusing Python buffers** · For mixed sample rates, pass one array per channel to `reader.read_physical(out=rows)`. In a [separate Sleep-EDF test](benchmarks/comparison/README.md#reusing-python-buffers-at-different-sample-rates), reading all seven channels in one call took **18.00 ms** on Windows 11, down from 35.12 ms with two calls grouped by sample rate in v0.0.2. On Linux (WSL2), the median fell from 12.84 to 11.94 ms.
+
 ### Write benchmarks
 
 Seven interfaces write the same 10 minutes of synthetic signals to EDF and BDF. Both drivers map the same input files and prepare fastbdf channel and record views before timing. Both columns use the same time scale. Each speedup divides the writer’s median time by the fastbdf C++ median for that format.
@@ -225,14 +246,6 @@ Medians cover seven warm-cache runs on a Ryzen 7 9700X under Linux (WSL2). Explo
 Whole-file timings include open, decoding or encoding, and close. Each case reuses the same caller-provided buffers from warm-up through all measurements. Allocations inside each library are timed. The charts compare memory mapping, float32 output and write policies. Whiskers show the 25th to 75th percentiles.
 
 [Method and reproduction](benchmarks/comparison/README.md) · [Linux results](docs/results/linux/table-en.md) · [Windows results](docs/results/windows/table-en.md)
-
-## Format support
-
-| Format | Read | Write |
-|---|---|---|
-| EDF (16-bit) and BDF (24-bit) | Digital codes and calibrated values | Integer codes or physical values |
-| Continuous EDF+ and BDF+ | Waveforms, UTF-8 events and optional durations | Waveforms and events |
-| Discontinuous EDF+ and BDF+ | Time windows skip acquisition gaps | Continuous output only |
 
 ## Interoperability
 
