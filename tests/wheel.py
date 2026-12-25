@@ -59,16 +59,17 @@ def check_recording(path):
         assert writer.info.signals[0].samples_per_record == 4
         assert info.signals[0].samples_per_record == 0
         writer.write_digital([samples])
-        writer.add_annotation(onset_s=0.5, text="trigger")
+        writer.add_annotation(fastbdf.Annotation(onset_s=0.5, text="trigger"))
     with fastbdf.Reader(path) as reader:
         assert type(reader.header) is fastbdf.RecordingInfo
         assert type(reader.header.signals[0]) is fastbdf.Signal
         np.testing.assert_array_equal(reader.read_digital("Status"), samples)
         assert reader.header.start_ns == start
-        assert reader.annotations == [fastbdf.Annotation(0.5, None, "trigger")]
-        assert reader.annotations_ns == [
-            fastbdf.AnnotationNS(500_000_000, None, b"trigger")
-        ]
+        (annotation,) = reader.annotations
+    assert type(annotation) is fastbdf.Annotation
+    assert annotation.onset_ns == 500_000_000
+    assert annotation.text_bytes == b"trigger"
+    assert annotation == fastbdf.Annotation(onset_ns=500_000_000, text=b"trigger")
 
 
 if __name__ == "__main__":
@@ -85,4 +86,4 @@ if __name__ == "__main__":
         )
         with fastbdf.Reader(path) as reader:
             assert reader.sample_rate("Ch1") == 4
-            assert reader.annotations == [(0, None, "start")]
+            assert reader.annotations == [fastbdf.Annotation(onset_s=0, text="start")]

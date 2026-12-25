@@ -1,5 +1,5 @@
 ^fastbdf\.__prefix__$:
-    \from typing import Literal, NamedTuple, TypeVar, overload
+    \from typing import Literal, TypeVar, overload
     \from os import PathLike
     \import datetime
     \from numpy.typing import NDArray
@@ -11,18 +11,6 @@
     _Float = TypeVar("_Float", numpy.float32, numpy.float64)
     _Float32 = Literal["float32", "f4", "f", "single"]
     _Float64 = type[float] | Literal["float64", "f8", "d", "double", "float"]
-
-^fastbdf\.Annotation$:
-    class Annotation(NamedTuple):
-        onset_s: float
-        duration_s: float | None
-        text: str
-
-^fastbdf\.AnnotationNS$:
-    class AnnotationNS(NamedTuple):
-        onset_ns: int
-        duration_ns: int | None
-        text: bytes
 
 ^fastbdf\.RecordingInfo\.__init__$:
     def __init__(self, signals: Sequence[Signal], *, format: Format,

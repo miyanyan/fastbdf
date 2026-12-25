@@ -8,14 +8,17 @@
 | --- | --- |
 | C++ `WriteMetadata::events` | `WriteMetadata::annotations` |
 | Python `fastbdf.write(..., events=...)` | `fastbdf.write(..., annotations=...)` |
-| `fastbdf.Event` and `reader.events` | `fastbdf.Annotation` and `reader.annotations` (seconds, UTF-8 text) |
+| `fastbdf.Event` and `reader.events` | `fastbdf.Annotation` and `reader.annotations` |
 | `writer.add_event(0.5, "mark")` | `writer.add_annotation(onset_s=0.5, text="mark")` |
-| `reader.annotations` | `reader.annotations_ns` (`fastbdf.AnnotationNS` with integer nanoseconds and bytes) |
-| `writer.add_annotation(500_000_000, "mark")` | `writer.add_annotation_ns(500_000_000, "mark")` |
+| `onset, duration, text = reader.annotations[0]` | `a = reader.annotations[0]`, then `a.onset_ns`, `a.duration_ns` and `a.text_bytes` |
+| `writer.add_annotation(500_000_000, "mark")` | `writer.add_annotation(onset_ns=500_000_000, text="mark")` |
 
-Python `add_annotation` now requires keyword arguments so an old positional
-nanosecond offset cannot silently become seconds. C++ still uses
-`std::chrono::nanoseconds`. The on-disk format is unchanged.
+Python now binds the C++ `Annotation` type directly. Pass an object to
+`writer.add_annotation` or use keyword arguments with matching time units.
+The constructor and writer reject forbidden control characters. Read
+`onset_s` and `duration_s` for seconds and `text` for strict UTF-8 decoding.
+To preserve integer times and raw bytes, pass `reader.annotations` directly
+to `fastbdf.write(..., annotations=...)`. The on-disk format is unchanged.
 
 ## 0.1.0
 

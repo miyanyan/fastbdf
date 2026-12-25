@@ -26,7 +26,7 @@ Use `Writer` for custom record durations, more annotation space, streaming, diff
 
 ## Read recordings and write mixed rates
 
-`Reader(path)` defaults to `fastbdf.AnnotationMode.lazy`. It parses and caches annotations on the first access to `reader.annotations` or `reader.annotations_ns`. Malformed annotation data can raise an error at that point. Pass `annotation_mode=fastbdf.AnnotationMode.all` to parse annotations when opening the file.
+`Reader(path)` defaults to `fastbdf.AnnotationMode.lazy`. It parses and caches annotations on the first access to `reader.annotations`. Malformed annotation data can raise an error at that point. Pass `annotation_mode=fastbdf.AnnotationMode.all` to parse annotations when opening the file.
 
 `Reader(path)` and `Reader(path, mapped=False)` use positional I/O for every read. To opt in to a read-only memory mapping, use `with fastbdf.Reader(path, mapped=True) as reader:`. The reader maps the file at open and the operating system loads pages on demand. This can speed up repeated short reads from a finished recording. Keep the file unchanged until the reader closes. If the mapping cannot be created, opening raises an error.
 
@@ -48,15 +48,19 @@ fp1_codes = np.array([-200, 0, 200, 400, 300, 100, 0, -100], dtype=np.int32)
 temp_codes = np.array([20, 21], dtype=np.int16)
 with fastbdf.Writer("python-example.bdf", info) as writer:
     writer.write_digital([fp1_codes, temp_codes])
-    writer.add_annotation_ns(250_000_000, b"stimulus")
+    writer.add_annotation(onset_ns=250_000_000, text=b"stimulus")
 
 with fastbdf.Reader("python-example.bdf") as reader:
     fp1, temp = reader.read_physical(["Fp1", "Temp"], fastbdf.TimeRange(0, 1), as_list=True)
     codes = reader.read_digital("Fp1", fastbdf.SampleRange(0, 4))
     np.testing.assert_array_equal(codes, [-200, 0, 200, 400])
     assert (len(fp1), len(temp)) == (4, 1)
-    assert reader.annotations_ns == [fastbdf.AnnotationNS(250_000_000, None, b"stimulus")]
-    assert reader.annotations == [fastbdf.Annotation(0.25, None, "stimulus")]
+    (annotation,) = reader.annotations
+
+assert annotation.onset_ns == 250_000_000
+assert annotation.onset_s == 0.25
+assert annotation.text_bytes == b"stimulus"
+assert annotation.text == "stimulus"
 ```
 
 `write_digital([fp1_codes, temp_codes])` takes one aligned, C-contiguous 1-D NumPy array per channel in file order. Each record here takes four Fp1 samples and one Temp sample, so arrays of length eight and two supply two records. Use `write_digital` for `int16` or `int32` codes and `write_physical` for `float32` or `float64` values. To combine calibrated EEG with digital status codes, call `writer.write_mixed([eeg, status])`. Each array keeps its own sample type. It checks every channel before writing. A partial record or unequal record counts raise an error before any record in the batch is written. Call it again at a record boundary to append more data. A multi-record call encodes and submits bounded chunks to the output stream, including the final partial chunk before returning. Use `flush()` when you need to flush the stream.
@@ -102,7 +106,7 @@ Pass a writable, aligned, C-contiguous array or a list of non-overlapping arrays
 
 `Writer` creates or overwrites the given path. A successful `with` block calls `close()` to check for pending annotations and write the record count. If the block raises an exception, the writer still attempts to finalize the file and preserves the original exception. A partial record can prannotation finalization. Outside a `with` block, call `close()` explicitly to catch errors. You can repeat a successful `close()`. The read-only `writer.closed` property reports whether the file is closed, even after an interrupted write.
 
-`add_annotation()` and `add_annotation_ns()` fill available space in complete records in insertion order. Remaining annotations are written with subsequent records. Call `writer.flush()` to make complete records and annotations readable. If annotations are still queued, `flush()` raises `RuntimeError` and retains them. If you just need more records, write them and retry. After a successful flush, pause writing and open a fresh `Reader` to see the annotations. The header count stays at `-1` until `close()`.
+`add_annotation()` fills available space in complete records in insertion order. Remaining annotations are written with subsequent records. Call `writer.flush()` to make complete records and annotations readable. If annotations are still queued, `flush()` raises `RuntimeError` and retains them. If you just need more records, write them and retry. After a successful flush, pause writing and open a fresh `Reader` to see the annotations. The header count stays at `-1` until `close()`.
 
 If you configure waveform channels and write no samples or annotations, closing leaves just the header with zero records and a whole-second start time. fastbdf can read these files, but some other readers reject them. If you queue annotations, write at least one complete waveform record to store them.
 
@@ -141,21 +145,32 @@ signals = [
     fastbdf.Signal("Temp", sample_rate_hz=2, unit="C"),
 ]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.edf_plus, record_duration_ns=500_000_000)
+marker = fastbdf.Annotation(onset_s=0.125, text="刺激开始", duration_s=0.25)
 with fastbdf.Writer("annotations.edf", info) as writer:
     writer.write_digital(np.zeros(128, dtype=np.int32))
     writer.write_digital(np.array([20], dtype=np.int16))
-    writer.add_annotation(onset_s=0.125, text="刺激开始", duration_s=0.25)
+    writer.add_annotation(marker)
 
 with fastbdf.Reader("annotations.edf") as reader:
-    annotation, = reader.annotations
-    assert (annotation.onset_s, annotation.duration_s, annotation.text) == (0.125, 0.25, "刺激开始")
+    (annotation,) = reader.annotations
+    assert annotation == marker
+    assert annotation.duration_ns == 250_000_000
 ```
 
 For 2.5 Hz, automatic selection gives five samples in two seconds. Explicitly requesting one second fails before the destination is opened because each channel needs a positive whole number of samples per record.
 
-`writer.add_annotation(onset_s=..., text=..., duration_s=...)` takes keyword arguments. It rounds seconds relative to the recording start to the nearest nanosecond. Omit the duration if unknown or pass `0` for an explicit zero duration. `reader.annotations` returns a list of `Annotation(onset_s, duration_s, text)` entries. It decodes UTF-8 strictly and raises `UnicodeDecodeError` on invalid bytes.
+`reader.annotations` returns a list of read-only `fastbdf.Annotation` objects. They remain usable after the reader closes. Each object stores integer nanoseconds and the original text bytes.
 
-For integer nanoseconds or raw bytes, use `writer.add_annotation_ns(onset_ns, text, duration_ns=...)`. Pass `bytes` or a `str` to encode as UTF-8. `reader.annotations_ns` returns a list of `AnnotationNS(onset_ns, duration_ns, text)` entries with `bytes` text. Both views use `None` for unknown durations.
+| Properties | Values |
+| --- | --- |
+| `onset_s`, `duration_s` | Floating-point seconds with onset relative to recording start |
+| `onset_ns`, `duration_ns` | Integer nanoseconds |
+| `text` | A string decoded on access using strict UTF-8. Invalid bytes raise `UnicodeDecodeError`. |
+| `text_bytes` | Original bytes without decoding |
+
+`fastbdf.Annotation` and `writer.add_annotation` accept the same keyword arguments. Use `onset_s` and `duration_s` with a string for times in seconds, rounded to the nearest nanosecond. Use `onset_ns` and `duration_ns` with a string or bytes for integer nanoseconds. Use the same unit for both times. Omit the duration if unknown (`None`) or pass `0` for an explicit zero duration.
+
+To copy annotations with their exact times and original bytes, call `writer.add_annotation(annotation)` or pass the list to `fastbdf.write(..., annotations=annotations)`.
 
 EDF+ and BDF+ reserve 120 bytes per annotation channel in each record by default, including annotation text, timing and separators. Each annotation must fit in one channel of one record. For longer annotations, increase the capacity when creating the file, for example with `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`. If annotations do not fit, `flush()`, `close()` or normal exit from `with` raises an error.
 

@@ -26,7 +26,7 @@ with fastbdf.Reader("pair.bdf") as reader:
 
 ## 读取文件与写入混合采样率
 
-`Reader(path)` 默认使用 `fastbdf.AnnotationMode.lazy`。首次访问 `reader.annotations` 或 `reader.annotations_ns` 时才解析并缓存注释，此时可能报告注释格式错误。需要在打开文件时解析注释，可传入 `annotation_mode=fastbdf.AnnotationMode.all`。
+`Reader(path)` 默认使用 `fastbdf.AnnotationMode.lazy`。首次访问 `reader.annotations` 时才解析并缓存注释，此时可能报告注释格式错误。需要在打开文件时解析注释，可传入 `annotation_mode=fastbdf.AnnotationMode.all`。
 
 `Reader(path)` 和 `Reader(path, mapped=False)` 始终按文件偏移读取。要启用只读内存映射，使用 `with fastbdf.Reader(path, mapped=True) as reader:`。Reader 在打开文件时建立映射，由操作系统按需载入页面，适合反复读取已录完文件中的短片段。请在 Reader 关闭前保持文件内容和长度不变。若无法建立映射，打开文件时会抛出异常。
 
@@ -48,15 +48,19 @@ fp1_codes = np.array([-200, 0, 200, 400, 300, 100, 0, -100], dtype=np.int32)
 temp_codes = np.array([20, 21], dtype=np.int16)
 with fastbdf.Writer("python-example.bdf", info) as writer:
     writer.write_digital([fp1_codes, temp_codes])
-    writer.add_annotation_ns(250_000_000, b"stimulus")
+    writer.add_annotation(onset_ns=250_000_000, text=b"stimulus")
 
 with fastbdf.Reader("python-example.bdf") as reader:
     fp1, temp = reader.read_physical(["Fp1", "Temp"], fastbdf.TimeRange(0, 1), as_list=True)
     codes = reader.read_digital("Fp1", fastbdf.SampleRange(0, 4))
     np.testing.assert_array_equal(codes, [-200, 0, 200, 400])
     assert (len(fp1), len(temp)) == (4, 1)
-    assert reader.annotations_ns == [fastbdf.AnnotationNS(250_000_000, None, b"stimulus")]
-    assert reader.annotations == [fastbdf.Annotation(0.25, None, "stimulus")]
+    (annotation,) = reader.annotations
+
+assert annotation.onset_ns == 250_000_000
+assert annotation.onset_s == 0.25
+assert annotation.text_bytes == b"stimulus"
+assert annotation.text == "stimulus"
 ```
 
 `write_digital([fp1_codes, temp_codes])` 按文件通道顺序接收一维、C 连续且对齐的 NumPy 数组。示例中每条记录需要 4 个 Fp1 样本和 1 个 Temp 样本，因此 8 点和 2 点正好组成两条记录。`write_digital` 接受 `int16`、`int32` 数字码，`write_physical` 接受 `float32`、`float64` 物理值。混合写入时使用 `writer.write_mixed([eeg, status])`，按每行的类型分别处理物理值和数字码。写入前会检查所有通道；存在残缺记录或各通道记录数不一致时，本批次不会写入。可在完整记录边界重复调用。一次传入多条记录时，写入器分块编码，返回前将最后一块也交给输出流。需要刷新输出流时可调用 `flush()`。
@@ -102,7 +106,7 @@ with fastbdf.Reader("python-example.bdf") as reader:
 
 `Writer` 会创建或覆盖指定路径。正常退出 `with` 时自动调用 `close()` 检查待写注释并回填记录数。若代码块抛出异常，Writer 仍会尝试关闭文件，并保留原始异常。若最后一条记录只写了部分通道，收尾会失败。在 `with` 之外，请显式调用 `close()` 以捕获错误。关闭成功后可以重复调用。只读属性 `writer.closed` 表示文件是否已关闭，写入中断后也可能为 `True`。
 
-`add_annotation()` 和 `add_annotation_ns()` 按添加顺序将注释写入已有完整记录的注释区。空间不足时，注释随后续完整记录一起写入。调用 `writer.flush()` 可以刷新完整记录和注释。若仍有注释排队，`flush()` 会抛出 `RuntimeError` 并保留这些注释。若只是缺少记录，可补写波形后重试。刷新成功后，暂停写入并重新打开 `Reader` 即可读取注释。文件头记录数在 `close()` 前保持为 `-1`。
+`add_annotation()` 按添加顺序将注释写入已有完整记录的注释区。空间不足时，注释随后续完整记录一起写入。调用 `writer.flush()` 可以刷新完整记录和注释。若仍有注释排队，`flush()` 会抛出 `RuntimeError` 并保留这些注释。若只是缺少记录，可补写波形后重试。刷新成功后，暂停写入并重新打开 `Reader` 即可读取注释。文件头记录数在 `close()` 前保持为 `-1`。
 
 已配置波形通道但没有写入样本或注释时，关闭后文件只包含文件头，记录数为 0，起始时间保留到整秒。fastbdf 可以读取这种文件，部分第三方读取器会拒绝打开。若已有待写入的注释，需要先写入至少一条完整的波形记录。
 
@@ -141,21 +145,32 @@ signals = [
     fastbdf.Signal("Temp", sample_rate_hz=2, unit="C"),
 ]
 info = fastbdf.RecordingInfo(signals, format=fastbdf.Format.edf_plus, record_duration_ns=500_000_000)
+marker = fastbdf.Annotation(onset_s=0.125, text="刺激开始", duration_s=0.25)
 with fastbdf.Writer("annotations.edf", info) as writer:
     writer.write_digital(np.zeros(128, dtype=np.int32))
     writer.write_digital(np.array([20], dtype=np.int16))
-    writer.add_annotation(onset_s=0.125, text="刺激开始", duration_s=0.25)
+    writer.add_annotation(marker)
 
 with fastbdf.Reader("annotations.edf") as reader:
-    annotation, = reader.annotations
-    assert (annotation.onset_s, annotation.duration_s, annotation.text) == (0.125, 0.25, "刺激开始")
+    (annotation,) = reader.annotations
+    assert annotation == marker
+    assert annotation.duration_ns == 250_000_000
 ```
 
 例如 2.5 Hz 的通道自动选择 2 秒记录，每条恰好 5 点。若显式要求 1 秒，Writer 会在打开目标文件前报错。
 
-`writer.add_annotation(onset_s=..., text=..., duration_s=...)` 使用关键字参数。`onset_s` 是相对录制起点的秒数，写入时取最近的纳秒。省略时长表示未知，传入 `0` 表示零时长。`reader.annotations` 返回 `Annotation(onset_s, duration_s, text)` 列表，严格按 UTF-8 解码，遇到无效字节会抛出 `UnicodeDecodeError`。
+`reader.annotations` 返回只读的 `fastbdf.Annotation` 对象列表。关闭 Reader 后，这些对象仍可使用。每条注释都保留整数纳秒和原始文本字节。
 
-需要整数纳秒或原始字节时，用 `writer.add_annotation_ns(onset_ns, text, duration_ns=...)` 写入。`text` 可传入 `bytes` 或按 UTF-8 编码的 `str`。`reader.annotations_ns` 返回 `AnnotationNS(onset_ns, duration_ns, text)` 列表，`text` 为 `bytes`。两种读法都用 `None` 表示未知时长。
+| 属性 | 返回值 |
+| --- | --- |
+| `onset_s`、`duration_s` | 浮点秒，起点相对于录制开始时间 |
+| `onset_ns`、`duration_ns` | 整数纳秒 |
+| `text` | 访问时按 UTF-8 严格解码，遇到无效字节会抛出 `UnicodeDecodeError` |
+| `text_bytes` | 原始字节，无需解码 |
+
+`fastbdf.Annotation` 和 `writer.add_annotation` 接受相同的关键字参数。使用 `onset_s`、`duration_s` 和字符串文本时，时间取最近的纳秒。使用 `onset_ns`、`duration_ns` 时，文本可传入 `str` 或 `bytes`。起点和时长须使用相同单位。省略时长表示未知（`None`），传入 `0` 表示零时长。
+
+复制注释时，可直接调用 `writer.add_annotation(annotation)` 或把列表传给 `fastbdf.write(..., annotations=annotations)`，保留整数时间和原始字节。
 
 EDF+ 和 BDF+ 默认在每条记录中为每个注释通道预留 120 字节，包含注释正文、时间信息和分隔符。每条注释都须完整放入一条记录的一个注释通道。写长注释时可以调大容量，例如 `fastbdf.Writer(path, info, annotation_bytes_per_signal=240)`。注释放不下时，`flush()`、`close()` 或正常退出 `with` 都会报错。
 

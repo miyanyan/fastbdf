@@ -262,26 +262,76 @@ void bind_sample_writes(nb::class_<PythonWriter>& cls)
 
 using Packed = Input<std::uint8_t, nb::ndim<1>>;
 
-std::chrono::nanoseconds annotation_time(double seconds)
+std::int64_t annotation_time_ns(double seconds)
 {
     const auto ns = std::round(static_cast<long double>(seconds) * 1'000'000'000);
     if (!(ns >= -0x1p63L && ns < 0x1p63L))
         throw nb::value_error("Annotation time must be finite and fit in signed 64-bit nanoseconds");
-    return std::chrono::nanoseconds{static_cast<std::int64_t>(ns)};
+    return static_cast<std::int64_t>(ns);
+}
+
+Annotation make_annotation_ns(std::int64_t onset_ns, std::variant<std::string, nb::bytes> text,
+                              std::optional<std::int64_t> duration_ns)
+{
+    Annotation annotation{.onset = std::chrono::nanoseconds{onset_ns}};
+    if (duration_ns) {
+        if (*duration_ns < 0) throw nb::value_error("duration_ns must be nonnegative");
+        annotation.duration = std::chrono::nanoseconds{*duration_ns};
+    }
+    if (const auto* raw = std::get_if<nb::bytes>(&text))
+        annotation.text.assign(raw->c_str(), raw->size());
+    else
+        annotation.text = std::get<std::string>(std::move(text));
+    if (!std::ranges::all_of(annotation.text, detail::valid_annotation_byte))
+        throw nb::value_error("Annotation text contains a forbidden control character");
+    return annotation;
 }
 
 Annotation make_annotation(double onset_s, std::string text, std::optional<double> duration_s = {})
 {
-    Annotation annotation{.onset = annotation_time(onset_s), .text = std::move(text)};
+    std::optional<std::int64_t> duration_ns;
     if (duration_s) {
         if (*duration_s < 0) throw nb::value_error("duration_s must be nonnegative");
-        annotation.duration = annotation_time(*duration_s);
+        duration_ns = annotation_time_ns(*duration_s);
     }
-    return annotation;
+    return make_annotation_ns(annotation_time_ns(onset_s), std::move(text), duration_ns);
+}
+
+void bind_annotation(nb::module_& m)
+{
+    nb::class_<Annotation>(m, "Annotation",
+                           "A Plus annotation relative to recording start. Use seconds or integer nanoseconds.")
+        .def(nb::new_(&make_annotation), nb::kw_only(), "onset_s"_a, "text"_a, "duration_s"_a = nb::none())
+        .def(nb::new_(&make_annotation_ns), nb::kw_only(), "onset_ns"_a, "text"_a, "duration_ns"_a = nb::none())
+        .def_prop_ro("onset_ns", [](const Annotation& a) { return a.onset.count(); })
+        .def_prop_ro("onset_s", [](const Annotation& a) { return std::chrono::duration<double>(a.onset).count(); })
+        .def_prop_ro("duration_ns",
+                     [](const Annotation& a) -> std::optional<std::int64_t> {
+                         if (a.duration) return a.duration->count();
+                         return std::nullopt;
+                     })
+        .def_prop_ro("duration_s",
+                     [](const Annotation& a) -> std::optional<double> {
+                         if (a.duration) return std::chrono::duration<double>(*a.duration).count();
+                         return std::nullopt;
+                     })
+        .def_ro("text", &Annotation::text, "Text decoded strictly as UTF-8. Use text_bytes for the original bytes.")
+        .def_prop_ro("text_bytes", [](const Annotation& a) { return nb::bytes(a.text.data(), a.text.size()); })
+        .def(
+            "__eq__",
+            [](const Annotation& a, const Annotation& b) {
+                return a.onset == b.onset && a.duration == b.duration && a.text == b.text;
+            },
+            nb::is_operator(), nb::sig("def __eq__(self, other: object, /) -> bool"))
+        .def("__repr__", [](const Annotation& a) {
+            return nb::str("Annotation(onset_ns={}, text={!r}, duration_ns={})")
+                .format(a.onset.count(), nb::bytes(a.text.data(), a.text.size()),
+                        a.duration ? nb::cast(a.duration->count()) : nb::none());
+        });
 }
 
 using AnnotationInput =
-    std::variant<std::pair<double, std::string>, std::tuple<double, std::optional<double>, std::string>>;
+    std::variant<Annotation, std::pair<double, std::string>, std::tuple<double, std::optional<double>, std::string>>;
 using RecordingArray = nb::ndarray<nb::numpy, nb::ro, nb::c_contig, nb::device::cpu>;
 
 void write_recording(const std::filesystem::path& path, const RecordingArray& data, double sample_rate_hz,
@@ -297,10 +347,12 @@ void write_recording(const std::filesystem::path& path, const RecordingArray& da
     if (labels) metadata.labels = std::move(*labels);
     metadata.annotations.reserve(annotations.size());
     for (auto& input : annotations) {
-        if (auto pair = std::get_if<0>(&input))
+        if (auto annotation = std::get_if<Annotation>(&input))
+            metadata.annotations.push_back(std::move(*annotation));
+        else if (auto pair = std::get_if<1>(&input))
             metadata.annotations.push_back(make_annotation(pair->first, std::move(pair->second)));
         else {
-            auto& [onset, duration, text] = std::get<1>(input);
+            auto& [onset, duration, text] = std::get<2>(input);
             metadata.annotations.push_back(make_annotation(onset, std::move(text), duration));
         }
     }
@@ -312,6 +364,7 @@ void write_recording(const std::filesystem::path& path, const RecordingArray& da
 
 void bind_writer(nb::module_& m)
 {
+    bind_annotation(m);
     m.attr("AUTO_RECORD_DURATION") = auto_record_duration.count();
 
     nb::enum_<Format>(m, "Format")
@@ -420,37 +473,23 @@ void bind_writer(nb::module_& m)
             "data"_a.noconvert(), "Write consecutive complete records of packed little-endian waveform bytes.")
         .def(
             "add_annotation",
-            [](PythonWriter& self, double onset_s, nb::str text, std::optional<double> duration_s) {
-                auto annotation = make_annotation(onset_s, nb::cast<std::string>(text), duration_s);
-                if (!std::ranges::all_of(annotation.text, detail::valid_annotation_byte))
-                    throw nb::value_error("Annotation text contains a forbidden control character");
-                self.get().add_annotation(std::move(annotation));
+            [](PythonWriter& self, const Annotation& annotation) { self.get().add_annotation(annotation); },
+            "annotation"_a, "Append an annotation, preserving its integer times and original text bytes.")
+        .def(
+            "add_annotation",
+            [](PythonWriter& self, double onset_s, std::string text, std::optional<double> duration_s) {
+                self.get().add_annotation(make_annotation(onset_s, std::move(text), duration_s));
             },
             nb::kw_only(), "onset_s"_a, "text"_a, "duration_s"_a = nb::none(),
             "Add a UTF-8 annotation in seconds relative to recording start, rounded to the nearest nanosecond.")
         .def(
-            "add_annotation_ns",
-            [](PythonWriter& self, std::int64_t onset_ns, nb::object text, std::optional<std::int64_t> duration_ns) {
-                Annotation annotation{.onset = std::chrono::nanoseconds{onset_ns}};
-                if (duration_ns) annotation.duration = std::chrono::nanoseconds{*duration_ns};
-
-                if (nb::isinstance<nb::bytes>(text)) {
-                    auto raw = nb::borrow<nb::bytes>(text);
-                    annotation.text.assign(raw.c_str(), raw.size());
-                }
-                else if (nb::isinstance<nb::str>(text))
-                    annotation.text = nb::cast<std::string>(text);
-                else
-                    throw nb::type_error("Annotation text must be str or bytes");
-
-                self.get().add_annotation(std::move(annotation));
+            "add_annotation",
+            [](PythonWriter& self, std::int64_t onset_ns, std::variant<std::string, nb::bytes> text,
+               std::optional<std::int64_t> duration_ns) {
+                self.get().add_annotation(make_annotation_ns(onset_ns, std::move(text), duration_ns));
             },
-            "onset_ns"_a, "text"_a, nb::kw_only(), "duration_ns"_a = nb::none(),
-            nb::sig(
-                "def add_annotation_ns(self, onset_ns: int, text: str | bytes, *, duration_ns: int | None = None) -> "
-                "None"),
-            "Add an annotation in integer nanoseconds relative to recording start. "
-            "Pass raw bytes or a string to encode as UTF-8.");
+            nb::kw_only(), "onset_ns"_a, "text"_a, "duration_ns"_a = nb::none(),
+            "Add an annotation in integer nanoseconds. Pass raw bytes or a string to encode as UTF-8.");
 
     bind_sample_writes<std::int16_t>(cls);
     bind_sample_writes<std::int32_t>(cls);
@@ -471,16 +510,15 @@ void bind_writer(nb::module_& m)
              "Append channels with different sample kinds. Integer rows contain codes and floating rows contain "
              "physical values.");
 
-    m.def(
-        "write", &write_recording, "path"_a, "data"_a, nb::kw_only(), "sample_rate_hz"_a, "labels"_a = nb::none(),
-        "unit"_a = "", "annotations"_a = nb::tuple(), "format"_a = nb::none(), "start"_a = nb::none(),
-        nb::sig("def write(path: _Path, data: numpy.typing.NDArray[numpy.int16 | numpy.int32 | numpy.float32 | "
-                "numpy.float64], *, sample_rate_hz: float, labels: collections.abc.Sequence[str] | None = None, "
-                "unit: str = '', annotations: collections.abc.Sequence[tuple[float, str] | tuple[float, float | None, "
-                "str]] = (), "
-                "format: fastbdf.Format | None = None, start: datetime.datetime | int | None = None) -> None"),
-        "Create or overwrite a recording from one channel or a (channels, samples) NumPy matrix. "
-        "Use digital integers or physical floats. The .edf and .bdf extensions select EDF+ and BDF+. "
-        "Supply whole records using Writer's default duration and annotation capacity. "
-        "Annotations are (onset_s, text) or (onset_s, duration_s, text).");
+    m.def("write", &write_recording, "path"_a, "data"_a, nb::kw_only(), "sample_rate_hz"_a, "labels"_a = nb::none(),
+          "unit"_a = "", "annotations"_a = nb::tuple(), "format"_a = nb::none(), "start"_a = nb::none(),
+          nb::sig("def write(path: _Path, data: numpy.typing.NDArray[numpy.int16 | numpy.int32 | numpy.float32 | "
+                  "numpy.float64], *, sample_rate_hz: float, labels: collections.abc.Sequence[str] | None = None, "
+                  "unit: str = '', annotations: collections.abc.Sequence[fastbdf.Annotation | tuple[float, str] | "
+                  "tuple[float, float | None, str]] = (), "
+                  "format: fastbdf.Format | None = None, start: datetime.datetime | int | None = None) -> None"),
+          "Create or overwrite a recording from one channel or a (channels, samples) NumPy matrix. "
+          "Use digital integers or physical floats. The .edf and .bdf extensions select EDF+ and BDF+. "
+          "Supply whole records using Writer's default duration and annotation capacity. "
+          "Pass Annotation objects or tuples of (onset_s, text) or (onset_s, duration_s, text).");
 }

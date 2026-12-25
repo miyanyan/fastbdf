@@ -134,8 +134,9 @@ def read_fastbdf(path, headers, codes, events):
         assert not marker.startswith((b"BDF+", b"EDF+"))
 
     with fastbdf.Reader(path) as file:
-        assert file.annotations == events
-        assert file.annotations_ns == [
+        annotations = file.annotations
+        assert [(a.onset_s, a.duration_s, a.text) for a in annotations] == events
+        assert [(a.onset_ns, a.duration_ns, a.text_bytes) for a in annotations] == [
             (round(t * 1e9), None if d is None else round(d * 1e9), s.encode())
             for t, d, s in events
         ]
