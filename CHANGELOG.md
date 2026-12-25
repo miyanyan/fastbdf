@@ -64,6 +64,17 @@ configuration before rebuilding your application.
   Python `with` block raises an exception. Call `close()` explicitly or use
   Python's `with` statement to catch finalization errors.
 
+### Header anonymization
+
+- Use `fastbdf::anonymize(source, destination)` in C++ or
+  `fastbdf.anonymize(source, destination)` in Python to create a new copy.
+  This clears patient and recording identifiers and resets the whole-second
+  start to 2000-01-01 00:00:00. Subsecond timing, gaps and samples are preserved.
+- To edit the original, close all readers and writers first. Use
+  `fastbdf::anonymize_in_place(path)` or `fastbdf.anonymize(path, inplace=True)`.
+  The edit is not atomic. Both modes leave signal metadata and event text
+  unchanged, so check them for identifying information before sharing.
+
 ## 0.0.2
 
 - Reading short time windows and writing physical samples are faster

@@ -41,7 +41,7 @@
 | Write EDF/BDF | ✓ | ✓ | ✓ | Via edfio | Plus only | ✓ |
 | Write one record at a time | ✓ | ✗ | ✓ | ✗ | ✓ | ✓ |
 | Flush records and Plus events before close | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
-| Built-in header anonymization | ✗ | ✓ | ✓ | ✓ | ✗ | Ignore names |
+| [Built-in header anonymization](docs/python-usage.md#anonymize-a-recording-header) | ✓ | ✓ | ✓ | ✓ | ✗ | Ignore names |
 
 For the same second of [mixed-rate data](tests/python_interop.py), one fastbdf call fills two arrays with **32 and 14 samples**. Loading both channels into one MNE `Raw` gives 32 samples each.
 

@@ -16,6 +16,7 @@
 | BioSig 3.0.2 | [C 接口测试](../tests/biosig.cpp)使用 `sread`，通过 `UCAL` 选择标定前后的值，输出类型为 `double`。[写入基准](../benchmarks/comparison/peers.c)使用 `swrite`。`FLAG.ANONYMOUS` 控制是否忽略姓名。 |
 
 - **预分配**指调用方在读取之前准备好输出数组。一次读入不同长度的数组要求在一次波形读取调用中按各自的采样率填入这些数组。下文给出了 32 Hz 和 14 Hz 的示例。
+- **文件头匿名化**指库提供清除身份信息的接口，各库处理的字段有所不同。fastbdf 可[创建副本或原地修改](python-usage.zh-CN.md#文件头匿名化)，替换患者、录制和开始日期时间字段。通道标签和事件文本仍需单独检查。
 - **EDF+D 时间间隔**用两条各 1 秒的记录说明。相对起点为 0 秒和 2 秒时，fastbdf 在 `[1, 2)` 窗口返回空行，在 `[2, 3)` 读到第二条记录。edfio 和 MNE 的连续时间轴把第二条放在第 1 秒，pyEDFlib 和 EDFlib 拒绝打开。BioSig 的 `sread` 按记录号返回两条记录。参见 [fastbdf 时间窗测试](../tests/reader.cpp) 和 [edfio 的限制](https://edfio.readthedocs.io/en/stable/#known-limitations)。
 - **关闭前刷新**要求写入器仍打开时，通过一次公开调用让新读取器看到完整记录及已加入的 Plus 事件。fastbdf 的 `flush()` 成功后可暂停写入并重新打开文件。如果事件空间不足，调用报错并保留待写事件。详见 [Writer 用法](python-usage.zh-CN.md)。
 
