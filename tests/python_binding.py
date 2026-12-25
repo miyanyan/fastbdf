@@ -1547,16 +1547,10 @@ def check_bdf_status(path, fmt):
         assert reader.header.start_ns == expected_start
         assert fastbdf.BDF_STATUS_LABEL == status.label == "Status"
         assert reader.sample_rate(fastbdf.BDF_STATUS_LABEL) == 1000
-        assert fastbdf.BDF_STATUS_TRIGGER_MASK == 0x00FFFF
-        assert fastbdf.BDF_STATUS_SYSTEM_MASK == 0xFF0000
         words = reader.read_digital(fastbdf.BDF_STATUS_LABEL)
-        np.testing.assert_array_equal(
-            words[indices] & fastbdf.BDF_STATUS_TRIGGER_MASK, codes
-        )
-        np.testing.assert_array_equal(
-            (words[500:] & fastbdf.BDF_STATUS_SYSTEM_MASK) >> 16, 128
-        )
-        np.testing.assert_array_equal(reader.read_digital("Status"), samples)
+        np.testing.assert_array_equal(words, samples)
+        np.testing.assert_array_equal(words[indices] & 0xFFFF, codes)
+        np.testing.assert_array_equal((words[500:] & 0xFF0000) >> 16, 128)
         assert [a.text for a in reader.annotations] == (
             ["note"] if fmt == fastbdf.Format.bdf_plus else []
         )

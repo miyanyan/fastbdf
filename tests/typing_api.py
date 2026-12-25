@@ -39,8 +39,7 @@ def check_reader(path: Path) -> None:
         assert_type(time.seconds, float)
         assert_type(reader.sample_index_at_or_after(0, time_ns=10), int)
         assert_type(fastbdf.BDF_STATUS_LABEL, str)
-        assert_type(fastbdf.BDF_STATUS_TRIGGER_MASK, int)
-        assert_type(fastbdf.BDF_STATUS_SYSTEM_MASK, int)
+        assert_type(reader.read_digital(fastbdf.BDF_STATUS_LABEL), NDArray[np.int32])
         header = reader.header
         header.patient_code = "changed"
         header.record_duration_ns = 500_000_000

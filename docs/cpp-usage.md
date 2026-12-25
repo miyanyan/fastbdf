@@ -259,9 +259,23 @@ void make_copy()
 
 两种方式均校验文件头和记录数，清除患者信息及录制信息，将开始时间的整秒部分设为 `2000-01-01 00:00:00`。Plus 文件保留亚秒偏移。波形、注释和采集中断均逐字节保留，适用于 EDF、BDF 及其连续和不连续 Plus 格式。分享前请另行检查通道标签、其他通道信息和注释文本中是否含有身份信息。
 
-## 格式与兼容行为
+## BDF 的 Status 触发通道
 
-在 BDF 或 BDF+ 的波形通道列表末尾调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，即可添加采样率为 1000 Hz 的 `Status` 通道。使用 `write_digital` 写入有符号 24 位范围内的 `std::int32_t` 样本。读取时用 `reader.select(fastbdf::bdf_status::label)` 和 `read_digital_at`。用 `word & fastbdf::bdf_status::trigger_mask` 取低 16 位触发码，用 `(word & fastbdf::bdf_status::system_mask) >> 16` 取高 8 位系统状态。BDF+ 中可同时用 `add_annotation` 记录文本注释。
+调用 `info.add_signal(fastbdf::SignalSpec::bdf_status(1000))`，在 BDF 或 BDF+ 的波形通道末尾添加 1000 Hz 的 `Status` 通道。使用 `write_digital` 写入有符号 24 位范围内的 `std::int32_t` 样本。BDF+ 文本注释仍通过 `add_annotation` 单独写入。
+
+`read_digital` 保留原始数字值。按 [BioSemi 的约定](https://www.biosemi.com/faq/trigger_signals.htm)，第 0 至 15 位是触发码，第 16 至 23 位是设备状态。样本已扩展为有符号 32 位整数，取系统状态时先屏蔽高位再右移。
+
+```cpp
+std::vector<std::int32_t> words;
+reader.read_digital(reader.select(fastbdf::bdf_status::label), words);
+for (auto word : words) {
+    const auto code = word & 0xFFFFu;
+    const auto system = (word & 0xFF0000u) >> 16;
+    std::cout << code << ' ' << system << '\n';
+}
+```
+
+## 格式与兼容行为
 
 | 能力 | 行为 |
 |---|---|
