@@ -49,6 +49,7 @@ concept ReadRange = std::same_as<R, TimeRange> || std::same_as<R, SampleRange>;
 /// calibrated values in signals()[id].unit without converting units.
 /// The read_*_at methods and cursors return the count copied and leave the rest of the buffer untouched.
 /// Position-independent reads and independent cursors may run concurrently.
+/// Do not call refresh() concurrently with any other operation on this reader or its cursors.
 /// Keep the reader alive and at the same address while using its cursors.
 class Reader
 {
@@ -151,7 +152,8 @@ public:
     /// Waveform channels in file order. The index is the channel ID. Annotations are listed separately.
     const std::vector<SignalSpec>& signals() const noexcept { return header_.info.signals; }
 
-    /// Cached Plus annotations relative to the first record. In lazy mode the first call parses the annotations
+    /// Cached Plus annotations from records available at open, relative to the first record.
+    /// In lazy mode the first call parses the annotations
     /// and can throw Error if the annotation data is malformed.
     const std::vector<Annotation>& annotations() const
     {
@@ -168,7 +170,7 @@ public:
             try {
                 std::vector<char> bytes;
                 std::chrono::nanoseconds previous{};
-                for (std::uint64_t r = 0; r < header_.records; ++r) {
+                for (std::uint64_t r = 0; r < annotation_records_; ++r) {
                     record = r;
                     std::chrono::nanoseconds onset{};
                     read_annotation_record(r, AnnotationMode::all, bytes, onset);
@@ -200,11 +202,52 @@ public:
     /// Original count from the header, or -1 if unknown.
     std::int64_t declared_record_count() const noexcept { return header_.declared_records; }
 
-    /// Bytes skipped at the end of the file by RecordCountPolicy::infer.
+    /// Bytes skipped at the end of the file by RecordCountPolicy::infer or refresh().
     std::uint64_t ignored_tail_bytes() const noexcept { return header_.ignored_tail_bytes; }
 
     /// True for EDF+D or BDF+D recordings.
     bool discontinuous() const noexcept { return header_.discontinuous; }
+
+    /// Expose newly appended complete records on a positional, continuous reader.
+    /// Return the number of newly readable records; an incomplete tail is ignored.
+    /// The file must not be truncated or have its waveform layout changed.
+    /// The original declared count and software annotation scope remain unchanged.
+    /// Do not call concurrently with other reader or cursor operations.
+    std::uint64_t refresh()
+    {
+        if (file_.mapped() || header_.discontinuous)
+            throw Error("refresh requires positional access to a continuous recording", Errc::invalid_state);
+        const auto previous_size = file_.size();
+        const auto size = file_.size_on_disk();
+        if (size < previous_size) throw Error("Cannot refresh a truncated recording", Errc::invalid_file);
+        const auto data_bytes = size - header_.header_bytes;
+        const auto records = data_bytes / header_.record_bytes;
+        const auto added = records - header_.records;
+
+        file_.set_size(size);
+        try {
+            // A header-only Plus recording has no fractional start until record zero arrives.
+            if (added && !header_.records &&
+                (header_.info.format == Format::edf_plus || header_.info.format == Format::bdf_plus)) {
+                std::vector<char> bytes;
+                std::chrono::nanoseconds onset{};
+                read_annotation_record(0, AnnotationMode::none, bytes, onset);
+                header_.info.start = first_record_start(onset);
+            }
+        }
+        catch (const Error& error) {
+            file_.set_size(previous_size);
+            if (error.code() == Errc::io) throw;
+            throw Error(error.what(), Errc::invalid_file);
+        }
+        catch (...) {
+            file_.set_size(previous_size);
+            throw;
+        }
+        header_.records = records;
+        header_.ignored_tail_bytes = data_bytes % header_.record_bytes;
+        return added;
+    }
 
     /// Total samples on this channel, excluding gaps.
     std::uint64_t sample_count(std::size_t id) const
@@ -468,6 +511,7 @@ private:
     detail::ReadHeader header_;
     mutable std::vector<Annotation> annotations_;
     std::vector<std::chrono::nanoseconds> record_onsets_;
+    std::uint64_t annotation_records_ = header_.records;
     bool lazy_annotations_ = false;
     std::unique_ptr<std::once_flag> annotation_once_ = std::make_unique<std::once_flag>();
 
@@ -795,6 +839,14 @@ private:
         if (header_.discontinuous ? onset < expected : onset != expected) throw Error("Invalid record onset sequence");
     }
 
+    std::chrono::sys_time<std::chrono::nanoseconds> first_record_start(std::chrono::nanoseconds onset) const
+    {
+        if (onset.count() < 0 || onset >= std::chrono::seconds{1}) throw Error("Invalid first record onset");
+        if (header_.info.start > (decltype(header_.info.start)::max)() - onset)
+            throw Error("Recording start exceeds nanosecond range");
+        return header_.info.start + onset;
+    }
+
     void initialize_annotations(AnnotationMode mode)
     {
         if (header_.discontinuous) {
@@ -825,13 +877,7 @@ private:
                 const auto scan_mode = stopped || mode == AnnotationMode::lazy ? AnnotationMode::none : mode;
                 if (read_annotation_record(r, scan_mode, bytes, onset)) stopped = true;
 
-                if (r == 0) {
-                    if (onset.count() < 0 || onset >= std::chrono::seconds{1})
-                        throw Error("Invalid first record onset");
-                    if (header_.info.start > (decltype(header_.info.start)::max)() - onset)
-                        throw Error("Recording start exceeds nanosecond range");
-                    header_.info.start += onset;
-                }
+                if (r == 0) header_.info.start = first_record_start(onset);
                 if (r) validate_next_onset(previous, onset);
                 if (header_.discontinuous) record_onsets_[r] = onset;
                 previous = onset;

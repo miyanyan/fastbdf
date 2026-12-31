@@ -155,7 +155,7 @@ public:
 
 class PythonReader
 {
-    std::shared_ptr<const Reader> reader_;
+    std::shared_ptr<Reader> reader_;
     mutable nb::object numpy_empty_;
     mutable nb::object int16_dtype_;
     mutable nb::object int32_dtype_;
@@ -170,7 +170,7 @@ public:
                                                          .record_count_policy = count_policy});
     }
 
-    std::shared_ptr<const Reader> get() const
+    std::shared_ptr<Reader> get() const
     {
         if (!reader_) throw Error("Reader is closed", Errc::invalid_state);
         return reader_;
@@ -508,6 +508,11 @@ NB_MODULE(fastbdf, m)
             "to read all complete records by file length. The header snapshot reports declared_record_count, "
             "record_count and ignored_tail_bytes.")
         .def("close", &PythonReader::close)
+        .def(
+            "refresh", [](PythonReader& self) { return self.get()->refresh(); },
+            "Expose appended complete records and return the number added. Only positional, continuous "
+            "recordings are supported. Does not refresh software annotations or the declared header count. "
+            "Do not call concurrently with other operations on this reader.")
         .def(
             "__enter__",
             [](PythonReader& self) -> PythonReader& {

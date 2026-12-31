@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Live waveform reading
+
+- C++ and Python readers now provide `refresh()` for growing continuous
+  EDF/BDF files using positional I/O. It exposes newly appended complete
+  records, reports an incomplete tail and leaves the software annotation
+  scope and original declared record count unchanged.
+
 ### Python timing and metadata
 
 - `RecordingInfo.signals`, `Reader.signals` and `Writer.signals` now return

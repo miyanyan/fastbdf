@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <string>
@@ -898,6 +899,179 @@ TEST_F(ReaderTest, InfersCompleteRecordsFromAnUnfinishedRecording)
     EXPECT_EQ(empty.ignored_tail_bytes(), 1);
     EXPECT_EQ(empty.sample_count(0), 0);
     EXPECT_TRUE(empty.annotations().empty());
+}
+
+TEST_F(ReaderTest, RefreshesFlushedRecordsAndFirstPlusStart)
+{
+    for (auto format : {Format::edf, Format::bdf, Format::edf_plus, Format::bdf_plus}) {
+        const bool plus = format == Format::edf_plus || format == Format::bdf_plus;
+        const auto start = std::chrono::sys_days(std::chrono::year{2024} / 1 / 1) + 375ms;
+        RecordingInfo info{.format = format, .start = start, .record_duration = 100ms};
+        info.add_signal({.label = "EEG", .sample_rate_hz = 250});
+        info.add_signal({.label = "Status", .sample_rate_hz = 250});
+        info.add_signal({.label = "Temp", .sample_rate_hz = 50});
+        auto writer = Writer::create(path, info);
+        writer.flush();
+        Reader reader(path);
+        Reader no_annotations(path, {.annotations = AnnotationMode::none});
+        auto cursor = reader.cursor(0);
+        EXPECT_EQ(reader.record_count(), 0);
+        EXPECT_EQ(reader.header().start, std::chrono::floor<std::chrono::seconds>(start));
+        EXPECT_EQ(reader.refresh(), 0);
+
+        std::vector<std::vector<std::int32_t>> rows{std::vector<std::int32_t>(25, 11), std::vector<std::int32_t>(25, 0),
+                                                    std::vector<std::int32_t>(5, 21)};
+        const bool bdf = format == Format::bdf || format == Format::bdf_plus;
+        rows[1][24] = bdf ? -8388544 : 64;
+        writer.write_digital(rows);
+        writer.flush();
+        std::array<std::int32_t, 25> output{};
+        EXPECT_EQ(cursor.read_digital(output), 0);
+        EXPECT_EQ(reader.refresh(), 1);
+        EXPECT_EQ(no_annotations.refresh(), 1);
+        EXPECT_EQ(reader.record_count(), 1);
+        EXPECT_EQ(reader.sample_count(2), 5);
+        EXPECT_EQ(reader.header().start, Reader(path).header().start);
+        EXPECT_EQ(reader.header().start, plus ? start : std::chrono::floor<std::chrono::seconds>(start));
+        EXPECT_EQ(no_annotations.header().start, reader.header().start);
+        ASSERT_EQ(cursor.read_digital(output), output.size());
+        EXPECT_TRUE(std::ranges::equal(output, rows[0]));
+        std::vector<std::vector<std::int32_t>> actual;
+        reader.read_digital(actual);
+        EXPECT_EQ(actual, rows);
+
+        // A second record has distinct waveform samples; the held trigger crosses the boundary.
+        std::ranges::fill(rows[0], 12);
+        rows[1][0] = rows[1][24];
+        rows[1][24] = 0;
+        writer.write_digital(rows);
+        writer.flush();
+        EXPECT_EQ(reader.refresh(), 1);
+        EXPECT_EQ(reader.refresh(), 0);
+        EXPECT_EQ(reader.record_count(), 2);
+        EXPECT_EQ(reader.header().start, plus ? start : std::chrono::floor<std::chrono::seconds>(start));
+        ASSERT_EQ(cursor.read_digital(output), output.size());
+        EXPECT_TRUE(std::ranges::equal(output, rows[0]));
+        reader.read_digital(reader.select({"EEG", "Status"}), SampleRange{25, 50}, actual);
+        EXPECT_EQ(actual[0], rows[0]);
+        EXPECT_EQ(actual[1], rows[1]);
+        // Mixed-rate time range includes the same record for every channel.
+        reader.read_digital(reader.select({"EEG", "Status", "Temp"}), TimeRange{100ms, 200ms}, actual);
+        EXPECT_EQ(actual, rows);
+        writer.close();
+        EXPECT_EQ(reader.refresh(), 0);
+        EXPECT_EQ(reader.declared_record_count(), -1);
+        EXPECT_EQ(Reader(path).declared_record_count(), 2);
+    }
+}
+
+TEST_F(ReaderTest, RefreshIgnoresIncompleteRecordAndKeepsAnnotationScope)
+{
+    fixture(path, false);
+    std::ifstream in(path, std::ios::binary);
+    const std::string source{std::istreambuf_iterator<char>(in), {}};
+    in.close();
+    patch(path, 236, "-1      ");
+    fs::resize_file(path, 1024 + 70);
+    Reader cached(path), lazy(path);
+    ASSERT_EQ(cached.annotations().size(), 1);
+    auto append = [&](std::string_view bytes) {
+        std::ofstream out(path, std::ios::binary | std::ios::app);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        ASSERT_TRUE(out);
+    };
+    // The full EEG channel of the second record is present; the rest is not.
+    append(std::string_view(source).substr(1024 + 70, 4));
+    EXPECT_EQ(cached.refresh(), 0);
+    EXPECT_EQ(cached.ignored_tail_bytes(), 4);
+    EXPECT_EQ(cached.record_count(), 1);
+    EXPECT_EQ(cached.sample_count(0), 2);
+    EXPECT_EQ(cached.sample_count(1), 1);
+    std::array<std::int32_t, 2> output{99, 99};
+    EXPECT_EQ(cached.read_digital_at(0, 2, output), 0);
+    EXPECT_EQ(output, (std::array<std::int32_t, 2>{99, 99}));
+    EXPECT_ERROR_CODE(Reader{path}, Errc::invalid_file);
+    Reader inferred(path, {.record_count_policy = RecordCountPolicy::infer});
+    EXPECT_EQ(inferred.record_count(), 1);
+    append(std::string_view(source).substr(1024 + 74));
+    // Make the second record distinct, with a new software annotation.
+    patch(path, 1024 + 70, std::string_view("\x07\0", 2));
+    patch(path, 1024 + 70 + 6 + 9, std::string_view("+1.375\x14new\x14\0", 12));
+    EXPECT_EQ(cached.refresh(), 1);
+    EXPECT_EQ(lazy.refresh(), 1);
+    EXPECT_EQ(inferred.refresh(), 1);
+    EXPECT_EQ(cached.ignored_tail_bytes(), 0);
+    EXPECT_EQ(cached.record_count(), 2);
+    EXPECT_EQ(cached.sample_count(1), 2);
+    ASSERT_EQ(cached.read_digital_at(0, 2, output), 2);
+    EXPECT_EQ(output, (std::array<std::int32_t, 2>{7, 10}));
+    EXPECT_EQ(cached.annotations().size(), 1);
+    EXPECT_EQ(lazy.annotations().size(), 1);
+    EXPECT_EQ(Reader(path).annotations().size(), 2);
+}
+
+TEST_F(ReaderTest, RefreshRejectsMalformedFirstTimekeepingWithoutAdvancing)
+{
+    fixture(path, false);
+    std::ifstream in(path, std::ios::binary);
+    const std::string source{std::istreambuf_iterator<char>(in), {}};
+    in.close();
+    patch(path, 236, "-1      ");
+    fs::resize_file(path, 1024);
+    Reader reader(path);
+    const auto start = reader.header().start;
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::app);
+        out.write(source.data() + 1024, 70);
+    }
+    patch(path, 1024 + 6, "x");
+    EXPECT_ERROR_CODE(reader.refresh(), Errc::invalid_file);
+    EXPECT_EQ(reader.record_count(), 0);
+    EXPECT_EQ(reader.header().start, start);
+    patch(path, 1024 + 6, "+");
+    EXPECT_EQ(reader.refresh(), 1);
+    EXPECT_EQ(reader.header().start, start + 125ms);
+    EXPECT_EQ(reader.refresh(), 0);
+    EXPECT_EQ(reader.header().start, start + 125ms);
+}
+
+TEST_F(ReaderTest, RefreshRejectsUnsupportedAccessAndTruncation)
+{
+    fixture(path);
+    {
+        Reader discontinuous(path);
+        EXPECT_ERROR_CODE(discontinuous.refresh(), Errc::invalid_state);
+    }
+    fixture(path, false);
+    {
+        Reader mapped(path, {.access = FileAccess::mapped});
+        EXPECT_ERROR_CODE(mapped.refresh(), Errc::invalid_state);
+    }
+    Reader reader(path);
+    fs::resize_file(path, 1024 + 70);
+    EXPECT_ERROR_CODE(reader.refresh(), Errc::invalid_file);
+    EXPECT_EQ(reader.record_count(), 2);
+}
+
+TEST_F(ReaderTest, RefreshFollowsOpenedFileAfterRename)
+{
+    fixture(path, false);
+    std::ifstream in(path, std::ios::binary);
+    const std::string source{std::istreambuf_iterator<char>(in), {}};
+    in.close();
+    patch(path, 236, "-1      ");
+    fs::resize_file(path, 1024 + 70);
+    Reader reader(path);
+    const auto renamed = temp.path() / "renamed.edf";
+    fs::rename(path, renamed);
+    fixture(path, false);
+    EXPECT_EQ(reader.refresh(), 0);
+    {
+        std::ofstream out(renamed, std::ios::binary | std::ios::app);
+        out.write(source.data() + 1024 + 70, 70);
+    }
+    EXPECT_EQ(reader.refresh(), 1);
+    EXPECT_EQ(reader.record_count(), 2);
 }
 
 TEST_F(ReaderTest, InferredCountsStillValidateHeadersAndCompleteRecords)

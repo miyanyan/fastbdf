@@ -869,6 +869,84 @@ def check_live_annotations(path, file_format):
         assert raw_annotations(reader.annotations) == expected
 
 
+def check_live_refresh(path):
+    # The writer exits without finalizing the header, like an interrupted acquisition.
+    script = """
+import os
+import sys
+import fastbdf
+import numpy as np
+
+info = fastbdf.RecordingInfo(
+    [fastbdf.Signal("EEG", sample_rate_hz=250),
+     fastbdf.Signal(fastbdf.BDF_STATUS_LABEL, sample_rate_hz=250),
+     fastbdf.Signal("Temp", sample_rate_hz=50)],
+    format=fastbdf.Format.bdf_plus,
+    record_duration_ns=100_000_000,
+    start=1_704_067_200_375_000_000,
+)
+writer = fastbdf.Writer(sys.argv[1], info)
+writer.flush()
+print("ready", flush=True)
+sys.stdin.readline()
+for value in (11, 12):
+    writer.write_digital([
+        np.full(25, value, np.int32),
+        np.full(25, -8388544, np.int32),
+        np.full(5, value + 10, np.int32),
+    ])
+    writer.flush()
+os._exit(0)
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as writer:
+        try:
+            assert writer.stdout.readline().strip() == "ready"
+            with fastbdf.Reader(path) as reader:
+                snapshot = reader.header
+                assert snapshot.record_count == 0 and snapshot.subsecond_ns == 0
+                assert reader.refresh() == 0
+                writer.communicate(input="write\n", timeout=30)
+                assert writer.returncode == 0
+                assert reader.sample_count("EEG") == 0
+                assert reader.refresh() == 2
+                assert reader.refresh() == 0
+                assert reader.header.record_count == 2
+                assert reader.header.declared_record_count == -1
+                assert reader.header.subsecond_ns == 375_000_000
+                assert snapshot.record_count == 0 and snapshot.subsecond_ns == 0
+                assert reader.header.ignored_tail_bytes == 0
+                window = TimeRange(0.1, 0.2)
+                eeg, status, temp = reader.read_digital(
+                    ["EEG", fastbdf.BDF_STATUS_LABEL, "Temp"], window, as_list=True
+                )
+                np.testing.assert_array_equal(eeg, np.full(25, 12))
+                np.testing.assert_array_equal(status, np.full(25, -8388544))
+                np.testing.assert_array_equal(status & 0xFFFF, np.full(25, 64))
+                np.testing.assert_array_equal(temp, np.full(5, 22))
+                with fastbdf.Reader(path) as reopened:
+                    assert reopened.header.start_ns == reader.header.start_ns
+            with np.testing.assert_raises_regex(RuntimeError, "Reader is closed"):
+                reader.refresh()
+        finally:
+            if writer.poll() is None:
+                writer.kill()
+                writer.wait()
+
+    # A fresh mapped reader cannot refresh.
+    with fastbdf.Reader(path, mapped=True) as mapped:
+        try:
+            mapped.refresh()
+        except fastbdf.Error as error:
+            assert error.code == fastbdf.Errc.invalid_state
+        else:
+            raise AssertionError("mapped refresh was accepted")
+
+
 def check_annotation_only(path, file_format):
     info = fastbdf.RecordingInfo([], format=file_format)
     with fastbdf.Writer(path, info) as writer:
@@ -1624,6 +1702,7 @@ def main():
         check_editable_snapshots(Path(directory) / "snapshots.edf")
         check_rate_tolerance(Path(directory) / "rate-tolerance.edf")
         check_large_layout(Path(directory) / "large.bdf")
+        check_live_refresh(Path(directory) / "refresh.bdf")
         for fmt in (fastbdf.Format.bdf, fastbdf.Format.bdf_plus):
             check_bdf_status(Path(directory) / "status.bdf", fmt)
         for fmt in (
