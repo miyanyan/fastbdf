@@ -59,26 +59,17 @@ public:
         handle_ = CreateFileW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
 #    endif
         if (handle_ == INVALID_HANDLE_VALUE) fail("open", GetLastError());
-
-        LARGE_INTEGER length;
-        if (!GetFileSizeEx(handle_, &length)) {
-            auto error = GetLastError();
-            close();
-            fail("get size", error);
-        }
-        size_ = static_cast<std::uint64_t>(length.QuadPart);
 #else
         handle_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
         if (handle_ == -1) fail("open", errno);
-
-        struct stat status{};
-        if (::fstat(handle_, &status) < 0) {
-            auto error = errno;
-            close();
-            fail("get size", error);
-        }
-        size_ = static_cast<std::uint64_t>(status.st_size);
 #endif
+        try {
+            size_ = size_on_disk();
+        }
+        catch (...) {
+            close();
+            throw;
+        }
     }
 
     FileSource(FileSource&& other) noexcept
@@ -107,6 +98,27 @@ public:
     std::uint64_t size() const noexcept { return size_; }
 
     bool mapped() const noexcept { return view_ != nullptr; }
+
+    // Query the opened handle, not the path (which may now name a different file).
+    std::uint64_t size_on_disk() const
+    {
+#ifdef _WIN32
+        LARGE_INTEGER length;
+        if (!GetFileSizeEx(handle_, &length)) fail("get size", GetLastError());
+        return static_cast<std::uint64_t>(length.QuadPart);
+#else
+        struct stat status{};
+        if (::fstat(handle_, &status) < 0) fail("get size", errno);
+        return static_cast<std::uint64_t>(status.st_size);
+#endif
+    }
+
+    // Only positional sources may change their read bound.
+    void set_size(std::uint64_t size)
+    {
+        if (mapped()) throw Error("Cannot change mapped file size", Errc::invalid_state);
+        size_ = size;
+    }
 
     FileSource(const std::filesystem::path& path, FileAccess access)
         : FileSource(path)

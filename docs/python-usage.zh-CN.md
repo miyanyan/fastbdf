@@ -36,6 +36,18 @@ with fastbdf.Reader("pair.bdf") as reader:
 
 使用 `fastbdf.Reader(path, record_count_policy=fastbdf.RecordCountPolicy.infer)` 可按文件长度读取全部完整记录，即使其数量多于或少于声明值。`reader.header.declared_record_count` 保留声明值，`record_count` 是实际可读条数，`ignored_tail_bytes` 是跳过的末尾字节数。例如，文件头声明有 3 条、数据区只有 2 条半时，Reader 会读出前 2 条，并报告第 3 条已写入的字节数。两个策略都只读源文件，使用相同的文件头和注释解析规则。
 
+对于仍在追加的连续 EDF/BDF 文件，使用普通偏移读取。写端调用 `writer.flush()` 后，读端可调用 `reader.refresh()`，返回本次新增的完整记录数（无新增时为 0）。末尾不足一条记录的字节不可读，`reader.header.ignored_tail_bytes` 会报告其长度。若打开时可能已存在半条记录，请使用 `RecordCountPolicy.infer`；默认严格打开策略不变。
+
+```python
+with fastbdf.Reader(path, record_count_policy=fastbdf.RecordCountPolicy.infer) as reader:
+    # 采集进程独立追加记录，并调用 writer.flush()。
+    first = reader.sample_count(0)
+    if reader.refresh():
+        samples = reader.read_digital(0, fastbdf.SampleRange(first, reader.sample_count(0)))
+```
+
+`refresh()` 使用已打开的文件句柄，不重新打开路径，不支持内存映射、非连续文件或文件截断，且通道布局不得变化。首条完整 Plus 记录出现时会更新实际起始时间的小数秒部分。软件注释的记录范围和文件头声明的记录数仍以打开时为准，若需要更新请重新打开 Reader。此前返回的 header 快照不变。不得与同一 Reader 的其他操作并发调用。
+
 在源码目录运行 `python -m pip install .`，需要 Python 3.10+ 和 C++20 编译器。下面用 Python 一次写入两个通道各自的整段数组，再回读样本和注释。物理值保留文件头标明的单位。示例用整数纳秒写入，再分别以纳秒和秒读取。
 
 ```python

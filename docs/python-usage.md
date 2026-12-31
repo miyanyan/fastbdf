@@ -36,6 +36,29 @@ The default `fastbdf.RecordCountPolicy.strict` requires the file to end on a rec
 
 Open `fastbdf.Reader(path, record_count_policy=fastbdf.RecordCountPolicy.infer)` to read every complete record by file length, even when the file contains more or fewer records than declared. The header snapshot exposes `declared_record_count` (the original value), `record_count` (readable records), and `ignored_tail_bytes` (bytes skipped at the end). For example, a file declaring three records but ending halfway through the third yields two readable records. Both policies open the file read-only and use the same header and annotation parsing rules.
 
+For a growing continuous EDF/BDF file, use positional access and call
+`reader.refresh()` after the writer has flushed completed records. It returns
+the number of newly readable complete records (zero when none were added).
+An incomplete tail remains unreadable and is reported in
+`reader.header.ignored_tail_bytes`. Use the infer policy if the initial open
+may encounter a partial record; strict opening is unchanged.
+
+```python
+with fastbdf.Reader(path, record_count_policy=fastbdf.RecordCountPolicy.infer) as reader:
+    # The acquisition process appends records and calls writer.flush().
+    first = reader.sample_count(0)
+    if reader.refresh():
+        samples = reader.read_digital(0, fastbdf.SampleRange(first, reader.sample_count(0)))
+```
+
+Refresh uses the opened file handle. Mapped or discontinuous readers and
+file truncation are not supported, and the waveform layout must stay unchanged.
+The fractional Plus start time is updated when the first complete record appears.
+The annotation record scope and original declared count remain unchanged;
+open a new reader for updated software annotations or a finalized header.
+Previously returned header snapshots are unaffected. Do not call refresh
+concurrently with another operation on the same reader.
+
 Run `python -m pip install .` from the source directory with Python 3.10+ and a C++20 compiler. This example writes two complete channel arrays at different sampling rates and reads back samples and an annotation. Physical values use the units in the file header. The example writes an integer nanosecond offset and reads it back in both nanoseconds and seconds.
 
 ```python

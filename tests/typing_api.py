@@ -25,6 +25,7 @@ def check_reader(path: Path) -> None:
     with fastbdf.Reader(
         path, record_count_policy=fastbdf.RecordCountPolicy.infer
     ) as reader:
+        assert_type(reader.refresh(), int)
         assert_type(reader.header, fastbdf.RecordingInfo)
         assert_type(reader.signals, tuple[fastbdf.Signal, ...])
         assert_type(reader.header.signals, tuple[fastbdf.Signal, ...])

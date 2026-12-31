@@ -67,6 +67,20 @@ reader.read_digital(channel, window, codes);
 
 `fastbdf::Reader file(path, {.record_count_policy = fastbdf::RecordCountPolicy::infer});` 按文件长度读取全部完整记录，即使其数量多于或少于声明值。`file.declared_record_count()` 保留头部原值，`file.record_count()` 返回实际可读条数，`file.ignored_tail_bytes()` 返回跳过的末尾字节数（末尾对齐时为零）。两个策略都只读源文件，使用相同的文件头和注释解析规则。
 
+对于仍在追加的连续 EDF/BDF 文件，请使用普通偏移读取。写端调用 `writer.flush()` 后，已打开的读端可调用 `reader.refresh()`，返回本次新增的完整记录数（无新增时为 0）。`record_count()`、`sample_count()` 和时间范围随之更新；不足一条记录的末尾字节不计入可读范围，`ignored_tail_bytes()` 报告其长度。在文件可能已存在半条记录时，使用 `RecordCountPolicy::infer` 打开；默认的严格打开策略不变。
+
+```cpp
+fastbdf::Reader reader(path, {.record_count_policy = fastbdf::RecordCountPolicy::infer});
+// 采集端独立追加完整记录并调用 writer.flush()。
+const auto first = reader.sample_count(0);
+if (reader.refresh()) {
+    std::vector<std::int32_t> samples;
+    reader.read_digital(0, fastbdf::SampleRange{first, reader.sample_count(0)}, samples);
+}
+```
+
+`refresh()` 使用已打开的文件句柄，不重新打开路径。不支持内存映射、非连续文件或文件截断；文件头的通道布局不得变化。首条 Plus 记录出现时会补充实际起始时间的小数秒部分。软件注释的记录范围和文件头声明的记录数仍以打开时为准（需要新信息时重新打开 Reader）。不得在同一 Reader 或其 Cursor 正在进行其他操作时调用 `refresh()`。
+
 ```cpp
 #include <chrono>
 #include <vector>
